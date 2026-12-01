@@ -956,3 +956,50 @@ def test_fixture_must_be_labeled_synthetic(raw: dict[str, Any]) -> None:
     raw["report"]["provenance"]["kind"] = "analysis"
     with pytest.raises(ValidationError):
         MockFixture.model_validate(raw)
+
+
+# Phase 2 evidence validation, not resolver or engine coverage.
+def test_raw_failure_event_roundtrip() -> None:
+    from src.contracts import AnchorSource, RawFailureEvent
+
+    event = RawFailureEvent.model_validate_json(
+        (FIXTURES / "mock_cocotb_raw_event.json").read_text()
+    )
+    assert event.source is AnchorSource.COCOTB_HOOK
+    assert event.sim_time_ps == 55000
+    assert event.dut_signal_hints == ["dut.full"]
+    assert RawFailureEvent.model_validate_json(event.model_dump_json()) == event
+    huge = event.model_copy(update={"sim_time_ps": 2**70 + 1})
+    assert json.loads(huge.model_dump_json())["sim_time_ps"] == str(2**70 + 1)
+
+
+@pytest.mark.parametrize("value", [-1, 1.5, True, "01", str(MAX_TIME_PS + 1)])
+def test_raw_failure_event_rejects_inexact_time(value: object) -> None:
+    from src.contracts import RawFailureEvent
+
+    data = json.loads((FIXTURES / "mock_cocotb_raw_event.json").read_text())
+    data["sim_time_ps"] = value
+    with pytest.raises(ValidationError):
+        RawFailureEvent.model_validate(data)
+
+
+@pytest.mark.parametrize("value", [0, -1, True, 2.5, "3"])
+def test_raw_failure_event_rejects_invalid_line(value: object) -> None:
+    from src.contracts import RawFailureEvent
+
+    data = json.loads((FIXTURES / "mock_cocotb_raw_event.json").read_text())
+    data["rtl_line"] = value
+    with pytest.raises(ValidationError):
+        RawFailureEvent.model_validate(data)
+
+
+def test_raw_event_preserves_unknowns_and_rejects_extra_fields() -> None:
+    from src.contracts import RawFailureEvent
+
+    data = json.loads((FIXTURES / "mock_cocotb_raw_event.json").read_text())
+    data.update(sim_time_ps=None, actual_val="10XZ", waveform_path="")
+    event = RawFailureEvent.model_validate(data)
+    assert event.sim_time_ps is None and event.actual_val == "10XZ"
+    data["sampling"] = "settled"
+    with pytest.raises(ValidationError):
+        RawFailureEvent.model_validate(data)

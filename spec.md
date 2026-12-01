@@ -598,3 +598,37 @@ consumer that resolves sources against a case directory does not find them.
   by an HDL simulator. The comparison result, causal graph, suspects, and
   ranking are hand-authored fixture data. They are not the output of a working
   comparison or causal engine and must not be cited as analysis results.
+
+## 17. Phase 2 ingestion contract proposal (Dev 1)
+
+This additive proposal is submitted separately for cross-track review before
+integration. Existing schema-1 models and their meanings remain unchanged.
+
+`AnchorSource` wire values are `cocotb_hook`, `sim_log_sva`, `sim_log_error`,
+`golden_diff`, and `manual_cli`. `RawFailureEvent` contains required source,
+test_name, simulator, waveform_path, and raw_message strings; optional
+sim_time_ps, rtl_file, rtl_line, expected_val, actual_val, and timescale_unit;
+and dut_signal_hints (a list, default empty). rtl_line is a positive integer.
+Time uses the existing exact integer-ps / decimal-string JSON representation.
+Unknown fields, fractional times, booleans as times/lines, and negative times
+are rejected. Unknown time is null, never zero. Unknown waveform is an empty
+string; consumers must refuse analysis until a unique current-run artifact is
+identified. Relative paths are relative to the capture working directory;
+producers should emit absolute paths for parent-process use.
+
+Signal hints are unnormalized evidence. Values are verbatim strings (including
+X/Z), not necessarily binary; consumers must establish width and representation
+before constructing LogicValue. The raw event does not determine a sampling
+phase, clock, reset epoch, or cycle. Neither rounding timestamps nor snapping to
+an assumed edge/period is permitted. A Python assertion line is not an RTL line.
+
+`AnchorResolver.resolve(event, wave) -> FailureAnchor` accepts configured
+clock/reset/phase and hierarchy context at construction. It raises ContractError
+when that context or evidence is insufficient, ambiguous, or inconsistent with
+the waveform. The resulting anchor must satisfy section 5.1. No new resolver or
+change to existing dependent modules is included in the contract proposal.
+
+The new cocotb and Verilator fixtures are synthetic capture/log examples, not
+engine results. Capture writes an atomic sidecar inside the simulator. Analysis
+belongs exclusively to a parent after its synchronous simulator invocation has
+returned; file existence, elapsed time, and stable file size do not prove exit.

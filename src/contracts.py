@@ -1266,3 +1266,44 @@ class MockWaveformProvider:
             return LogicValue.unknown(signal.decl.width)
         return signal.samples[position - 1].value
 
+
+
+# Phase 2 ingestion evidence. These models do not change schema-1 anchors.
+class AnchorSource(StrEnum):
+    COCOTB_HOOK = "cocotb_hook"
+    SIM_LOG_SVA = "sim_log_sva"
+    SIM_LOG_ERROR = "sim_log_error"
+    GOLDEN_DIFF = "golden_diff"
+    MANUAL_CLI = "manual_cli"
+
+
+class RawFailureEvent(ContractModel):
+    """Unresolved evidence, never a claim about a clock edge or sampling phase.
+
+    Values are verbatim strings, not implicitly binary or integer values.
+    Empty waveform_path means capture could not identify a unique artifact.
+    """
+
+    source: AnchorSource
+    test_name: str
+    simulator: str
+    waveform_path: str
+    sim_time_ps: TimePs | None = None
+    rtl_file: str | None = None
+    rtl_line: Annotated[int, Field(strict=True, ge=1)] | None = None
+    dut_signal_hints: list[str] = Field(default_factory=list)
+    expected_val: str | None = None
+    actual_val: str | None = None
+    raw_message: str
+    timescale_unit: str | None = None
+
+
+@runtime_checkable
+class AnchorResolver(Protocol):
+    """Resolve only with sufficient clock/reset/phase and hierarchy evidence.
+
+    Implementations configure any additional context at construction and raise
+    ContractError when evidence is absent, ambiguous, or unreproducible.
+    """
+
+    def resolve(self, event: RawFailureEvent, wave: WaveformProvider) -> FailureAnchor: ...
