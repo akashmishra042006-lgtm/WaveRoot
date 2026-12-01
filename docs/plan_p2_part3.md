@@ -39,25 +39,35 @@ the steps nearest the failure), the top three suspects, the suspect's RTL lines
 labelled "not validated", truncation notes and diagnostics. `--json` prints the
 same plus the `CausalReport` unchanged. Tests: `tests/track_c/test_explain.py`.
 
-### P3-02 PicoRV32 harness (next PR)
-- Vendor `picorv32.v` at a pinned upstream commit with its ISC notice; record
-  the commit and SHA-256.
-- cocotb 1.9 testbench and Verilator runner (`--assert --trace-fst
-  --trace-structs --x-assign unique --x-initial unique`) with a small firmware
-  that exercises branches, CSRs and the AXI-Lite port; check it passes on the
-  unpatched core.
-- `uv run --with cocotb==1.9.2` for now; adding cocotb to the dev group is a
-  shared `pyproject.toml` change.
-- CI: a separate job, so the existing simulator job's time does not grow.
+### P3-02 PicoRV32 harness (done)
+`benchmarks/picorv32/` (see its README): `picorv32.v` vendored unchanged at
+upstream `ef203c2` with its ISC notice and SHA-256 (`UPSTREAM.md`); a cocotb
+1.9 testbench for `picorv32_axi` that is the same for every variant (AXI4-Lite
+memory model, a protocol monitor, two programs whose expected results come
+from a small RV32I reference interpreter, every word also checked with
+`llvm-mc`); `run.py` builds with `--assert --trace-fst --trace-structs
+--x-assign unique --x-initial unique` and prints a JSON summary with each
+failure's message and time in picoseconds. The clean core passes; a build and
+run takes about 30 s. cocotb is fetched with `uv run --with cocotb==1.9.2`
+(no `pyproject.toml` change). The integration tests run in the existing
+simulators job (about 70 s for the clean core and three bugs). CSRs are not
+exercised (the core's counters are the only CSRs; no CSR bug was chosen).
 
-### P3-03 Three injected bugs with graders
-`patches/bug_01_branch.patch`, `bug_02_handshake.patch`,
-`bug_03_alu_xprop.patch`, each with a grader (file, line span, SHA-256) read
-only after analysis, as for the four existing benchmarks. Before analysis,
-record for each bug whether its line is behind an unsupported Track B driver
-(from `build_design_graph` diagnostics), so a miss caused by B-05/B-06 is
-labelled as such. Each bug must fail the unpatched testbench (detection is
-checked; the testbench is not edited per bug).
+### P3-03 Three injected bugs with graders (done)
+`bug_01_branch_bgeu_signed` (line 1260), `bug_02_axi_wvalid_held` (line
+2781), `bug_03_alu_slt_unsigned` (line 1262): one-line patches with graders
+(line, patched SHA-256). Verilator is two-state, so the plan's "ALU x-prop" bug
+became a signed/unsigned compare bug; unknown values stay covered by
+`case_04_alu_xprop` (Icarus). All three are detected by the unchanged
+testbench (bugs 1 and 3 by `test_compare`; bug 2 by the protocol monitor in
+both tests). Recorded before any analysis (in each grader): all three lines are
+on drivers Track B supports, but bugs 1 and 3 sit in one `always @*` block
+(lines 1249-1290) that Track B treats as a single driver, so a suspect there is
+not line-precise; the path back from the failure may cross clocked processes
+with blocking assignments (B-06). Finding for P3-04/05: bugs 1 and 3 are
+detected only when results are checked at the end of the program (85,350,000
+ps), far from the cycle that computed the wrong value; bug 2 is detected at the
+cycle it happens.
 
 ### P3-04 `explain` inputs from parts 1 and 2 (after they merge)
 `--anchor .waveroot/anchors/<test>.json` and `--log sim.log --wave dump.fst
