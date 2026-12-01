@@ -1,0 +1,3 @@
+$ iverilog -g2012 -DCASE_SVA_SIMPLE -o sim fifo_chk.sv
+fifo_chk.sv:59: sorry: concurrent_assertion_item not supported. Try -gno-assertions or -gsupported-assertions to turn this message off.
+[iverilog exit status 1]

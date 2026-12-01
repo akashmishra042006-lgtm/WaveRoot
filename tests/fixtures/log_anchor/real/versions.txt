@@ -1,0 +1,2 @@
+Verilator 5.032 2025-01-01 rev (Debian 5.032-1)
+Icarus Verilog version 12.0 (stable) ()
