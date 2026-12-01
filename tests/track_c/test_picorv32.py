@@ -131,9 +131,9 @@ def test_clean_core_passes(tmp_path: Path) -> None:
 
 
 EXPECTED = {
-    "bug_01_branch_bgeu_signed": ({"test_compare"}, "result word(s) differ"),
+    "bug_01_branch_bgeu_signed": ({"test_compare"}, "wrong store at"),
     "bug_02_axi_wvalid_held": ({"test_compare", "test_memory"}, "second W beat"),
-    "bug_03_alu_slt_unsigned": ({"test_compare"}, "result word(s) differ"),
+    "bug_03_alu_slt_unsigned": ({"test_compare"}, "wrong store at"),
 }
 
 
@@ -148,3 +148,21 @@ def test_each_bug_is_detected_by_the_unchanged_testbench(bug: str, tmp_path: Pat
     want, text = EXPECTED[bug]
     assert failing == want, tests
     assert all(text in str(tests[name]["message"]) for name in failing), tests
+
+
+@pytest.mark.integration
+def test_localization_measurement_runs_end_to_end(tmp_path: Path) -> None:
+    """benchmarks/picorv32/localize.py on fresh runs: Track A must find each
+    bug against the clean run's golden. Ranks are measured and reported, never
+    asserted here (docs/plan_p2_part3.md records them as found)."""
+    for bug in (None, *BUGS):
+        code, _ = _run(bug, tmp_path)
+        assert code == (0 if bug is None else 1)
+    proc = subprocess.run([sys.executable, str(BENCH / "localize.py"), "--runs", str(tmp_path)],
+                          cwd=REPO, capture_output=True, text=True, timeout=900)
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    rows = {r["bug"]: r for r in json.loads(proc.stdout)["rows"]}
+    assert sorted(rows) == BUGS
+    for bug, row in rows.items():
+        assert row["comparison"] == "fail", (bug, row)
+        assert "rank" in row and row["suspects"] >= 1, (bug, row)

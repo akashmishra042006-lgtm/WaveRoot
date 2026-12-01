@@ -153,8 +153,12 @@ class Unsupported(Exception):
     pass
 
 
-def run_reference(code: list[int], *, max_steps: int = 100_000) -> dict[int, int]:
-    """Execute ``code`` from address 0 until ebreak; return memory as {byte address: word}."""
+def run_reference(
+    code: list[int], *, max_steps: int = 100_000, stores: list[tuple[int, int]] | None = None,
+) -> dict[int, int]:
+    """Execute ``code`` from address 0 until ebreak; return memory as {byte address: word}.
+    When ``stores`` is given, every store at or above RESULTS is appended to it
+    as (address, value), in program order."""
     mem = {4 * i: w for i, w in enumerate(code)}
     x = [0] * 32
     pc = 0
@@ -204,6 +208,8 @@ def run_reference(code: list[int], *, max_steps: int = 100_000) -> dict[int, int
             if addr % 4:
                 raise Unsupported("misaligned store")
             mem[addr] = b
+            if stores is not None and addr >= RESULTS:
+                stores.append((addr, b & MASK))
         elif op == 0x63:
             off = (
                 ((ins >> 31) & 1) << 12 | ((ins >> 7) & 1) << 11 | ((ins >> 25) & 0x3F) << 5 | ((ins >> 8) & 0xF) << 1

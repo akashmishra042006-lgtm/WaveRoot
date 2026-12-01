@@ -34,10 +34,15 @@ class AxiLiteMemory:
     """Word-addressed AXI4-Lite slave. Outputs change only after a rising edge;
     handshakes are decided from values sampled at the falling edge before it."""
 
-    def __init__(self, dut, words: dict[int, int]) -> None:  # type: ignore[no-untyped-def]
+    def __init__(self, dut, words: dict[int, int], expected_stores: list[tuple[int, int]]) -> None:  # type: ignore[no-untyped-def]
         self.dut = dut
         self.mem = dict(words)
         self.errors: list[str] = []
+        # Every write into the checked area is compared, in order, with the
+        # reference model's stores, so a wrong value fails at the cycle it is
+        # written rather than when the program ends.
+        self.expected_stores = list(expected_stores)
+        self.stores_seen = 0
         self.aw: int | None = None          # accepted write address, waiting for data
         self.w: tuple[int, int] | None = None
         self.w_in_flight = False             # a W beat was accepted for the current write
@@ -46,8 +51,12 @@ class AxiLiteMemory:
         self.rvalid = False
         self.rdata = 0
 
+    def _edge_ps(self) -> int:
+        """The rising edge half a cycle before now, where the handshake completed."""
+        return int(get_sim_time("ps")) - CLOCK_NS * 1000 // 2
+
     def _error(self, message: str) -> None:
-        text = f"AXI protocol error at {get_sim_time('ps')} ps: {message}"
+        text = f"AXI protocol error at the clock edge at {self._edge_ps()} ps: {message}"
         self.dut._log.error(text)
         self.errors.append(text)
 
@@ -60,46 +69,77 @@ class AxiLiteMemory:
         d.mem_axi_rvalid.value = int(self.rvalid)
         d.mem_axi_rdata.value = self.rdata
 
+    def _check_store(self, addr: int, value: int) -> None:
+        if addr < rv32.RESULTS:
+            return
+        k = self.stores_seen
+        self.stores_seen += 1
+        if k >= len(self.expected_stores):
+            self._fail(f"store #{k} to {addr:#06x} ({value:#010x}) after the program's last expected store")
+            return
+        want_addr, want = self.expected_stores[k]
+        if (addr, value) != (want_addr, want):
+            self._fail(f"store #{k}: expected {want:#010x} to {want_addr:#06x}, got {value:#010x} to {addr:#06x}")
+
+    def _fail(self, message: str) -> None:
+        text = f"wrong store at the clock edge at {self._edge_ps()} ps: {message}"
+        self.dut._log.error(text)
+        self.errors.append(text)
+
     async def run(self) -> None:
+        """All writes happen at falling edges, half a cycle from the rising edges
+        where the core samples: a trace then never shows an input changing at a
+        clock edge's own timestamp, whose order relative to the edge a trace
+        cannot record (spec 3: no ordering is inferred from record order)."""
         d = self.dut
+        pending: tuple[int, ...] | None = None
         self._drive()
         while True:
             await FallingEdge(d.clk)
+            if pending is not None:
+                self._apply(*pending)  # completed at the rising edge half a cycle ago
+            self._drive()  # seen by the core at the next rising edge
+            # The core's outputs change only after rising edges and none depends
+            # combinationally on this memory's outputs, so what is read now is
+            # what the next rising edge samples; readiness never depends on valid.
             awvalid, wvalid = int(d.mem_axi_awvalid.value), int(d.mem_axi_wvalid.value)
             arvalid, bready, rready = int(d.mem_axi_arvalid.value), int(d.mem_axi_bready.value), int(d.mem_axi_rready.value)
-            hs_aw = awvalid and int(d.mem_axi_awready.value)
-            hs_w = wvalid and int(d.mem_axi_wready.value)
-            hs_b = self.bvalid and bready
-            hs_ar = arvalid and int(d.mem_axi_arready.value)
-            hs_r = self.rvalid and rready
-            awaddr, wdata, wstrb = int(d.mem_axi_awaddr.value), int(d.mem_axi_wdata.value), int(d.mem_axi_wstrb.value)
-            araddr = int(d.mem_axi_araddr.value)
-            await RisingEdge(d.clk)  # the handshakes above complete at this edge
-            if hs_b:
-                self.bvalid = False
-                self.w_in_flight = False
-            if hs_aw:
-                self.aw = awaddr & ~3
-            if hs_w:
-                if self.w_in_flight:
-                    self._error(f"second W beat (data {wdata:#010x}) for one write address")
-                self.w_in_flight = True
-                self.w = (wdata, wstrb)
-            if self.aw is not None and self.w is not None and not self.bvalid:
-                data, strb = self.w
-                old = self.mem.get(self.aw, 0)
-                mask = sum(0xFF << (8 * i) for i in range(4) if strb >> i & 1)
-                self.mem[self.aw] = (old & ~mask) | (data & mask)
-                self.aw, self.w, self.bvalid = None, None, True
-            if hs_r:
-                self.rvalid = False
-            if hs_ar:
-                self.ar = araddr & ~3
-            if self.ar is not None and not self.rvalid:
-                self.rdata = self.mem.get(self.ar, 0)
-                self.ar, self.rvalid = None, True
-            self._drive()
+            pending = (
+                int(awvalid and self.aw is None and not self.bvalid),
+                int(wvalid),  # wready is always 1
+                int(self.bvalid and bready),
+                int(arvalid and self.ar is None and not self.rvalid),
+                int(self.rvalid and rready),
+                int(d.mem_axi_awaddr.value), int(d.mem_axi_wdata.value), int(d.mem_axi_wstrb.value),
+                int(d.mem_axi_araddr.value),
+            )
 
+    def _apply(self, hs_aw: int, hs_w: int, hs_b: int, hs_ar: int, hs_r: int,
+               awaddr: int, wdata: int, wstrb: int, araddr: int) -> None:
+        if hs_b:
+            self.bvalid = False
+            self.w_in_flight = False
+        if hs_aw:
+            self.aw = awaddr & ~3
+        if hs_w:
+            if self.w_in_flight:
+                self._error(f"second W beat (data {wdata:#010x}) for one write address")
+            self.w_in_flight = True
+            self.w = (wdata, wstrb)
+        if self.aw is not None and self.w is not None and not self.bvalid:
+            data, strb = self.w
+            old = self.mem.get(self.aw, 0)
+            mask = sum(0xFF << (8 * i) for i in range(4) if strb >> i & 1)
+            self.mem[self.aw] = (old & ~mask) | (data & mask)
+            self._check_store(self.aw, self.mem[self.aw])
+            self.aw, self.w, self.bvalid = None, None, True
+        if hs_r:
+            self.rvalid = False
+        if hs_ar:
+            self.ar = araddr & ~3
+        if self.ar is not None and not self.rvalid:
+            self.rdata = self.mem.get(self.ar, 0)
+            self.ar, self.rvalid = None, True
 
 def record(name: str, status: str, message: str | None) -> None:
     """One JSON file per test in the run directory: cocotb's results.xml keeps
@@ -121,8 +161,9 @@ async def run_program(dut, name: str) -> None:  # type: ignore[no-untyped-def]
 
 async def _run_program(dut, name: str) -> None:  # type: ignore[no-untyped-def]
     code = rv32.PROGRAMS[name]().assemble()
-    expected = rv32.run_reference(code)
-    memory = AxiLiteMemory(dut, {4 * i: w for i, w in enumerate(code)})
+    stores: list[tuple[int, int]] = []
+    expected = rv32.run_reference(code, stores=stores)
+    memory = AxiLiteMemory(dut, {4 * i: w for i, w in enumerate(code)}, stores)
     for port in ("pcpi_wr", "pcpi_wait", "pcpi_ready", "irq"):
         getattr(dut, port).value = 0
     dut.pcpi_rd.value = 0
@@ -130,6 +171,7 @@ async def _run_program(dut, name: str) -> None:  # type: ignore[no-untyped-def]
     cocotb.start_soon(Clock(dut.clk, CLOCK_NS, units="ns").start())
     cocotb.start_soon(memory.run())
     await ClockCycles(dut.clk, 5)
+    await FallingEdge(dut.clk)  # release reset away from a rising edge
     dut.resetn.value = 1
     for _ in range(MAX_CYCLES):
         await RisingEdge(dut.clk)
@@ -140,6 +182,9 @@ async def _run_program(dut, name: str) -> None:  # type: ignore[no-untyped-def]
     else:
         assert False, f"{name}: no ebreak within {MAX_CYCLES} cycles (core hung or ran away)"
     assert not memory.errors, memory.errors[0]
+    assert memory.stores_seen == len(stores), (
+        f"{name}: {memory.stores_seen} stores into the result area, expected {len(stores)}"
+    )
     mismatches = [
         (addr, expected.get(addr, 0), memory.mem.get(addr, 0))
         for addr in sorted(set(expected) | set(memory.mem))

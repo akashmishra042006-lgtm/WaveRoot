@@ -69,6 +69,23 @@ detected only when results are checked at the end of the program (85,350,000
 ps), far from the cycle that computed the wrong value; bug 2 is detected at the
 cycle it happens.
 
+### P3-03b Per-store checking and a localization baseline (done)
+- The testbench compares every store with the reference model's stores in
+  order, so bugs 1 and 3 fail at the clock edge they write a wrong value
+  (6,820,000 and 5,370,000 ps) instead of at the end of the program.
+- All testbench writes moved to falling edges. Writes right after `await
+  RisingEdge` (the usual cocotb style) land on the edge's own timestamp, and
+  Track A correctly refuses such a trace (`RESET_AT_EDGE`). **Parts 1 and 2
+  must handle unchanged testbenches that drive this way.**
+- cocotb's Verilator main writes an unnamed root scope; Track A rejects it.
+  `localize.py` renames it `TOP` and reports doing so. **Track A (Dev 1) to
+  decide.**
+- Baseline with today's pipeline (golden from the clean run, Track A, Track B):
+  bug 2 rank 1, line-precise; bugs 1 and 3 not ranked, because the slice stops
+  at the core's memory port, whose process calls the empty task behind the
+  `` `assert`` macro. **Track B (Dev 2): treat empty-task and `$display` calls
+  as no-ops.** Reported as found, single run (README of the benchmark).
+
 ### P3-04 `explain` inputs from parts 1 and 2 (after they merge)
 `--anchor .waveroot/anchors/<test>.json` and `--log sim.log --wave dump.fst
 --rtl DIR` call Part 2's `AnchorResolver` to build a `FailureAnchor`, then run
