@@ -232,6 +232,51 @@ Validation of this combined proposal: 861 unit tests passed, 4 skipped,
 files; Ruff passed for the new resolver and its tests. This does not rerun or
 supersede every integration result recorded for the prerequisite PRs.
 
+### Combined-branch integration check (December 2, 2026)
+
+`codex/p2-integration-check` combines resolver #54 (`2b4f22a`), Dev 2's
+#51 (`27fd515`, including #48), and benchmark follow-up #52 (`5a94220`,
+including Dev 3's #49 at `36dbfdf`). This is a review branch, not a merge to
+main or approval of the shared API proposals. The only merge conflict was
+`uv.lock`; regeneration preserved the cocotb extras and added exactly #48's
+PyYAML and type-stub versions. No dependent implementation was rewritten.
+
+The fresh Icarus tests now carry each cocotb 1.9/2.1 failure through capture,
+exact-edge resolution, causal analysis, report serialization, and the real
+`python -m src.app.cli explain RECORD --json` subprocess. They assert exit 1,
+unchanged failure/report data, and a populated chain and suspect list. The
+hook's automatic `explain --anchor` dispatch is deliberately not represented
+as covered: that CLI input does not exist yet.
+
+Four additional cross-track tests replay Dev 2's checked-in Verilator captures.
+They verify that the log resolver and Track A's shared helper agree on epoch,
+cycle, phase and exact time for labeled, macro and included assertions, and
+both reject the real abort trace that ends before the failing edge. These are
+recorded simulator evidence, not fresh Verilator runs or exhaustive equivalence
+proof for the two timeline implementations.
+
+Validation on the combined branch: **992 passed, 6 skipped** in the unit
+regression (124 integration tests deselected); **37 passed** in the resolver
+suite including both fresh cocotb-to-saved-report CLI cases; **8 passed** in
+the existing real directed simulator/Track A/Track B benchmark suite. Locked
+optional-dependency setup, mypy on 40 source files, Ruff on the changed tests,
+diff checks, and the frontend production build passed. The frontend retains
+its existing large-bundle warning. PicoRV32's real simulator suite and the full
+hook simulator matrix were not rerun in this compatibility check.
+
+Remaining integration gates and owners:
+
+- Dev 2 reviews/adopts the proposed shared helper and additive identity fields;
+  the existing log resolver still has its own timeline implementation.
+- Dev 3 adds raw-event CLI ingestion with explicit resolution configuration and
+  adopts the explicit unnamed-root mapping. Saved-report rendering works now.
+- Dev 1 coordinates a reviewed evidence model for dynamic scoreboard failures.
+  PicoRV32's recorded handshake edge and later assertion time cannot be silently
+  substituted, and `memory.errors` is not a single-signal equality operand.
+- After those interfaces agree, Dev 1 runs the complete automatic hook-to-CLI
+  path and the three PicoRV32 bugs. The direct library tests do not satisfy this
+  final acceptance gate.
+
 ### Recorded validation (December 1, 2026)
 
 - Full Python regression: **875 passed, 16 skipped** (864.52 seconds).

@@ -341,6 +341,31 @@ assert len(runs) == 1 and runs[0].completed and runs[0].ready
     )
     assert report.status is AnalysisStatus.FAIL and report.failure == anchor
     assert report.anchor_node_id is not None and report.nodes and report.suspects
+    # Cross-track integration: hand the real causal report to the installed CLI.
+    # This covers saved-report rendering, not the pending --anchor dispatch API.
+    saved = tmp_path / "causal.json"
+    saved.write_text(report.model_dump_json())
+    explained = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "src.app.cli",
+            "explain",
+            str(saved),
+            "--rtl-root",
+            str(tmp_path),
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert explained.returncode == 1, explained.stdout + explained.stderr
+    rendered = json.loads(explained.stdout)
+    assert rendered["failure"] == json.loads(anchor.model_dump_json())
+    assert rendered["causal"] == json.loads(report.model_dump_json())
+    assert rendered["chain"] and rendered["top_suspects"]
     # The configured phase must still be checked against this real waveform.
     before = EqualityContext.model_validate(
         {**configured.model_dump(), "phase": "before"}
