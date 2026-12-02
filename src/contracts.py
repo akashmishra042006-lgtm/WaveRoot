@@ -1291,6 +1291,9 @@ class RawFailureEvent(ContractModel):
     sim_time_ps: TimePs | None = None
     rtl_file: str | None = None
     rtl_line: Annotated[int, Field(strict=True, ge=1)] | None = None
+    # Verbatim simulator evidence, not normalized trace paths or resolved sites.
+    scope: Annotated[str, Field(min_length=1)] | None = None
+    label: Annotated[str, Field(min_length=1)] | None = None
     dut_signal_hints: list[str] = Field(default_factory=list)
     expected_val: str | None = None
     actual_val: str | None = None
