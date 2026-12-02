@@ -607,7 +607,7 @@ integration. Existing schema-1 models and their meanings remain unchanged.
 `AnchorSource` wire values are `cocotb_hook`, `sim_log_sva`, `sim_log_error`,
 `golden_diff`, and `manual_cli`. `RawFailureEvent` contains required source,
 test_name, simulator, waveform_path, and raw_message strings; optional
-sim_time_ps, rtl_file, rtl_line, expected_val, actual_val, and timescale_unit;
+sim_time_ps, rtl_file, rtl_line, scope, label, expected_val, actual_val, and timescale_unit;
 and dut_signal_hints (a list, default empty). rtl_line is a positive integer.
 Time uses the existing exact integer-ps / decimal-string JSON representation.
 Unknown fields, fractional times, booleans as times/lines, and negative times
@@ -632,3 +632,52 @@ The new cocotb and Verilator fixtures are synthetic capture/log examples, not
 engine results. Capture writes an atomic sidecar inside the simulator. Analysis
 belongs exclusively to a parent after its synchronous simulator invocation has
 returned; file existence, elapsed time, and stable file size do not prove exit.
+
+### 17.1 Dev 1 disposition of the P2-B-07 proposals (review pending)
+
+1. **Preserve reported scope and assertion label.** `scope` and `label` are
+   optional nonempty strings, default null, copied verbatim from the simulator.
+   A scope is not necessarily a signal path; a label is not a globally unique
+   assertion identifier. Do not put either into `dut_signal_hints` unless it
+   independently names a signal. Old events without the fields remain valid.
+   Producers must retain `raw_message`. Consumers must check the supplied
+   evidence against the elaborated site and trace hierarchy; contradictory
+   evidence or multiple remaining instances raises `ContractError`. An
+   explicitly supplied label must not silently fall back to a different label
+   when no site matches. If a consumer also parses the raw message, conflicting
+   parsed and structured evidence must be rejected, not silently overwritten.
+   Existing parser/resolver consumers adopt these fields in their own reviewed
+   change after this proposal is agreed.
+2. **Defer multi-signal anchors to a separate contract proposal.** Schema 1
+   requires one signal and one expected value. A predicate such as
+   `valid && ready` does not authorize choosing one arbitrary operand as the
+   failure. Keep its raw evidence and reject resolution if no supported
+   single-signal check can be established. A future predicate anchor must
+   specify expression semantics, per-signal observations, reproduction checks,
+   and effects on causal slicing, report validation and UI consumers together;
+   simply adding a failure-kind enum member is insufficient. No schema-1
+   failure kinds or resolver return types change in this proposal.
+3. **Share Track A's edge/epoch calculation.** Accept the direction of a
+   public Track A helper, with the precise API reviewed separately before
+   replacing either caller. It must preserve sections 6.1 and 7: exact recorded
+   rising edges, reset sampled before the edge, epoch/cycle numbering from an
+   observed active reset, and rejection of gaps, unknown clock transitions and
+   reset changes at an edge. Tests must cover irregular periods, multiple
+   resets, the first cycle after reset, and failures preceding later bad trace
+   evidence. No copied resolver algorithm becomes a second source of truth.
+
+### 17.2 Cross-track integration boundaries
+
+PR #49's `explain RECORD` does not yet accept a raw event. `explain --anchor`
+needs a resolver for the event's source and explicit clock/reset/phase context.
+PR #51's log resolver requires an RTL site; a cocotb Python assertion does not
+supply one, so routing every hook event through that resolver is unsupported.
+Capture time is the time of the reported failure, not necessarily the time of
+the earlier transaction described in its message. Neither a fixed-period
+subtraction nor parsing a benchmark-specific message silently changes it.
+
+An unnamed simulator root scope requires an explicit, reported mapping before
+it can be compared with elaborated RTL; it is not evidence that the root's
+name was `TOP`. A reset change at a clock edge remains ambiguous under schema
+1, even when a testbench commonly drives that way. Retain an inconclusive
+result rather than infer simulator phases from waveform record order.
