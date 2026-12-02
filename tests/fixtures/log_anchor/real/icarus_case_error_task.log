@@ -1,0 +1,20 @@
+$ iverilog -g2012 -DCASE_ERROR_TASK -o sim fifo_chk.sv
+fifo_chk.sv:34: warning: System task ($error) cannot be synthesized in an always_ff process.
+[iverilog exit status 0]
+$ vvp -n sim
+VCD info: dumpfile dump.vcd opened for output.
+ERROR: fifo_chk.sv:34: full low at count=4
+       Time: 65000  Scope: tb.dut
+ERROR: fifo_chk.sv:34: full low at count=4
+       Time: 75000  Scope: tb.dut
+ERROR: fifo_chk.sv:34: full low at count=4
+       Time: 85000  Scope: tb.dut
+ERROR: fifo_chk.sv:34: full low at count=4
+       Time: 95000  Scope: tb.dut
+ERROR: fifo_chk.sv:34: full low at count=4
+       Time: 105000  Scope: tb.dut
+ERROR: fifo_chk.sv:34: full low at count=4
+       Time: 115000  Scope: tb.dut
+done
+fifo_chk.sv:84: $finish called at 120000 (1ps)
+[exit status 0]

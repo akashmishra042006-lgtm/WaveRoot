@@ -1,0 +1,5 @@
+$ iverilog -g2012 -DCASE_COMPILE_ERROR -o sim fifo_chk.sv
+fifo_chk.sv:63: error: Unable to bind wire/reg/memory `undeclared_rhs' in `tb.dut'
+fifo_chk.sv:63: error: Unable to elaborate r-value: undeclared_rhs
+2 error(s) during elaboration.
+[iverilog exit status 2]

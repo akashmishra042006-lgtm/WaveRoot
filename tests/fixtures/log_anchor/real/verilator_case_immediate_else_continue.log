@@ -1,0 +1,14 @@
+$ ./obj_dir/sim +verilator+error+limit+100
+[65000] %Error: fifo_chk.sv:55: Assertion failed in tb.dut: imm: full low
+-Info: fifo_chk.sv:55: Verilog $stop, ignored due to +verilator+error+limit
+[75000] %Error: fifo_chk.sv:55: Assertion failed in tb.dut: imm: full low
+[85000] %Error: fifo_chk.sv:55: Assertion failed in tb.dut: imm: full low
+[95000] %Error: fifo_chk.sv:55: Assertion failed in tb.dut: imm: full low
+[105000] %Error: fifo_chk.sv:55: Assertion failed in tb.dut: imm: full low
+[115000] %Error: fifo_chk.sv:55: Assertion failed in tb.dut: imm: full low
+done
+- fifo_chk.sv:84: Verilog $finish
+- S i m u l a t i o n   R e p o r t: Verilator 5.032 2025-01-01
+- Verilator: $finish at 125ns; walltime 0.007 s; speed 50.309 us/s
+- Verilator: cpu 0.002 s on 1 threads; alloced 89 MB
+[exit status 0]
