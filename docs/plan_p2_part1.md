@@ -159,7 +159,7 @@ goal. Those cross-track acceptance tests remain with Dev 3 after integration.
 - The unnamed Verilator root needs an explicit, reported hierarchy mapping;
   it must not silently become `TOP`. Reset-at-edge ambiguity remains an
   inconclusive result. Parser support for an explicit mapping and the shared
-  edge/epoch helper are outstanding Track A work, not completed coverage.
+  edge/epoch helper are proposed in PR #53; adoption remains pending review.
 
 Review order: agree #47; review the shared helper/mapping APIs and cocotb
 resolver context; implement those Track A/Dev 2 changes; wire Dev 3's raw-event
@@ -169,6 +169,68 @@ last acceptance test.
 
 Reference APIs checked against installed cocotb 2.1.0 and 1.9.2 source and
 https://docs.cocotb.org/en/stable/pytest_plugin.html.
+
+### Caller-declared cocotb equality resolver (December 2 proposal)
+
+`src.hooks.cocotb_resolver.CocotbAnchorResolver` implements `AnchorResolver`
+for an explicitly declared single-signal equality check. This proposal stacks
+on the capture work in #50 (including contracts #47) and the exact-edge helper
+in #53. It changes no shared contract or Track B/C implementation.
+
+The caller must establish the Python predicate and sampling phase. Raw events
+cannot prove those semantics or distinguish decimal `10` from binary `10`.
+`EqualityContext` therefore requires the exact test name, captured signal hint,
+explicit waveform path mapping, clock/reset/polarity, phase, expected bits, and
+both value encodings (`bits`, `unsigned_decimal`, `signed_decimal`, `boolean`).
+For example, after the synchronous simulator invocation returns:
+
+```python
+from pathlib import Path
+from src.hooks.cocotb_resolver import CocotbAnchorResolver, EqualityContext
+from src.waveform import VcdWaveformProvider
+
+context = EqualityContext.model_validate({
+    "test_name": "test_design.fails",
+    "signal_hint": "tb.dut.q", "signal_path": "tb.dut.q",
+    "clock_path": "tb.dut.clk", "reset_path": "tb.dut.rst_n",
+    "reset_active": "0", "phase": "settled",
+    "expected": {"width": 4, "bits": "0001"},
+    "expected_encoding": "unsigned_decimal", "actual_encoding": "bits",
+})
+# event is a validated RawFailureEvent from the completed capture run.
+# The caller verifies current-run provenance and loads that closed waveform.
+assert event.waveform_path
+wave = VcdWaveformProvider.from_path(Path(event.waveform_path))
+anchor = CocotbAnchorResolver(context).resolve(event, wave)
+```
+
+Resolution requires the captured expected value to match the declaration and
+the waveform to reproduce the captured actual value at the exact recorded
+rising edge and declared phase. It preserves X/Z, rejects missing values and
+unrelated operand hints, and refuses invalid timeline/reset context. Enclosing
+handle hints such as `tb` are allowed. It never shifts time, tries alternative
+phases, parses the exception message, guesses radix, or truncates values.
+The provider/event file binding remains the caller's responsibility; this API
+does not authenticate waveform provenance. Analysis inside the simulator is
+rejected.
+
+Two real Icarus tests exercise capture, closed-waveform loading, this resolver,
+and the actual bounded causal engine for an increment bug under cocotb 2.1 and
+1.9.2. These are direct library integration tests, not `explain --anchor` or
+PicoRV32 acceptance coverage. The modern runner test explicitly enables VCD
+output because its default invocation disables dumps.
+
+Arbitrary Python predicates, dynamic scoreboard expectations, multi-signal
+checks, and PicoRV32's `memory.errors` assertion remain unsupported by this
+path. They need richer evidence or a separately reviewed declaration model.
+Dev 3's raw-event CLI wiring and the three-bug PicoRV32 integration remain
+outstanding; the existing RTL log resolver is not a substitute for this path.
+
+Validation of this combined proposal: 861 unit tests passed, 4 skipped,
+119 integration tests deselected; the resolver suite separately passed all
+37 tests, including both real simulator cases. Mypy passed for 32 source
+files; Ruff passed for the new resolver and its tests. This does not rerun or
+supersede every integration result recorded for the prerequisite PRs.
 
 ### Recorded validation (December 1, 2026)
 
