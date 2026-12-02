@@ -11,6 +11,13 @@ dependencies = [
     "pyslang>=12,<13",
 ]
 
+[project.optional-dependencies]
+cocotb = ["pytest>=8,<10", "cocotb>=1.9,<3"]
+cocotb-test = ["pytest>=8,<10", "cocotb>=2.1,<3", "pywellen>=0.25,<1"]
+
+[project.entry-points.pytest11]
+waveroot = "src.hooks.cocotb_plugin.plugin"
+
 [project.scripts]
 waveroot = "src.app.cli:main"
 

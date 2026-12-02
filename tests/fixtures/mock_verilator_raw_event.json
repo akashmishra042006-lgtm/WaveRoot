@@ -1,0 +1,14 @@
+{
+  "source": "sim_log_sva",
+  "test_name": "synthetic_fifo_check",
+  "simulator": "verilator",
+  "waveform_path": "synthetic_fifo.vcd",
+  "sim_time_ps": "55000",
+  "rtl_file": "rtl/fifo.sv",
+  "rtl_line": 42,
+  "scope": "TOP.tb.dut",
+  "label": "fifo_full_matches_count",
+  "dut_signal_hints": [],
+  "raw_message": "[55000] %Error: rtl/fifo.sv:42: Assertion failed in TOP.tb.dut: fifo_full_matches_count: full must be high",
+  "timescale_unit": "ps"
+}
