@@ -16,6 +16,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from src.contracts import (
+    MAX_TIME_PS,
     AnalysisStatus,
     BitRange,
     ClockEdge,
@@ -26,7 +27,6 @@ from src.contracts import (
     GoldenTrace,
     IndeterminateClockError,
     InvalidQueryError,
-    MAX_TIME_PS,
     LogicValue,
     MockFixture,
     MockTrace,
@@ -1581,3 +1581,156 @@ def test_every_byte_prefix_is_rejected_or_agrees_with_the_full_trace(fixture: Mo
     assert _assert_prefix_agrees(GAP_TEXT) > 3
     real = (FIXTURES / "waveform" / "mock_fifo_verilator.vcd").read_text(encoding="utf-8")
     assert _assert_prefix_agrees(real) > 10
+
+
+# Phase 2 shared indexing and explicit simulator-root mapping. Synthetic VCDs.
+def lookup_edge(provider: WaveformProvider, time_ps: int, phase: SamplingPhase = BEFORE) -> Any:
+    from src.waveform import observation_at_edge
+
+    return observation_at_edge(provider, clock_path="top.clk", reset_path="top.rst_n",
+                               reset_active="0", time_ps=time_ps, phase=phase)
+
+
+def test_shared_index_counts_irregular_edges_and_multiple_resets() -> None:
+    # Rising edges are 5, 17, 32, 50, 79 ns: no fixed clock period.
+    provider = crq({0: "0c 0r b0001 q", 5: "1c", 9: "0c 1r", 17: "1c",
+                    20: "0c", 32: "1c", 40: "0c 0r", 50: "1c",
+                    60: "0c 1r", 79: "1c", 90: "0c", 91: ""})
+    for t, epoch, cycle in [(17000, 0, 0), (32000, 0, 1), (79000, 1, 0)]:
+        observation = lookup_edge(provider, t, SETTLED)
+        assert (observation.time_ps, observation.epoch, observation.cycle, observation.phase) == (t, epoch, cycle, SETTLED)
+    expected = golden(ONLY_Q, [*cycle_records({"q": "0001"}, {"q": "0001"}),
+                               *cycle_records({"q": "0010"}, epoch=1)])
+    failure = compare(provider, expected).failure
+    assert failure is not None and failure.observation == lookup_edge(provider, 79000, SETTLED)
+
+
+@pytest.mark.parametrize(("events", "time", "code"), [
+    (clocked({}), 15001, "NOT_CLOCK_EDGE"),
+    (clocked({}), 5000, "RESET_ACTIVE"),
+    (clocked({0: "1r"}), 15000, "NO_RESET_OBSERVED"),
+    (clocked({15: "0r"}), 15000, "RESET_AT_EDGE"),
+    (clocked({15: "0r 1r"}), 15000, "RESET_AT_EDGE"),
+    (clocked({12: "xr"}), 15000, "RESET_UNKNOWN"),
+    (clocked({12: "xc", 13: "0c"}), 15000, "CLOCK_UNKNOWN_TRANSITION"),
+    (clocked({15: "0c 1c"}), 15000, "CLOCK_INDETERMINATE"),
+    (clocked({12: "$dumpoff $end", 20: "$dumpon 0c 1r b0001 q $end"}), 25000, "TRACE_GAP"),
+])
+def test_shared_index_refuses_ambiguous_evidence(events: dict[int, str], time: int, code: str) -> None:
+    from src.waveform import TimelineError
+
+    with pytest.raises(TimelineError) as error:
+        lookup_edge(crq(events), time)
+    assert error.value.diagnostic.code == code
+
+
+@pytest.mark.parametrize("later", ["0c 1c", "0r 1r", "xc", "$dumpoff $end"])
+def test_shared_index_does_not_erase_an_earlier_observation(later: str) -> None:
+    provider = crq(clocked({35: later}))
+    assert lookup_edge(provider, 15000).cycle == 0
+
+
+def test_shared_index_ignores_unknown_reset_before_first_active_sample() -> None:
+    provider = crq({0: "0c xr b0001 q", 5: "1c", 10: "0c 0r", 15: "1c",
+                    20: "0c 1r", 25: "1c", 30: "0c", 31: ""})
+    assert lookup_edge(provider, 25000).cycle == 0
+
+
+@pytest.mark.parametrize("time", [True, -1, 15.5, "15000", MAX_TIME_PS + 1])
+def test_shared_index_rejects_inexact_time(time: Any) -> None:
+    with pytest.raises(InvalidQueryError):
+        lookup_edge(crq(clocked({})), time)
+
+
+def test_shared_index_coverage_width_and_phase_are_checked() -> None:
+    from src.waveform import TimelineError, observation_at_edge
+
+    provider = crq(clocked({}))
+    with pytest.raises(OutOfRangeError):
+        lookup_edge(provider, 100000)
+    with pytest.raises(InvalidQueryError):
+        lookup_edge(provider, 15000, "before")  # type: ignore[arg-type]
+    with pytest.raises(TimelineError, match="must be 1 bit"):
+        observation_at_edge(provider, clock_path="top.q", reset_path="top.rst_n",
+                            reset_active="0", time_ps=15000, phase=BEFORE)
+
+
+def test_unnamed_root_is_opt_in_and_preserves_values_and_times() -> None:
+    text = HEADER.replace("$scope module top $end", "$scope module  $end") + '#0\n0!\nb10xz "\n#7\n1!\n#11\n'
+    with pytest.raises(InvalidTraceError):
+        parse_vcd(text)
+    mapped = VcdWaveformProvider.from_text(text, unnamed_root="chosen")
+    named = VcdWaveformProvider.from_text(text.replace("$scope module  $end", "$scope module chosen $end"))
+    assert mapped.trace.unnamed_root_mapping == "chosen"
+    assert mapped.get_coverage() == named.get_coverage()
+    assert mapped.get_clock_edges("chosen.clk", 0, 10001) == (7000,)
+    assert mapped.get_value_at("chosen.data", 7000).bits == "000010xz"
+    assert mapped.get_window_slice(mapped.trace.signal_paths, 0, 10001) == named.get_window_slice(named.trace.signal_paths, 0, 10001)
+    assert parse_vcd(text, unnamed_root="chosen", keep=["chosen.data"]).signal_paths == ("chosen.data",)
+    assert parse_vcd(HEADER + '#0\n0!\nb0 "\n#1\n', unnamed_root="chosen").unnamed_root_mapping is None
+
+
+@pytest.mark.parametrize("scope", [
+    "$scope module $end\n$scope module $end\n$upscope $end\n$upscope $end",  # nested
+    "$scope module $end\n$upscope $end\n$scope module $end\n$upscope $end",  # two unnamed
+    "$scope module chosen $end\n$upscope $end\n$scope module $end\n$upscope $end",
+    "$scope module $end\n$upscope $end\n$scope module chosen $end\n$upscope $end",
+    "$scope task $end\n$upscope $end",  # not the simulator's unnamed module extension
+])
+def test_unnamed_root_rejects_ambiguous_or_nested_mapping(scope: str) -> None:
+    with pytest.raises(InvalidTraceError):
+        parse_vcd(f"$timescale 1 ps $end\n{scope}\n$enddefinitions $end\n#0\n#1\n", unnamed_root="chosen")
+
+
+@pytest.mark.parametrize("name", ["", "a.b", "a b", "1bad", True])
+def test_unnamed_root_name_must_be_one_component(name: Any) -> None:
+    with pytest.raises(InvalidQueryError):
+        parse_vcd(HEADER + '#0\n0!\nb0 "\n#1\n', unnamed_root=name)
+
+
+def test_root_mapping_cache_identity_metadata_and_diagnostic(tmp_path: Path) -> None:
+    from src.waveform import WaveformOptions, cache_key, load_cached, run_comparison
+
+    text = build_vcd({"q": 4}, [{"q": "0001"}]).replace("$scope module top $end", "$scope module $end")
+    path = tmp_path / "unnamed.vcd"
+    path.write_text(text)
+    cache_dir = tmp_path / "cache"
+    for name in ("top", "alternate", "top"):
+        provider = load_cached(path, cache_dir=cache_dir, unnamed_root=name)
+        assert provider.trace.unnamed_root_mapping == name
+        assert f"{name}.q" in provider.trace.signal_paths
+    assert len(list(cache_dir.glob("*.json"))) == 2
+    assert cache_key(text.encode(), keep=None) != cache_key(text.encode(), keep=None, unnamed_root="top")
+    with pytest.raises(InvalidTraceError):
+        load_cached(path, cache_dir=cache_dir)
+    expected = tmp_path / "golden.jsonl"
+    expected.write_text(golden(ONLY_Q, cycle_records({"q": "0001"})).to_jsonl())
+    for cache in (None, cache_dir):
+        result = run_comparison(WaveformOptions(trace=path, golden=expected, cache_dir=cache, unnamed_root="top"))
+        assert result.status is AnalysisStatus.PASS
+        assert codes_of(result) == ["UNNAMED_ROOT_MAPPED"]
+        assert "top" in result.diagnostics[0].message
+
+
+def test_explicit_root_mapping_through_fst_and_argument_parser(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import argparse
+
+    from src.waveform import (
+        add_waveform_arguments,
+        fst,
+        load_trace,
+        options_from_namespace,
+    )
+
+    text = HEADER.replace("$scope module top $end", "$scope module $end") + '#0\n0!\nb0 "\n#5\n1!\n#10\n'
+    monkeypatch.setattr(fst, "convert_fst_to_vcd_text", lambda *args, **kwargs: text)
+    loaded = load_trace(tmp_path / "sim.fst", unnamed_root="bench")
+    assert loaded.trace.unnamed_root_mapping == "bench"
+    assert loaded.get_clock_edges("bench.clk", 0, 9001) == (5000,)
+    parser = argparse.ArgumentParser()
+    add_waveform_arguments(parser)
+    arguments = ["--trace", "sim.fst", "--golden", "golden.jsonl"]
+    assert options_from_namespace(parser.parse_args(arguments)).unnamed_root is None
+    assert options_from_namespace(parser.parse_args([*arguments, "--unnamed-root", "bench"])).unnamed_root == "bench"
+    with pytest.raises(SystemExit):
+        parser.parse_args([*arguments, "--unnamed-root", "a.b"])
