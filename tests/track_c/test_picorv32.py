@@ -109,6 +109,47 @@ def test_programs_stay_below_the_result_area() -> None:
         assert 4 * len(build().assemble()) <= rv32.RESULTS, name
 
 
+def test_rerun_removes_old_evidence_but_preserves_other_files(tmp_path: Path) -> None:
+    from benchmarks.picorv32.run import clear_run_evidence, results
+
+    details = tmp_path / "failures"
+    details.mkdir()
+    (details / "compare.json").write_text(json.dumps({
+        "message": "old failure", "sim_time_ps": 123, "failure_edge_ps": 100,
+    }))
+    for name in ("results.xml", "dump.fst", "dump.vcd", "named.vcd"):
+        (tmp_path / name).write_text("stale")
+    (tmp_path / "notes.txt").write_text("keep")
+    clear_run_evidence(tmp_path)
+    assert not details.exists()
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["notes.txt"]
+    clear_run_evidence(tmp_path)  # also works when no earlier run exists
+    xml = tmp_path / "results.xml"
+    xml.write_text('<testsuite><testcase name="test_compare"/></testsuite>')
+    assert results(xml, details) == {"test_compare": {"status": "pass", "message": None}}
+
+
+def test_results_keep_assertion_and_handshake_times_distinct(tmp_path: Path) -> None:
+    from benchmarks.picorv32.run import results
+
+    xml = tmp_path / "results.xml"
+    xml.write_text('<testsuite><testcase name="test_compare"><failure/></testcase></testsuite>')
+    (tmp_path / "compare.json").write_text(json.dumps({
+        "message": "wrong store", "sim_time_ps": 6820000, "failure_edge_ps": 6810000,
+    }))
+    entry = results(xml, tmp_path)["test_compare"]
+    assert entry["sim_time_ps"] == 6820000
+    assert entry["failure_edge_ps"] == 6810000
+
+
+def test_skipped_test_is_not_a_pass(tmp_path: Path) -> None:
+    from benchmarks.picorv32.run import results
+
+    xml = tmp_path / "results.xml"
+    xml.write_text('<testsuite><testcase name="test_compare"><skipped/></testcase></testsuite>')
+    assert results(xml, tmp_path)["test_compare"]["status"] == "skipped"
+
+
 def _run(bug: str | None, out: Path) -> tuple[int, dict[str, object]]:
     if shutil.which("verilator") is None or shutil.which("uv") is None:
         pytest.fail("verilator and uv are required (hard gate, not a skip)")
@@ -148,6 +189,11 @@ def test_each_bug_is_detected_by_the_unchanged_testbench(bug: str, tmp_path: Pat
     want, text = EXPECTED[bug]
     assert failing == want, tests
     assert all(text in str(tests[name]["message"]) for name in failing), tests
+    for name in failing:
+        entry = tests[name]
+        assert isinstance(entry["failure_edge_ps"], int)
+        assert entry["failure_edge_ps"] < entry["sim_time_ps"]
+        assert f"at {entry['failure_edge_ps']} ps:" in entry["message"]
 
 
 @pytest.mark.integration
