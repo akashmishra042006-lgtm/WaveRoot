@@ -138,6 +138,35 @@ exit status, post-exit dispatch, and FST decoding. They are **not** causal
 end-to-end coverage, PicoRV32 coverage, or proof of the five-minute onboarding
 goal. Those cross-track acceptance tests remain with Dev 3 after integration.
 
+### Integration follow-up after reviewing PRs #49 and #51
+
+- Contract PR #47 now proposes optional verbatim `scope`/`label` fields and
+  records the disposition of Dev 2's P2-B-07 proposals. Multi-signal anchors
+  remain outside schema 1. The proposed shared Track A edge/epoch helper must
+  preserve existing reset, gap and unknown-clock refusals; its API and adoption
+  remain to be reviewed. The hook does not fabricate simulator scope or an RTL
+  assertion label from a Python test name.
+- PR #49 implements `explain RECORD`, not `explain --anchor`. PR #51's
+  `LogAnchorResolver` requires an RTL file and line. Hook events from Python
+  assertions do not provide that site. End-to-end work needs a separately
+  reviewed cocotb resolution path with explicit clock/reset/phase context,
+  unambiguous signal and value representation, and waveform reproduction.
+  Neither substituting the log resolver nor guessing a phase closes that gap.
+- The PicoRV32 follow-up in PR #52 clears stale run evidence and records the
+  monitor's actual handshake edge separately from the later Python assertion
+  time. The hook continues to capture assertion time. No automatic shift to
+  the monitor's edge is authorized by the raw-event contract.
+- The unnamed Verilator root needs an explicit, reported hierarchy mapping;
+  it must not silently become `TOP`. Reset-at-edge ambiguity remains an
+  inconclusive result. Parser support for an explicit mapping and the shared
+  edge/epoch helper are outstanding Track A work, not completed coverage.
+
+Review order: agree #47; review the shared helper/mapping APIs and cocotb
+resolver context; implement those Track A/Dev 2 changes; wire Dev 3's raw-event
+CLI inputs; then run the three PicoRV32 bugs through the real hook, resolver,
+and bounded causal step. Detection-only benchmark runs do not satisfy that
+last acceptance test.
+
 Reference APIs checked against installed cocotb 2.1.0 and 1.9.2 source and
 https://docs.cocotb.org/en/stable/pytest_plugin.html.
 
