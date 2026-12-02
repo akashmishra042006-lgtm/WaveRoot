@@ -1,7 +1,7 @@
 """Shared exact edge/epoch indexing for comparison and Phase 2 resolvers.
 
 No period, sampling phase or event time is inferred. The public lookup scans
-only through its requested edge; later corrupt/ambiguous evidence cannot erase
+only through its requested edge; later gaps or ambiguous edges cannot erase
 an earlier observation. TimelineError carries the comparison diagnostic.
 """
 

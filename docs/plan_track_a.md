@@ -279,3 +279,17 @@ with this explicit option after review.
 Tests use synthetic VCD evidence and the existing comparison regression suite;
 they do not establish a working cocotb-to-causal pipeline. After review, Dev 2
 can replace its duplicate epoch/cycle calculation with `observation_at_edge`.
+
+### Validation of this proposal
+
+- Focused waveform/parser/cache/options/FST suite: **254 passed, 1 skipped**
+  (`fst2vcd` unavailable for its real-converter test).
+- Full unit suite on the independent main-based branch: **783 passed,
+  4 skipped, 109 integration tests deselected**. Local API tests ran with
+  loopback sockets available.
+- Existing real simulator → Track A → Track B directed benchmark suite:
+  **8 passed** (four correct/mutant pairs). This is regression evidence for
+  the existing engine pipeline, not Phase 2 cocotb/resolver integration.
+- `uv sync --locked`, `uv run mypy src/` (26 files), new timeline-module Ruff
+  checks and `git diff --check`: passed. Locked setup needed network access
+  for the package build dependency after the sandbox blocked PyPI DNS.
