@@ -18,7 +18,14 @@ from typing import TYPE_CHECKING, Any
 
 from src.contracts import AnchorSource, RawFailureEvent
 
-from .capture import find_waveform, in_simulator, write_event
+from .capture import (
+    find_waveform,
+    in_simulator,
+    raw_failure,
+    read_evidence,
+    with_waveform,
+    write_event,
+)
 
 if TYPE_CHECKING:
     from src.hooks.cocotb_resolver import EqualityContext
@@ -38,8 +45,7 @@ def junit_fallback(path: Path, run: Run, waveform: str, simulator: str) -> None:
     if not path.is_file() or path.stat().st_mtime_ns < run.started_ns:
         return
     captured = {
-        RawFailureEvent.model_validate_json(p.read_text()).test_name
-        for p in run.anchors.glob("*.json")
+        raw_failure(read_evidence(p)).test_name for p in run.anchors.glob("*.json")
     }
     root = ET.parse(path).getroot()
     for case in root.iter("testcase"):
@@ -73,7 +79,8 @@ def dispatch(
     for path in sorted(run.anchors.glob("*.json")):
         if path in run.dispatched:
             continue
-        event = RawFailureEvent.model_validate_json(path.read_text())
+        evidence = read_evidence(path)
+        event = raw_failure(evidence)
         wave = Path(event.waveform_path)
         if (
             not event.waveform_path
@@ -184,10 +191,11 @@ def watch_runner(
                     directory, run.started_ns, extra.get("WAVEROOT_WAVEFORM")
                 )
                 for path in run.anchors.glob("*.json"):
-                    event = RawFailureEvent.model_validate_json(path.read_text())
+                    evidence = read_evidence(path)
+                    event = raw_failure(evidence)
                     if not event.waveform_path and waveform:
                         write_event(
-                            event.model_copy(update={"waveform_path": waveform}),
+                            with_waveform(evidence, waveform),
                             run.anchors,
                         )
                 xml_name = bound.arguments.get("results_xml")
@@ -205,7 +213,8 @@ def watch_runner(
                 # each completed run before returning control to the caller.
                 copies: dict[str, str] = {}
                 for path in run.anchors.glob("*.json"):
-                    event = RawFailureEvent.model_validate_json(path.read_text())
+                    evidence = read_evidence(path)
+                    event = raw_failure(evidence)
                     source = event.waveform_path
                     if (
                         source
@@ -223,7 +232,7 @@ def watch_runner(
                             shutil.copy2(source, destination)
                             copies[source] = str(destination)
                         write_event(
-                            event.model_copy(update={"waveform_path": copies[source]}),
+                            with_waveform(evidence, copies[source]),
                             run.anchors,
                         )
                 if contexts:
@@ -231,8 +240,12 @@ def watch_runner(
                     from src.hooks.equality_transport import write_equality_context
 
                     for path in run.anchors.glob("*.json"):
-                        event = RawFailureEvent.model_validate_json(path.read_text())
-                        if event.test_name in contexts:
+                        evidence = read_evidence(path)
+                        event = raw_failure(evidence)
+                        if (
+                            isinstance(evidence, RawFailureEvent)
+                            and event.test_name in contexts
+                        ):
                             write_equality_context(path, contexts[event.test_name])
                 if analyze:
                     dispatch(run, rtl)

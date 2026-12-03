@@ -12,7 +12,18 @@ from src.contracts import (
     SignalPath,
     TimePs,
 )
-from src.hooks.cocotb_plugin.capture import in_simulator, simulation_time_ps
+from src.hooks.cocotb_plugin.capture import (
+    MonitorEqualityFailure,
+    in_simulator,
+    simulation_time_ps,
+)
+
+__all__ = [
+    "CapturedMonitorValue",
+    "MonitorEqualityFailure",
+    "record_monitor_equality_edge",
+    "sample_monitor_value",
+]
 
 
 class CapturedMonitorValue(ContractModel):

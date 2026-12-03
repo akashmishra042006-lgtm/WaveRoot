@@ -105,8 +105,34 @@ require an active simulator and never read waveform files or run analysis.
 The future monitor resolver must reproduce both observations and check the
 whole intervening interval for transitions, dump gaps, ambiguous clocks and
 reset changes. Equal endpoints alone are insufficient. These helpers return
-capture evidence only; attaching it to the eventual failed test, snapshotting
-the full envelope, and automatic CLI dispatch remain a separate adoption step.
+capture evidence only.
+
+### Binding a monitor check to its failure
+
+To attach a check to the failing test, raise
+`MonitorEqualityFailure(check)` (exported from `src.hooks.monitor_capture`).
+Capture then writes a versioned `MonitorFailureEvidence` envelope
+(`evidence_kind="monitor_equality"`, `evidence_version=1`) that encloses the
+raw failure event and the exact sample. Binding is by exception identity only.
+No global pending sample is kept. An unrelated exception chained from a monitor
+failure (`__cause__`) is captured as a plain raw event, so no evidence is
+inferred from a wrapped exception. If the scheduler reports a
+`MonitorEqualityFailure` that the assertion-site wrapper never observed, the
+classic hook raises rather than relabel callback time as failure time.
+
+Runner snapshotting rewrites only the enclosed failure's `waveform_path`, so the
+check survives unchanged. JUnit fallback and post-exit dispatch read both
+shapes. Raw events keep their existing format, and equality-context sidecars
+are still written only for raw events. Unknown envelope versions are rejected.
+`tests/test_monitor_lifecycle.py` covers binding, versioning, snapshot, JUnit
+and single dispatch. The real Icarus case in `tests/test_cocotb_resolver.py`
+raises the failure under both cocotb 1.9.2 and 2.1.0. It asserts that the
+saved envelope keeps the 25 ns edge and the 27 ns failure time and points at
+the snapshotted VCD.
+
+**Not done:** no monitor resolver consumes the envelope yet. `waveroot explain`
+receives it but cannot resolve it. Monitor evidence therefore produces no
+end-to-end analysis, and no PicoRV32 acceptance claim is made.
 
 Real Icarus tests under cocotb 1.9 and 2.1 now exercise parent-written context
 replay after snapshotting, and record an earlier monitor sample and later edge.
