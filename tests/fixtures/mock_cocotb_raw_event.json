@@ -1,0 +1,14 @@
+{
+  "source": "cocotb_hook",
+  "test_name": "test_fifo_wrap",
+  "simulator": "verilator",
+  "waveform_path": "sim_build/dump.fst",
+  "sim_time_ps": "55000",
+  "rtl_file": null,
+  "rtl_line": null,
+  "dut_signal_hints": ["dut.full"],
+  "expected_val": "1",
+  "actual_val": "0",
+  "raw_message": "Synthetic fixture: assert dut.full.value == 1 (observed 0)",
+  "timescale_unit": "ps"
+}

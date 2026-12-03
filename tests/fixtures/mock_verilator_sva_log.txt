@@ -1,0 +1,6 @@
+# Synthetic fixture, not simulator execution evidence.
+%Warning-WIDTHEXPAND: rtl/fifo.sv:18:21: Operator ADD expects 32 bits on the LHS.
+%Warning-UNUSEDSIGNAL: rtl/fifo.sv:9:15: Signal is not used: 'debug_count'
+[55000] %Error: rtl/fifo.sv:42: Assertion failed in TOP.tb.dut: fifo_full_matches_count: full must be high
+%Error: rtl/fifo.sv:42: Verilog $stop
+Aborting...
