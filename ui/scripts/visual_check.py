@@ -147,6 +147,10 @@ GRAPH_JS = """() => {
 }"""
 
 
+AXE_JS = """async () => (await axe.run(document, {runOnly: {type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']}}))
+  .violations.flatMap(v => v.nodes.map(n => `${v.id} (${v.impact}): ${n.target.join(' ')}`))"""
+
+
 def main(out: Path) -> int:
     out.mkdir(parents=True, exist_ok=True)
     server = serve()
@@ -262,6 +266,44 @@ def main(out: Path) -> int:
             graph[view] = {**m, "ok": ok}
         page.close()
         results["graph"] = graph
+
+        # Accessibility (UI usability plan, phase 5): axe-core's WCAG 2.1 A/AA
+        # rules on the states people actually see; any violation fails.
+        axe_src = (Path(__file__).resolve().parents[1] / "node_modules" / "axe-core" / "axe.min.js").read_text()
+
+        def axe(page: Any) -> list[str]:
+            page.add_script_tag(content=axe_src)
+            return list(page.evaluate(AXE_JS))
+
+        accessibility: dict[str, object] = {}
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        page.goto(url)
+        accessibility["start page"] = axe(page)
+        page.get_by_test_id("sample-select").select_option("real-fifo-fail")
+        page.get_by_test_id("run-title").wait_for()
+        page.wait_for_timeout(400)
+        accessibility["FIFO report"] = axe(page)
+        page.get_by_test_id("graph-view-full").click()
+        page.get_by_test_id("suspects-more").click()
+        page.locator("[data-testid=assertions-details] summary").click()
+        page.wait_for_timeout(300)
+        accessibility["FIFO report, everything expanded"] = axe(page)
+        for sample in ("real-alu-x", "real-fifo-pass", "real-timeout", "state-inconclusive"):
+            page.get_by_test_id("sample-select").select_option(sample)
+            page.wait_for_timeout(300)
+            accessibility[sample] = axe(page)
+        page.close()
+        page = browser.new_page(viewport={"width": 375, "height": 800})
+        page.goto(url)
+        page.get_by_test_id("sample-select").select_option("real-fifo-fail")
+        page.get_by_test_id("run-title").wait_for()
+        for tab in ("Suspects", "Graph", "Source", "Waveforms"):
+            page.get_by_role("tab", name=tab).click()
+            page.wait_for_timeout(200)
+            accessibility[f"phone, {tab} tab"] = axe(page)
+        page.close()
+        failed |= any(accessibility.values())
+        results["accessibility"] = accessibility
 
         # Performance on a bounded large viewport.
         big = out / "large_report.json"

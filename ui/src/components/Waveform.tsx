@@ -130,7 +130,7 @@ export function Waveform({ doc, sel, dispatch }: { doc: Loaded; sel: Selection; 
             );
           })}
         </div>
-        <div className="wave-scroll" ref={box}>
+        <div className="wave-scroll" ref={box} tabIndex={0} role="region" aria-label="Waveform tracks (scrolls horizontally)">
           <div className="wave-axis" style={{width,height:ROW_H}} aria-label="Time axis in picoseconds">
             {Array.from({length:5},(_,i)=>{const time=win.start+(win.end-win.start)*BigInt(i)/4n;return <span key={i} style={{left:`${i*25}%`,transform:i===4?"translateX(-100%)":i===0?undefined:"translateX(-50%)"}}>{formatTime(time)}</span>;})}
           </div>

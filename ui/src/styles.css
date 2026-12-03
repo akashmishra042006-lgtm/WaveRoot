@@ -718,3 +718,8 @@ button:hover {
 .run-yourself ol { margin: 0.4rem 0 0; padding-left: 1.3rem; }
 .run-yourself .command { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; margin: 0.2rem 0 0.5rem; }
 .run-yourself code { overflow-wrap: anywhere; }
+/* Phase 5: React Flow's attribution link meets WCAG AA contrast (it was 2.78:1). */
+.react-flow__attribution { background: #101a28 !important; }
+.react-flow__attribution a { color: #c8d6e5 !important; }
+/* Phase 5: the selected tab uses the dark text primary buttons use (white on cyan was 1.7:1). */
+.tabs [role="tab"][aria-selected="true"] { color: #071820; font-weight: 650; }

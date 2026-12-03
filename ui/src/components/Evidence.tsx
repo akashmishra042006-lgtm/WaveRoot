@@ -112,7 +112,7 @@ export function SourceView({
       body = (
         <>
           <p className="verified" data-testid="source-verified">✓ Revision checked: SHA-256 matches the report.</p>
-          <ol className="code" aria-label={`${file.path} source`}>
+          <ol className="code" aria-label={`${file.path} source`} tabIndex={0}>
             {lines.map((line, i) => {
               const n = i + 1;
               const hit = n >= span.line && n <= span.end_line;

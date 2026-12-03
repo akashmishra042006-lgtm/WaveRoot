@@ -85,9 +85,18 @@ render at about 4 px); long source lines run off the source panel.
   #1 and the source line stay on the first screen, the waveform panel does
   not; after "Got it" the phase 2 layout is back. CI checks both visits.
 
-## Phase 5: accessibility and polish
-WCAG AA contrast for secondary text, an optional light theme following the
-system setting, visible focus on new controls, consistent number format.
+## Phase 5: accessibility and polish (accessibility done)
+- An axe-core (4.10.2, dev dependency only) WCAG 2.1 A/AA audit found three
+  real problems, all fixed: React Flow's attribution link at 2.78:1 contrast;
+  the phone layout's selected tab, white on cyan at 1.7:1; and two scrolling
+  regions (source code, waveform tracks) that keyboard users could not focus.
+- Zero violations now on the start page, the FIFO report (default and with
+  everything expanded), the ALU, pass, timeout and inconclusive reports, all
+  four phone tabs, and the hosted build.
+- CI: `visual_check.py` runs that audit on 11 states and fails on any
+  violation (checked by reintroducing the tab contrast bug: it fails).
+- Not done: an optional light theme, and thousands separators in times
+  ("55,000 ps"), which would touch many exact-text tests.
 
 ## How we know it is better
 CI layout assertions (one-screen target, minimum graph label size, no clipped
