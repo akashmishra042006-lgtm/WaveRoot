@@ -14,11 +14,14 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from src.contracts import AnchorSource, RawFailureEvent
 
 from .capture import find_waveform, in_simulator, write_event
+
+if TYPE_CHECKING:
+    from src.hooks.cocotb_resolver import EqualityContext
 
 
 @dataclass
@@ -106,6 +109,7 @@ def watch_runner(
     runs: list[Run],
     rtl: str | None = None,
     analyze: bool = False,
+    equality_contexts: tuple[EqualityContext, ...] = (),
 ) -> Callable[..., Any]:
     """Wrap synchronous cocotb Runner.test (bound or unbound), preserving errors.
 
@@ -113,7 +117,12 @@ def watch_runner(
     cannot be dispatched by this invocation. No background processes are joined
     by guessing PIDs or waiting for file sizes to stabilize.
     """
+    contexts = {context.test_name: context for context in equality_contexts}
+    if len(contexts) != len(equality_contexts):
+        raise ValueError("duplicate equality context test names")
     if getattr(test, "_waveroot_watched", False):
+        if contexts:
+            raise ValueError("cannot attach new context to an already watched runner")
         return test
     signature = inspect.signature(test)
 
@@ -217,6 +226,14 @@ def watch_runner(
                             event.model_copy(update={"waveform_path": copies[source]}),
                             run.anchors,
                         )
+                if contexts:
+                    # Import only in the parent, after all event rewrites finish.
+                    from src.hooks.equality_transport import write_equality_context
+
+                    for path in run.anchors.glob("*.json"):
+                        event = RawFailureEvent.model_validate_json(path.read_text())
+                        if event.test_name in contexts:
+                            write_equality_context(path, contexts[event.test_name])
                 if analyze:
                     dispatch(run, rtl)
             except Exception as exc:  # noqa: BLE001 - Optional capture must preserve the original test outcome.
