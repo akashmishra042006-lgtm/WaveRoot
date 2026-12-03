@@ -71,10 +71,19 @@ render at about 4 px); long source lines run off the source panel.
   below 11 px in either view. The layout check walks back along the path
   (clicking an input re-focuses the view) before clicking the earlier node.
 
-## Phase 4: first-time guidance
-A dismissible "how to read this" strip; plain-language sample names; "mutant"
-and "correct" explained where they appear; a three-step "run it yourself" box
-on the hosted site.
+## Phase 4: first-time guidance (done)
+- A compact "How to read this" strip (first failure, ranked suspects as
+  evidence not proof, the evidence panels; what mutant and correct mean) with
+  the first report; "Got it" hides it for good (browser storage; if storage is
+  blocked it stays hidden for the session and nothing breaks).
+- Sample names say what each bug is (e.g. "FIFO mutant, real Verilator run:
+  the wrap bit is not toggled"); the run panel's variants read "mutant
+  (injected bug)" and "correct (original design)".
+- Hosted site: a collapsible "Run it yourself, in three steps" box with
+  copyable commands.
+- Cost: the strip takes two lines. First visit at 1440x900: failure, suspect
+  #1 and the source line stay on the first screen, the waveform panel does
+  not; after "Got it" the phase 2 layout is back. CI checks both visits.
 
 ## Phase 5: accessibility and polish
 WCAG AA contrast for secondary text, an optional light theme following the

@@ -219,21 +219,27 @@ def main(out: Path) -> int:
         # First screen (UI usability plan, phase 2): on the real FIFO report the
         # key evidence must be visible without scrolling. Required parts are the
         # levels the layout reaches; the rest is recorded, not required.
+        # "returning": the how-to strip dismissed; "first visit": it is shown
+        # (phase 4), so the waveform is recorded there but not required.
         first_screen: dict[str, object] = {}
         required = {
-            (1920, 1080): ("failure", "suspect1", "sourceLine", "waveformTop", "waveformTrack"),
-            (1440, 900): ("failure", "suspect1", "sourceLine", "waveformTop"),
+            ("returning", 1920, 1080): ("failure", "suspect1", "sourceLine", "waveformTop", "waveformTrack"),
+            ("returning", 1440, 900): ("failure", "suspect1", "sourceLine", "waveformTop"),
+            ("first visit", 1920, 1080): ("failure", "suspect1", "sourceLine", "waveformTop"),
+            ("first visit", 1440, 900): ("failure", "suspect1", "sourceLine"),
         }
-        for (w, h), must in required.items():
-            page = browser.new_page(viewport={"width": w, "height": h})
+        for (visit, w, h), must in required.items():
+            page = browser.new_page(viewport={"width": w, "height": h})  # fresh storage each time
             page.goto(url)
             page.get_by_test_id("sample-select").select_option("real-fifo-fail")
             page.get_by_test_id("run-title").wait_for()
+            if visit == "returning":
+                page.get_by_test_id("howto-dismiss").click()
             page.wait_for_timeout(300)
             seen = page.evaluate(FIRST_SCREEN_JS, h)
             missing = [k for k in must if not seen[k]]
             failed |= bool(missing)
-            first_screen[f"{w}x{h}"] = {"visible": seen, "required": list(must), "missing": missing, "ok": not missing}
+            first_screen[f"{visit} {w}x{h}"] = {"visible": seen, "required": list(must), "missing": missing, "ok": not missing}
             page.close()
         results["first_screen"] = first_screen
 

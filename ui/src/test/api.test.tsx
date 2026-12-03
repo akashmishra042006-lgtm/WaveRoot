@@ -68,6 +68,14 @@ describe("the local service is optional", () => {
     expect(screen.getByTestId("service-retry")).toBeInTheDocument();
   });
 
+  it("explains what the variants are", async () => {
+    render(<App client={fakeClient()} />);
+    const variant = await screen.findByTestId("run-variant");
+    expect(variant).toHaveTextContent("mutant (injected bug)");
+    expect(variant).toHaveTextContent("correct (original design)");
+    expect(variant).toHaveValue("mutant");
+  });
+
   it("retries on request", async () => {
     const user = userEvent.setup();
     const health = vi.fn().mockRejectedValueOnce(new ApiError("down", "offline")).mockResolvedValue(undefined);
