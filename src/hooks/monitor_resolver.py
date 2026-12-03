@@ -56,6 +56,9 @@ class MonitorRefusal(StrEnum):
     MATCHES_EXPECTED = "matches_expected"
 
 
+# Combined ruling (§17.5 item 8): the resolver's own refusals carry a stable
+# code for Track C (Dev 3 seat); Track A's typed errors propagate unchanged with
+# their diagnostics (Dev 2 seat).
 class MonitorResolutionError(ContractError):
     """The monitor evidence, consumer context and waveform do not agree."""
 
@@ -64,6 +67,11 @@ class MonitorResolutionError(ContractError):
         super().__init__(f"{code.value}: {message}")
 
 
+# Reconciled decision 2 (§17.5 item 2): check_id is NOT pinned here. Dev 2's
+# seat wanted it pinned; Dev 3's seat noted it names one occurrence
+# (e.g. store[17].data), which runner-level config keyed by test name cannot
+# know, and exception-identity binding already makes the check unique. It is
+# reported verbatim in the anchor detail instead.
 class MonitorContext(ContractModel):
     """Consumer configuration for one test's monitor checks (spec §17.5 item 2).
 
@@ -95,6 +103,10 @@ def _refuse(code: MonitorRefusal, message: str) -> MonitorResolutionError:
     return MonitorResolutionError(code, message)
 
 
+# Reconciled decision 1 (§17.5 item 1): conform to the existing AnchorResolver
+# protocol with the envelope required at construction (Dev 2's seat) rather
+# than a separate envelope-typed method (Dev 3's seat). Both block a stripped
+# failure; this keeps §17.3's "no new AnchorResolver signature".
 class MonitorAnchorResolver:
     """AnchorResolver for one captured monitor equality envelope.
 
@@ -151,6 +163,9 @@ class MonitorAnchorResolver:
                 MonitorRefusal.PHASE_POLICY_MISMATCH,
                 "check phases do not match the declared phase policy",
             )
+        # Reconciled decision 3 (§17.5 item 3): refuse (Dev 2's seat) rather than
+        # ignore (Dev 3's seat). Parsed values mean a second, assertion-derived
+        # predicate competes with the typed check; refusing is the safer side.
         if failure.expected_val is not None or failure.actual_val is not None:
             raise _refuse(
                 MonitorRefusal.COMPETING_PREDICATE,

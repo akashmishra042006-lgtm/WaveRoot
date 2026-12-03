@@ -21,6 +21,10 @@ from src.hooks.equality_transport import context_path
 from src.hooks.monitor_resolver import MonitorContext
 
 
+# Reconciled decision 4 (§17.5 item 9): ship transport now (Dev 3's seat)
+# rather than defer it (Dev 2's seat); without it explain --anchor could not
+# replay an envelope without reading config from the working directory,
+# which §17.4 forbids.
 class MonitorContextSidecar(ContractModel):
     kind: Literal["monitor_context"] = "monitor_context"
     version: Annotated[int, Field(strict=True, ge=1, le=1)] = 1
