@@ -681,3 +681,94 @@ it can be compared with elaborated RTL; it is not evidence that the root's
 name was `TOP`. A reset change at a clock edge remains ambiguous under schema
 1, even when a testbench commonly drives that way. Retain an inconclusive
 result rather than infer simulator phases from waveform record order.
+
+### 17.3 Monitor equality evidence proposal (review pending; no consumer adoption)
+
+The PicoRV32 monitor exposes three distinct times: it reads bus values, records
+a later rising handshake edge, and eventually raises a Python failure. Its
+current `memory.errors` assertion does not identify an HDL equality operand.
+Adding only an earlier edge timestamp to a raw event would not establish which
+signal, value, phase or expectation was checked.
+
+This proposal adds two evidence models, not a new schema-1 anchor or a new
+`AnchorResolver` signature. `MonitorFailureEvidence` is a **separate envelope**
+with `evidence_kind: "monitor_equality"`, integer `evidence_version: 1`, a
+`failure: RawFailureEvent`, and a `check: MonitorEqualitySample`. Unknown
+versions and fields are rejected. Old raw-event consumers reject the envelope
+shape instead of silently ignoring an earlier observation. Producers must not
+strip the envelope and feed its failure to a different resolver as a fallback.
+RawFailureEvent, its existing JSON shape, and all schema-1 models are unchanged.
+
+`MonitorEqualitySample` contains:
+
+| Field | Meaning |
+| --- | --- |
+| `check_id` | Nonblank producer identifier for this exact check occurrence, e.g. `store[17].data`; not an RTL label. |
+| `expectation_origin` | Nonblank description identifying the external oracle and occurrence that supplied the expected bits. This is attribution, not authenticated proof. |
+| `signal_hint`, `clock_hint` | Explicit HDL paths from the monitor, to be bound unambiguously to waveform paths by the consumer. |
+| `sample_time_ps`, `sample_phase` | Exact time and declared waveform phase of the captured, unmodified HDL vector. |
+| `edge_time_ps`, `edge_phase` | Separately recorded rising edge and declared phase for the proposed equality observation. Never computed by subtracting a period from failure time. |
+| `expected`, `actual` | Equal-width LogicValues; expected fully known, actual may contain X/Z; values must differ. No radix inference, padding, masking or truncation. |
+
+All times use section 4's exact integer-ps/string-JSON convention. The envelope
+requires a cocotb_hook failure with a nonblank test name and known failure time,
+and `sample_time_ps <= edge_time_ps <= failure.sim_time_ps`. A same-time sample
+requires identical sample/edge phases. An earlier sample is restricted to a
+declared `settled` sample and `before` edge. The raw failure time is preserved
+even when later than both monitor times. These are structural checks only:
+successful validation does not establish that the monitor told the truth or
+that a waveform reproduces its claim. An empty failure.waveform_path may be
+retained as unresolved capture evidence; it never permits analysis.
+
+Future producer and consumer obligations, requiring cross-track review:
+
+1. **Explicit opt-in producer binding.** Attach the check to the exact failed
+   test/exception and current simulator invocation. Do not scrape an error
+   message, reuse a previous run's check, select a stale global monitor record,
+   or associate an unrelated failure with the first recorded bus error. If
+   several checks compete and no unique check is identified, refuse resolution.
+   The producer records both the actual signal sample and the actual edge as
+   they occur; a fixed-period estimate is not evidence.
+2. **Closed artifact and identity.** Preserve the enclosing failure and current
+   run's waveform together through parent-side snapshotting. Only resolve after
+   the synchronous simulator has returned. Bind test/check identity and map the
+   signal and clock hints explicitly; refuse ambiguity. Clock/reset/polarity
+   and phase policy remain required consumer configuration. Never infer them
+   from text or try phases until one happens to match.
+3. **Reproduce the sampling claim.** Check signal width and actual bits against
+   the waveform at the declared sample observation and target observation.
+   For an earlier sample, the target must be the first recorded rising edge
+   after that sample. Verify the signal is continuously available and unchanged
+   throughout `(sample_time_ps, edge_time_ps)`; equal endpoint values alone do
+   not suffice (a toggle away and back invalidates the transfer). Ambiguous
+   same-timestamp changes, unknown clock transitions, dump gaps and incomplete
+   coverage are refusals, not guessed scheduling. Check the target with the
+   shared edge/epoch helper, including reset rules. A reset between sample and
+   edge invalidates a historical transfer, even if the value returns unchanged.
+4. **Preserve the declared predicate.** This proposal only represents an
+   explicit `one unmodified HDL vector == externally supplied expected vector`
+   check. Expected values may vary between check occurrences, but cannot be
+   derived by inspecting the failing waveform or the injected bug. The check
+   identity/oracle declaration and the full envelope must remain available
+   alongside the report; anchor detail identifies sample, edge and failure
+   times and the declared check. An eventual resolver returns a schema-1
+   single-signal anchor only when all obligations hold; otherwise it retains
+   evidence and returns a typed refusal. No adapter is implemented here.
+
+PicoRV32 adoption is **not** automatic. Its pending write address and data can
+come from different handshakes. Its memory word is byte-mask merged, so that
+word cannot be labeled as the raw `wdata` sample. A separately justified,
+unambiguous full-vector address or data check may use this proposal only with
+the corresponding signal's own sample and edge. Partial-write/masked-memory
+predicates, extra/missing stores, duplicate-W protocol history, and compound
+address/data checks remain outside this proposal. In particular, declaring
+`wvalid == 0` without proving the historical protocol condition does not turn
+a duplicate-W violation into a supported equality check. No claim is made that
+this evidence model closes all three benchmark cases or five-minute onboarding.
+
+Review sequence: Dev 1 proposes these models and synthetic contract fixtures;
+Dev 2 reviews reproduction/refusal and resolver API requirements; Dev 3 reviews
+monitor adoption, artifact transport and CLI dispatch. Only after agreement
+should capture, resolvers, benchmarks or app modules adopt the envelope. The
+synthetic fixture and validation tests are contract coverage only, not monitor,
+simulator, functional resolver or end-to-end coverage.

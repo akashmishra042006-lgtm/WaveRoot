@@ -1,0 +1,31 @@
+{
+  "benchmark": "picorv32",
+  "bug": "bug_02_axi_wvalid_held",
+  "comment": "Grader-only ground truth; never an analysis input. Read after analysis; recompute the hash first.",
+  "mutation": {
+    "file": "rtl/picorv32.v",
+    "kind": "handshake_valid_held",
+    "description": "The AXI adapter's mem_axi_wvalid no longer drops after its handshake (the !ack_wvalid term is removed), so a second W beat is offered for the same write address while the B response is pending.",
+    "accepted_spans": [
+      {
+        "path": "rtl/picorv32.v",
+        "start_line": 2781,
+        "end_line": 2781,
+        "sha256": "7d0bd965ae0aad8f95b794d6ba97e10d428220fa2ab701d46a7ceaab397c42d2"
+      }
+    ]
+  },
+  "expected_detection": "AXI protocol monitor (second W beat), in any test with a store",
+  "track_b_support_before_analysis": {
+    "recorded": "2026-12-01, before any analysis of this bug",
+    "driver": "axi_adapter.mem_axi_wvalid",
+    "driver_span": [
+      2781,
+      2781
+    ],
+    "process": "assign",
+    "unsupported": null,
+    "note": "Line-precise driver.",
+    "path_risk": "The causal path from a failing result word or bus signal back to this driver may pass through clocked processes with blocking assignments (Track B B-06), where the slice stops."
+  }
+}
