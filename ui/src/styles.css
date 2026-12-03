@@ -698,3 +698,10 @@ button:hover {
 .failure-meta .also, .failure-meta .comparison-counts { margin: 0; padding: 0; }
 .failure-strip { padding-top: 0.7rem; padding-bottom: 0.7rem; }
 .service-compact { font-size: 0.9em; }
+.segmented { display: inline-flex; gap: 0; margin-right: 0.75rem; }
+.segmented button { border-radius: 0; }
+.segmented button:first-child { border-radius: 6px 0 0 6px; }
+.segmented button:last-child { border-radius: 0 6px 6px 0; margin-left: -1px; }
+.segmented button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+/* UI phase 3: every node label stays at 11 px or more at the minimum zoom (MIN_ZOOM = 11/12). */
+.node-detail { font-size: 12px; }

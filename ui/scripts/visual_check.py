@@ -135,6 +135,18 @@ FIRST_SCREEN_JS = """(H) => {
 }"""
 
 
+GRAPH_JS = """() => {
+  const vp = document.querySelector('#graph .react-flow__viewport');
+  const zoom = new DOMMatrix(getComputedStyle(vp).transform).a;
+  const nodes = [...document.querySelectorAll('#graph .react-flow__node')];
+  const sizes = nodes.flatMap(n => [...n.querySelectorAll('strong, .node-detail')].map(e => parseFloat(getComputedStyle(e).fontSize) * zoom));
+  const pane = document.querySelector('#graph .react-flow').getBoundingClientRect();
+  const inside = nodes.filter(n => { const r = n.getBoundingClientRect(); return r.left >= pane.left - 1 && r.right <= pane.right + 1 && r.top >= pane.top - 1 && r.bottom <= pane.bottom + 1; }).length;
+  return {drawn: nodes.length, fully_in_pane: inside, zoom: Math.round(zoom * 1000) / 1000,
+          smallest_label_px: Math.round(Math.min(...sizes) * 10) / 10};
+}"""
+
+
 def main(out: Path) -> int:
     out.mkdir(parents=True, exist_ok=True)
     server = serve()
@@ -157,7 +169,11 @@ def main(out: Path) -> int:
             if width <= 700:
                 page.get_by_role("tab", name="Suspects").click()
             if width > 700:
-                # Exercise the actual React Flow node, not its list equivalent.
+                # Exercise the actual React Flow node, not its list equivalent. The
+                # default causal-path view starts at suspect #1; clicking its input
+                # re-focuses the view there, which draws wptr.c2.settled (walking back).
+                assert page.locator('.react-flow__node[data-id="wptr.c2.settled"]').count() == 0
+                page.locator('.react-flow__node[data-id="wptr.c3.before"]').click()
                 page.locator('.react-flow__node[data-id="wptr.c2.settled"]').click()
                 assert page.get_by_test_id("cursor-time").inner_text() == "45000 ps"
                 assert "35-40" in page.get_by_test_id("source-location").inner_text()
@@ -220,6 +236,26 @@ def main(out: Path) -> int:
             first_screen[f"{w}x{h}"] = {"visible": seen, "required": list(must), "missing": missing, "ok": not missing}
             page.close()
         results["first_screen"] = first_screen
+
+        # Graph readability (UI usability plan, phase 3): on the real FIFO report
+        # the default causal-path view must fit in its pane, and no node label
+        # may render below 11 px in either view (font size x React Flow zoom).
+        graph: dict[str, object] = {}
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        page.goto(url)
+        page.get_by_test_id("sample-select").select_option("real-fifo-fail")
+        page.get_by_test_id("run-title").wait_for()
+        page.wait_for_timeout(500)
+        for view in ("path", "full"):
+            if view == "full":
+                page.get_by_test_id("graph-view-full").click()
+                page.wait_for_timeout(500)
+            m = page.evaluate(GRAPH_JS)
+            ok = m["smallest_label_px"] >= 11 and (view == "full" or m["fully_in_pane"] == m["drawn"])
+            failed |= not ok
+            graph[view] = {**m, "ok": ok}
+        page.close()
+        results["graph"] = graph
 
         # Performance on a bounded large viewport.
         big = out / "large_report.json"
