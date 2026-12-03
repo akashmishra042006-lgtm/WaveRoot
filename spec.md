@@ -798,9 +798,13 @@ monitor-to-analysis coverage.
 
 Dev 2's and Dev 3's §17.3 reviews were done by two independent AI reviewers at
 Dev 1's request, not by Akash or Neil. Each seat ruled separately; Dev 1
-reconciled the five points where they disagreed (marked *reconciled*). Akash
-and Neil may reopen any ruling. Until then, these rulings bind the
-implementation.
+reconciled the five points where they disagreed: items 1, 2, 3 and 9 below
+(marked *reconciled*), and this section's own status. On status, Dev 2's seat
+would have accepted only its own review and left Dev 3's pending; Dev 3's seat
+accepted §17.3 as decided provided the stand-in review is disclosed. Dev 1 took
+the second option, since both seats have now reviewed, and records the
+disclosure here. Akash and Neil may reopen any ruling. Until then, these
+rulings bind the implementation.
 
 1. **API.** `MonitorAnchorResolver(context, evidence)` conforms to the existing
    `AnchorResolver.resolve(event, wave)`. It refuses unless `event` equals
