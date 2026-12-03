@@ -1,0 +1,13 @@
+diff --git a/rtl/picorv32.v b/rtl/picorv32.v
+index cc45fa9..b68a74c 100644
+--- a/rtl/picorv32.v
++++ b/rtl/picorv32.v
+@@ -2778,7 +2778,7 @@ module picorv32_axi_adapter (
+ 	assign mem_axi_araddr = mem_addr;
+ 	assign mem_axi_arprot = mem_instr ? 3'b100 : 3'b000;
+ 
+-	assign mem_axi_wvalid = mem_valid && |mem_wstrb && !ack_wvalid;
++	assign mem_axi_wvalid = mem_valid && |mem_wstrb;
+ 	assign mem_axi_wdata = mem_wdata;
+ 	assign mem_axi_wstrb = mem_wstrb;
+ 

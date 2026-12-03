@@ -74,7 +74,7 @@ def main() -> int:
 
             # 1. No service: an explicit offline state, and saved reports still open.
             page.goto(f"http://127.0.0.1:{UI_PORT}/?api=http://127.0.0.1:1")
-            expect(page.get_by_test_id("service-offline")).to_contain_text("python -m src.app.cli serve")
+            expect(page.get_by_test_id("service-offline")).to_contain_text("uv run waveroot serve")
             page.get_by_test_id("sample-select").select_option("real-fifo-fail")
             expect(page.get_by_test_id("run-title")).to_be_visible()
 
@@ -100,7 +100,7 @@ def main() -> int:
 
             # Track B's real report: ranked suspects, and the source behind the
             # first one served by the API and hash-verified in the browser.
-            suspects = page.locator('[data-testid^="suspect-"]')
+            suspects = page.locator('button[data-testid^="suspect-"]')
             expect(suspects.first).to_be_visible()
             suspects.first.click()
             expect(page.get_by_test_id("source-verified")).to_be_visible(timeout=15000)

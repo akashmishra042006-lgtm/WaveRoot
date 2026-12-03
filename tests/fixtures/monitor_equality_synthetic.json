@@ -1,0 +1,25 @@
+{
+  "evidence_kind": "monitor_equality",
+  "evidence_version": 1,
+  "failure": {
+    "source": "cocotb_hook",
+    "test_name": "synthetic_test.compare",
+    "simulator": "synthetic; not simulator output",
+    "waveform_path": "synthetic.vcd",
+    "sim_time_ps": "20000",
+    "dut_signal_hints": [],
+    "raw_message": "Synthetic delayed monitor failure; no real run is claimed"
+  },
+  "check": {
+    "check_id": "store[17].data",
+    "expectation_origin": "synthetic reference-model store sequence; not analysis",
+    "signal_hint": "dut.wdata",
+    "clock_hint": "dut.clk",
+    "sample_time_ps": "14000",
+    "sample_phase": "settled",
+    "edge_time_ps": "15000",
+    "edge_phase": "before",
+    "expected": {"width": 4, "bits": "0011"},
+    "actual": {"width": 4, "bits": "0010"}
+  }
+}

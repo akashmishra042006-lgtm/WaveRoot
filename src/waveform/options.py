@@ -15,10 +15,17 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Final
 
-from src.contracts import AnalysisStatus, ComparisonResult, WaveformProvider
+from src.contracts import (
+    AnalysisStatus,
+    ComparisonResult,
+    Diagnostic,
+    InvalidQueryError,
+    WaveformProvider,
+)
 from src.waveform.cache import DEFAULT_CACHE_DIR, load_cached
 from src.waveform.diff_engine import _compare_with_loader
 from src.waveform.fst import load_trace
+from src.waveform.parser import check_unnamed_root
 
 DEFAULT_FST_TIMEOUT_S: Final = 120.0
 
@@ -56,11 +63,21 @@ class WaveformOptions:
     keep: tuple[str, ...] = ()
     cache_dir: Path | None = None
     fst_timeout_s: float = DEFAULT_FST_TIMEOUT_S
+    unnamed_root: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.keep, tuple) or not all(isinstance(p, str) for p in self.keep):
             raise TypeError("keep must be a tuple of pattern strings")
         object.__setattr__(self, "fst_timeout_s", _check_timeout(self.fst_timeout_s))
+        check_unnamed_root(self.unnamed_root)
+
+
+def _root_name(text: str) -> str:
+    try:
+        check_unnamed_root(text)
+    except InvalidQueryError as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
+    return text
 
 
 def _seconds(text: str) -> float:
@@ -71,8 +88,12 @@ def _seconds(text: str) -> float:
 
 
 def add_waveform_arguments(parser: argparse.ArgumentParser) -> None:
-    """Add ``--trace``, ``--golden``, ``--keep``, ``--cache-dir``, and ``--fst-timeout``."""
+    """Add comparison inputs, signal selection, cache, timeout and explicit root mapping."""
     group = parser.add_argument_group("waveform comparison")
+    group.add_argument(
+        "--unnamed-root", type=_root_name, default=None, metavar="NAME",
+        help="explicitly map one unnamed top-level module scope to NAME; strict parsing by default",
+    )
     group.add_argument(
         "--trace", type=Path, required=True, metavar="PATH", help="simulation trace (.vcd or .fst)"
     )
@@ -112,6 +133,7 @@ def options_from_namespace(namespace: argparse.Namespace) -> WaveformOptions:
         keep=tuple(namespace.keep or ()),
         cache_dir=namespace.cache_dir,
         fst_timeout_s=namespace.fst_timeout_s,
+        unnamed_root=getattr(namespace, "unnamed_root", None),
     )
 
 
@@ -124,15 +146,26 @@ def run_comparison(options: WaveformOptions) -> ComparisonResult:
     ``unsupported``.
     """
     keep = options.keep or None
+    notes: list[Diagnostic] = []
 
     def load() -> WaveformProvider:
         if options.cache_dir is not None:
-            return load_cached(
-                options.trace, cache_dir=options.cache_dir, keep=keep, timeout_s=options.fst_timeout_s
+            provider = load_cached(
+                options.trace, cache_dir=options.cache_dir, keep=keep, timeout_s=options.fst_timeout_s,
+                unnamed_root=options.unnamed_root,
             )
-        return load_trace(options.trace, timeout_s=options.fst_timeout_s, keep=keep)
+        else:
+            provider = load_trace(options.trace, timeout_s=options.fst_timeout_s, keep=keep,
+                                  unnamed_root=options.unnamed_root)
+        if provider.trace.unnamed_root_mapping is not None:
+            notes.append(Diagnostic(
+                code="UNNAMED_ROOT_MAPPED",
+                message=f"unnamed top-level module scope explicitly mapped to {provider.trace.unnamed_root_mapping!r}",
+            ))
+        return provider
 
-    return _compare_with_loader(options.trace, options.golden, load)
+    result = _compare_with_loader(options.trace, options.golden, load)
+    return result.model_copy(update={"diagnostics": (*result.diagnostics, *notes)}) if notes else result
 
 
 def exit_code(result: ComparisonResult) -> int:

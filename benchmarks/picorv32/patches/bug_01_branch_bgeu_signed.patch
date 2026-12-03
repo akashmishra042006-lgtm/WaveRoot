@@ -1,0 +1,13 @@
+diff --git a/rtl/picorv32.v b/rtl/picorv32.v
+index cc45fa9..6fabb25 100644
+--- a/rtl/picorv32.v
++++ b/rtl/picorv32.v
+@@ -1257,7 +1257,7 @@ module picorv32 #(
+ 			instr_bge:
+ 				alu_out_0 = !alu_lts;
+ 			instr_bgeu:
+-				alu_out_0 = !alu_ltu;
++				alu_out_0 = !alu_lts;
+ 			is_slti_blt_slt && (!TWO_CYCLE_COMPARE || !{instr_beq,instr_bne,instr_bge,instr_bgeu}):
+ 				alu_out_0 = alu_lts;
+ 			is_sltiu_bltu_sltu && (!TWO_CYCLE_COMPARE || !{instr_beq,instr_bne,instr_bge,instr_bgeu}):
