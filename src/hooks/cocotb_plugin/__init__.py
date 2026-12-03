@@ -13,6 +13,7 @@ from .lifecycle import Run, watch_runner
 
 if TYPE_CHECKING:
     from src.hooks.cocotb_resolver import EqualityContext
+    from src.hooks.monitor_resolver import MonitorContext
 
 
 def waveroot_capture[**P, T](
@@ -42,6 +43,7 @@ def waveroot_watch(
     rtl: str | None = None,
     root: Path = Path(".waveroot"),
     equality_contexts: tuple[EqualityContext, ...] = (),
+    monitor_contexts: tuple[MonitorContext, ...] = (),
 ) -> Callable[..., Any]:
     """Wrap a bound synchronous Runner.test; analyze after its subprocess exits."""
     runs: list[Run] = []
@@ -52,6 +54,7 @@ def waveroot_watch(
         rtl=rtl,
         analyze=True,
         equality_contexts=equality_contexts,
+        monitor_contexts=monitor_contexts,
     )
 
 

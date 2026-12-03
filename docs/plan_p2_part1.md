@@ -130,9 +130,47 @@ raises the failure under both cocotb 1.9.2 and 2.1.0. It asserts that the
 saved envelope keeps the 25 ns edge and the 27 ns failure time and points at
 the snapshotted VCD.
 
-**Not done:** no monitor resolver consumes the envelope yet. `waveroot explain`
-receives it but cannot resolve it. Monitor evidence therefore produces no
-end-to-end analysis, and no PicoRV32 acceptance claim is made.
+### Monitor resolver (spec §17.5)
+
+`MonitorAnchorResolver(context, evidence).resolve(evidence.failure, wave)` in
+`src/hooks/monitor_resolver.py` turns an envelope into a schema-1 cycle anchor.
+It returns one only when every §17.5 check passes:
+
+- The waveform reproduces the sample.
+- The edge is the first recorded rising edge after the sample.
+- Between them the signal holds its value, the clock is known, reset is known
+  and inactive, and there is no dump gap.
+- The shared `observation_at_edge` accepts the edge.
+
+Anything else raises `MonitorResolutionError` with a stable `code`
+(`MonitorRefusal`). Track A's own typed errors pass through unchanged.
+
+`MonitorContext` declares the test, the exact signal and clock hints with their
+trace paths, the reset path and polarity, and the sample and edge phase policy.
+The resolver never pins `check_id`, the expectation, or anything from the Python
+message. A non-null parsed `expected_val`/`actual_val` is refused as a competing
+predicate.
+
+Pass runner-level contexts with
+`watch_runner(..., monitor_contexts=(MonitorContext(...),))` or
+`waveroot_watch(...)`. After snapshotting, the parent writes an
+envelope-bound `monitor_context` sidecar at `anchors/contexts/<event>.json`.
+`src.hooks.monitor_transport.load_monitor_context(path)` replays it and returns
+`(context, evidence)`. It refuses missing, stale, or unknown-version context and
+never reads the working directory.
+
+Coverage:
+- `tests/test_monitor_resolver.py` runs synthetic success cases and every
+  refusal code, plus transport and lifecycle checks.
+- The real Icarus test, under cocotb 1.9.2 and 2.1.0, goes from capture to
+  envelope to sidecar to resolver. Its anchor is the 25 ns edge (epoch 0,
+  cycle 1), and Track B's `analyze_failure` returns a FAIL report with
+  suspects.
+
+**Not done:** `waveroot explain --anchor` (Track C) does not call the resolver
+yet. When it does, it must link the evidence path and digest from its report
+(§17.3 obligation 4). PicoRV32 does not emit envelopes, so no PicoRV32 or
+five-minute onboarding claim is made.
 
 Real Icarus tests under cocotb 1.9 and 2.1 now exercise parent-written context
 replay after snapshotting, and record an earlier monitor sample and later edge.
