@@ -16,13 +16,15 @@ interface Props {
   pollMs?: number;
   /** A finished or cancelled job's run record, plus any verified source text. */
   onResult: (record: unknown, sources: SourceText[], problems: string[]) => void;
+  /** A report is open: show service problems in one line. */
+  compact?: boolean;
 }
 
 const SERVE_COMMAND = "uv run waveroot serve --dev";
 
 /** Runs a benchmark through the local service. The service being absent is a
  * normal state: saved reports still open without it. */
-export function RunPanel({ client, pollMs = 300, onResult }: Props) {
+export function RunPanel({ client, pollMs = 300, onResult, compact = false }: Props) {
   const [service, setService] = useState<Service>({ kind: "checking" });
   const [caseId, setCaseId] = useState("");
   const [variant, setVariant] = useState<"correct" | "mutant">("mutant");
@@ -153,7 +155,14 @@ export function RunPanel({ client, pollMs = 300, onResult }: Props) {
   return (
     <section className="run-panel" aria-label="Run an analysis" data-testid="run-panel">
       {service.kind === "checking" && <p role="status" data-testid="service-checking">Checking for the local analysis service…</p>}
-      {service.kind === "offline" && (
+      {service.kind === "offline" && compact && (
+        // A report is open: one line, so the evidence stays on the first screen.
+        <div role="status" className="service-compact" data-testid="service-offline" title={service.message}>
+          <strong>Analysis service offline.</strong> To run analyses, start it with <code>{SERVE_COMMAND}</code>.{" "}
+          <button type="button" onClick={() => void connect()} data-testid="service-retry">Try again</button>
+        </div>
+      )}
+      {service.kind === "offline" && !compact && (
         <div role="alert" data-testid="service-offline">
           <strong>Analysis service not available.</strong> {service.message}{" "}
           <span>Start it with <code>{SERVE_COMMAND}</code>. Saved reports still open without it.</span>{" "}

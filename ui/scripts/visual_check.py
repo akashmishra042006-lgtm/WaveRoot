@@ -33,13 +33,30 @@ WIDTHS = [1440, 1024, 768, 375]
 
 OVERLAP_JS = """
 () => {
+  // The part of an element that can be seen: its box clipped by every ancestor
+  // whose overflow is not visible (a panel that scrolls inside itself hides
+  // what lies past its edge, so that part cannot overlap anything on screen).
+  const visibleRect = e => {
+    let r = e.getBoundingClientRect();
+    let box = {left: r.left, top: r.top, right: r.right, bottom: r.bottom};
+    for (let p = e.parentElement; p; p = p.parentElement) {
+      const cs = getComputedStyle(p);
+      if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible') {
+        const c = p.getBoundingClientRect();
+        box = {left: Math.max(box.left, c.left), top: Math.max(box.top, c.top),
+               right: Math.min(box.right, c.right), bottom: Math.min(box.bottom, c.bottom)};
+      }
+    }
+    return box;
+  };
   const els = [...document.querySelectorAll('button, select, h1, h2, .badge, dt, dd, [role=tab]')]
-    .filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && e.offsetParent !== null && e.checkVisibility(); });
+    .filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && e.offsetParent !== null && e.checkVisibility(); })
+    .filter(e => { const v = visibleRect(e); return v.right - v.left > 1 && v.bottom - v.top > 1; });
   const bad = [];
   for (let i = 0; i < els.length; i++) for (let j = i + 1; j < els.length; j++) {
     const a = els[i], b = els[j];
     if (a.contains(b) || b.contains(a)) continue;
-    const r = a.getBoundingClientRect(), s = b.getBoundingClientRect();
+    const r = visibleRect(a), s = visibleRect(b);
     const ix = Math.min(r.right, s.right) - Math.max(r.left, s.left);
     const iy = Math.min(r.bottom, s.bottom) - Math.max(r.top, s.top);
     if (ix > 1 && iy > 1) bad.push(`${a.tagName}:${(a.textContent||'').trim().slice(0,30)} <> ${b.tagName}:${(b.textContent||'').trim().slice(0,30)}`);
@@ -104,6 +121,18 @@ def overlaps_at_rest(page: Any) -> list[str]:
     scrolling, not a layout defect. At scroll 0 nothing may overlap."""
     page.evaluate("window.scrollTo(0, 0)")
     return list(page.evaluate(OVERLAP_JS))
+
+
+FIRST_SCREEN_JS = """(H) => {
+  const fully = el => { if (!el) return false; const r = el.getBoundingClientRect(); return r.top >= 0 && r.bottom <= H; };
+  return {
+    failure: fully(document.querySelector('[data-testid="failure-strip"]')),
+    suspect1: fully(document.querySelector('[data-testid="suspect-s1"]')),
+    sourceLine: fully(document.querySelector('.code li.hit')),
+    waveformTop: fully(document.querySelector('#waveform .panel-head')),
+    waveformTrack: fully(document.querySelector('#waveform .wave-name')),
+  };
+}"""
 
 
 def main(out: Path) -> int:
@@ -171,6 +200,27 @@ def main(out: Path) -> int:
             page.screenshot(path=str(out / f"state-{sample}.png"), full_page=True)
         page.close()
 
+        # First screen (UI usability plan, phase 2): on the real FIFO report the
+        # key evidence must be visible without scrolling. Required parts are the
+        # levels the layout reaches; the rest is recorded, not required.
+        first_screen: dict[str, object] = {}
+        required = {
+            (1920, 1080): ("failure", "suspect1", "sourceLine", "waveformTop", "waveformTrack"),
+            (1440, 900): ("failure", "suspect1", "sourceLine", "waveformTop"),
+        }
+        for (w, h), must in required.items():
+            page = browser.new_page(viewport={"width": w, "height": h})
+            page.goto(url)
+            page.get_by_test_id("sample-select").select_option("real-fifo-fail")
+            page.get_by_test_id("run-title").wait_for()
+            page.wait_for_timeout(300)
+            seen = page.evaluate(FIRST_SCREEN_JS, h)
+            missing = [k for k in must if not seen[k]]
+            failed |= bool(missing)
+            first_screen[f"{w}x{h}"] = {"visible": seen, "required": list(must), "missing": missing, "ok": not missing}
+            page.close()
+        results["first_screen"] = first_screen
+
         # Performance on a bounded large viewport.
         big = out / "large_report.json"
         large_report(big)
@@ -191,6 +241,7 @@ def main(out: Path) -> int:
           }
           return times;
         }"""
+        page.get_by_test_id("suspects-more").click()  # suspects 4-5 sit behind "Show more"
         suspects = page.evaluate(measure.replace("sel(i)", "`[data-testid=suspect-s${i % 5 + 1}]`"))
         ticks = page.evaluate(measure.replace("sel(i)", "`button[aria-label='Move cursor forward one tick']`"))
         page.screenshot(path=str(out / "large-1440.png"))
