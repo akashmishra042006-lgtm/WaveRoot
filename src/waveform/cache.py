@@ -2,7 +2,7 @@
 
 An entry is the normalized ``ParsedTrace`` stored as JSON (never pickle) under
 ``cache_dir/<key>.json``. The key is a SHA-256 over the trace file's bytes,
-``CACHE_FORMAT_VERSION``, the sorted ``keep`` patterns, and for FST input the
+``CACHE_FORMAT_VERSION``, the sorted ``keep`` patterns, the requested root mapping, and for FST input the
 converter's ``--version`` output, so an entry can only be reused for identical
 input. Timestamps are canonical decimal strings, as in ``spec.md`` section 11.
 
@@ -25,21 +25,35 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Final
 
-from src.contracts import SignalDecl, TimeInterval, TimeUnit, TraceCoverage
+from src.contracts import (
+    InvalidQueryError,
+    SignalDecl,
+    TimeInterval,
+    TimeUnit,
+    TraceCoverage,
+)
 from src.waveform.fst import convert_fst_to_vcd_text, converter_identity, trace_kind
-from src.waveform.parser import ParsedTrace, SkippedVariable, VcdWaveformProvider, _Series, parse_vcd
+from src.waveform.parser import (
+    ParsedTrace,
+    SkippedVariable,
+    VcdWaveformProvider,
+    _Series,
+    check_unnamed_root,
+    parse_vcd,
+)
 from src.waveform.select import check_patterns
 
+# 3: explicit unnamed-root mapping metadata and cache identity.
 # 2: spec 9 decision 11 changed coverage and the final timestep, so entries
 # parsed under version 1 are never reused.
-CACHE_FORMAT_VERSION: Final = 2
+CACHE_FORMAT_VERSION: Final = 3
 DEFAULT_CACHE_DIR: Final = Path(".waveroot-cache")
 
 _DECIMAL_RE: Final = re.compile(r"0|[1-9][0-9]*")
 _BITS_RE: Final = re.compile(r"[01xz]+")
 _MAGNITUDES: Final = frozenset({1, 10, 100})
 _BODY_KEYS: Final = frozenset(
-    {"cache_format_version", "key", "timescale", "coverage", "unavailable", "decls", "skipped", "series", "series_index"}
+    {"cache_format_version", "key", "timescale", "coverage", "unavailable", "decls", "skipped", "series", "series_index", "unnamed_root_mapping"}
 )
 _TOP_KEYS: Final = _BODY_KEYS | {"digest"}
 
@@ -49,7 +63,8 @@ class _CorruptEntry(ValueError):
 
 
 def cache_key(
-    trace_bytes: bytes, *, keep: Sequence[str] | None, converter_identity: str | None = None
+    trace_bytes: bytes, *, keep: Sequence[str] | None, converter_identity: str | None = None,
+    unnamed_root: str | None = None
 ) -> str:
     """SHA-256 hex digest identifying a parse of ``trace_bytes``.
 
@@ -58,11 +73,13 @@ def cache_key(
     input. The order and repetition of ``keep`` patterns do not matter;
     ``keep=None`` (everything) is distinct from any pattern list.
     """
+    check_unnamed_root(unnamed_root)
     patterns = None if keep is None else sorted(set(check_patterns(keep)))
     header = json.dumps(
         {
             "cache_format_version": CACHE_FORMAT_VERSION,
             "keep": patterns,
+            "unnamed_root": unnamed_root,
             "converter_identity": converter_identity,
         },
         sort_keys=True,
@@ -80,6 +97,7 @@ def load_cached(
     cache_dir: Path,
     keep: Sequence[str] | None = None,
     timeout_s: float = 120.0,
+    unnamed_root: str | None = None,
 ) -> VcdWaveformProvider:
     """Load a ``.vcd`` or ``.fst`` trace, reusing a cached parse when one is valid.
 
@@ -90,7 +108,7 @@ def load_cached(
     keep_patterns = None if keep is None else check_patterns(keep)
     data = path.read_bytes()
     identity = converter_identity(timeout_s=timeout_s) if kind == "fst" else None
-    key = cache_key(data, keep=keep_patterns, converter_identity=identity)
+    key = cache_key(data, keep=keep_patterns, converter_identity=identity, unnamed_root=unnamed_root)
     entry = cache_dir / f"{key}.json"
 
     cached = _read_entry(entry, key)
@@ -104,7 +122,7 @@ def load_cached(
     else:
         text = data.decode("utf-8")
         unchanged = True
-    trace = parse_vcd(text, keep=keep_patterns)
+    trace = parse_vcd(text, keep=keep_patterns, unnamed_root=unnamed_root)
     if unchanged:
         _write_entry(cache_dir, entry, _encode(trace, key))
     return VcdWaveformProvider(trace)
@@ -129,6 +147,7 @@ def _encode(trace: ParsedTrace, key: str) -> dict[str, Any]:
     body: dict[str, Any] = {
         "cache_format_version": CACHE_FORMAT_VERSION,
         "key": key,
+        "unnamed_root_mapping": trace.unnamed_root_mapping,
         "timescale": {"magnitude": trace.timescale_magnitude, "unit": trace.timescale_unit.value},
         "coverage": trace.coverage.model_dump(mode="json"),
         "unavailable": [interval.model_dump(mode="json") for interval in trace.unavailable],
@@ -188,7 +207,7 @@ def _read_entry(entry: Path, key: str) -> ParsedTrace | None:
     try:
         payload = json.loads(entry.read_text(encoding="utf-8"))
         return _decode(payload, key)
-    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+    except (OSError, ValueError, TypeError, KeyError, RecursionError, InvalidQueryError):
         return None
 
 
@@ -229,6 +248,10 @@ def _decode(payload: object, key: str) -> ParsedTrace:
     _require(magnitude in _MAGNITUDES, "timescale magnitude")
     unit = TimeUnit(timescale["unit"])
 
+    mapping = payload["unnamed_root_mapping"]
+    _require(mapping is None or isinstance(mapping, str), "root mapping")
+    check_unnamed_root(mapping)
+
     coverage = TraceCoverage.model_validate(payload["coverage"])
     unavailable = tuple(TimeInterval.model_validate(item) for item in _list(payload["unavailable"], "unavailable"))
     decls = [SignalDecl.model_validate(item) for item in _list(payload["decls"], "decls")]
@@ -261,6 +284,7 @@ def _decode(payload: object, key: str) -> ParsedTrace:
         decls={decl.path: decl for decl in decls},
         skipped=tuple(skipped),
         _series_by_path=series_by_path,
+        unnamed_root_mapping=mapping,
     )
 
 

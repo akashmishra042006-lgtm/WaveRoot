@@ -20,7 +20,6 @@ the corresponding statuses.
 
 from __future__ import annotations
 
-import bisect
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -37,7 +36,6 @@ from src.contracts import (
     GoldenRecord,
     GoldenSignal,
     GoldenTrace,
-    IndeterminateClockError,
     InvalidQueryError,
     LogicValue,
     Observation,
@@ -48,11 +46,15 @@ from src.contracts import (
     WaveformProvider,
     parse_golden_jsonl,
 )
-from src.waveform.fst import ConversionFailedError, ConverterUnavailableError, load_trace
+from src.waveform.fst import (
+    ConversionFailedError,
+    ConverterUnavailableError,
+    load_trace,
+)
 from src.waveform.parser import InvalidTraceError, UnsupportedTraceError
+from src.waveform.timeline import TimelineError, _clock_edges, _Cut, _Timeline
 
 _BEFORE = SamplingPhase.BEFORE
-_SETTLED = SamplingPhase.SETTLED
 
 
 class _Stop(Exception):
@@ -69,11 +71,6 @@ class _Run:
     provider: WaveformProvider
     golden: GoldenTrace
     compared: int = 0
-    # Ascending times of clock transitions to or from x/z (spec 6.1: not edges).
-    unknown_clock_times: tuple[int, ...] = ()
-    # The first edge at which reset was observed active.
-    active_from: int | None = None
-
     @property
     def mode(self) -> ComparisonMode:
         return self.golden.header.mode
@@ -107,20 +104,6 @@ class _Run:
             diagnostics=tuple(extra),
         )
 
-    def require_known_clock(self, before_ps: int | None) -> None:
-        """Spec 6.1: an x/z clock transition after reset is first observed active,
-        and before ``before_ps`` (or anywhere later, if None), may hide an edge."""
-        if self.active_from is None:
-            return
-        times = self.unknown_clock_times
-        position = bisect.bisect_right(times, self.active_from)
-        if position < len(times) and (before_ps is None or times[position] < before_ps):
-            raise _Stop(
-                AnalysisStatus.INCONCLUSIVE,
-                "CLOCK_UNKNOWN_TRANSITION",
-                f"clock {self.golden.header.clock} goes to or from x/z at {times[position]} ps "
-                "after reset was observed; an edge may have been missed",
-            )
 
 
 def compare(provider: WaveformProvider, golden: GoldenTrace) -> ComparisonResult:
@@ -136,7 +119,7 @@ def compare(provider: WaveformProvider, golden: GoldenTrace) -> ComparisonResult
     try:
         _check_signals(run)
         return _walk(run)
-    except _Stop as stop:
+    except (_Stop, TimelineError) as stop:
         return run.result(stop.status, diagnostics=[stop.diagnostic])
     except SignalNotFoundError as error:
         return run.result(
@@ -174,77 +157,6 @@ def _check_signals(run: _Run) -> None:
             )
 
 
-@dataclass(frozen=True, slots=True)
-class _Cut:
-    """Why the edge scan stops before the end of the trace."""
-
-    code: str  # TRACE_GAP or CLOCK_INDETERMINATE
-    detail: str
-
-
-def _clock_edges(run: _Run) -> tuple[tuple[int, ...], _Cut | None]:
-    """Rising edges in time order up to the first dump gap or ambiguous clock instant.
-
-    Evidence is taken chronologically: a gap or same-timestamp clock glitch only
-    limits the edges after it, so it cannot erase an earlier divergence.
-    """
-    header = run.golden.header
-    provider = run.provider
-    coverage = provider.get_coverage()
-    whole = provider.get_window_slice([header.clock], coverage.start_ps, coverage.end_ps + 1)
-    scan_end = whole.unavailable[0].start_ps if whole.unavailable else coverage.end_ps + 1
-    cut = _Cut("TRACE_GAP", "") if whole.unavailable else None
-
-    window = whole.signals[0]
-    previous = window.initial.bits if window.initial is not None else "x"
-    unknown: list[int] = []
-    for sample in window.samples:
-        if sample.time_ps >= scan_end:
-            break
-        if previous in ("x", "z") or sample.value.bits in ("x", "z"):
-            unknown.append(sample.time_ps)
-        previous = sample.value.bits
-    run.unknown_clock_times = tuple(unknown)
-
-    if scan_end <= coverage.start_ps:
-        return (), cut
-    try:
-        return provider.get_clock_edges(header.clock, coverage.start_ps, scan_end), cut
-    except IndeterminateClockError as error:
-        ambiguous = _first_ambiguous_instant(run, coverage.start_ps, scan_end)
-        edges = provider.get_clock_edges(header.clock, coverage.start_ps, ambiguous) if ambiguous > coverage.start_ps else ()
-        return edges, _Cut("CLOCK_INDETERMINATE", str(error))
-
-
-def _first_ambiguous_instant(run: _Run, start_ps: int, end_ps: int) -> int:
-    """Smallest t in [start_ps, end_ps) such that edges over [start_ps, t] are ambiguous."""
-    clock = run.golden.header.clock
-    low, high = start_ps, end_ps - 1
-    while low < high:
-        middle = (low + high) // 2
-        try:
-            run.provider.get_clock_edges(clock, start_ps, middle + 1)
-        except IndeterminateClockError:
-            high = middle
-        else:
-            low = middle + 1
-    return low
-
-
-def _require_stable_reset(run: _Run, time_ps: int, reset_before: str) -> None:
-    """Spec 7: a reset change at the edge timestamp makes the comparison inconclusive."""
-    reset = run.golden.header.reset
-    message = f"reset {reset} changes at the clock edge at {time_ps} ps"
-    if run.provider.get_value_at(reset, time_ps, phase=_SETTLED).bits != reset_before:
-        raise _Stop(AnalysisStatus.INCONCLUSIVE, "RESET_AT_EDGE", message)
-    try:
-        # Reset is one bit, so the edge query refuses several transitions at one
-        # timestamp, such as a 1 -> 0 -> 1 pulse whose final value is unchanged.
-        run.provider.get_clock_edges(reset, time_ps, time_ps + 1)
-    except IndeterminateClockError as error:
-        raise _Stop(AnalysisStatus.INCONCLUSIVE, "RESET_AT_EDGE", f"{message}: {error}") from error
-
-
 def _walk(run: _Run) -> ComparisonResult:
     header = run.golden.header
     provider = run.provider
@@ -256,43 +168,21 @@ def _walk(run: _Run) -> ComparisonResult:
         by_epoch[record.epoch].append(record)
     final_epoch = len(by_epoch) - 1
 
-    edges, cut = _clock_edges(run)
-    active = header.reset_active
-    seen_active = False
-    in_epoch = False
-    epoch = -1
-    cycle = 0
-    consumed = 0  # handshake transactions matched in the current epoch
-    final_done = False  # the final golden epoch needs nothing more
+    timeline = _Timeline(provider, header.clock, header.reset, header.reset_active)
+    edges, cut = _clock_edges(timeline)
+    consumed = 0
+    final_done = False
 
     for time_ps in edges:
-        run.require_known_clock(time_ps)
-        reset_before = provider.get_value_at(header.reset, time_ps, phase=_BEFORE).bits
-        if reset_before == active:
-            if not seen_active:
-                seen_active = True
-                run.active_from = time_ps
-            _require_stable_reset(run, time_ps, reset_before)
-            if in_epoch:
-                _close_epoch(run, epoch, cycle, consumed, by_epoch)
-                final_done = final_done or epoch >= final_epoch
-                in_epoch = False
+        was_in_epoch = timeline.in_epoch
+        if not timeline.advance(time_ps):
+            if was_in_epoch and not timeline.in_epoch:
+                _close_epoch(run, timeline.epoch, timeline.cycle, consumed, by_epoch)
+                final_done = final_done or timeline.epoch >= final_epoch
             continue
-        if reset_before not in "01":
-            if seen_active:
-                raise _Stop(
-                    AnalysisStatus.INCONCLUSIVE,
-                    "RESET_UNKNOWN",
-                    f"reset {header.reset} is {reset_before!r} before the clock edge at {time_ps} ps",
-                )
-            continue
-        if not seen_active:
-            continue
-        _require_stable_reset(run, time_ps, reset_before)
-        if in_epoch:
-            cycle += 1
-        else:
-            in_epoch, epoch, cycle, consumed = True, epoch + 1, 0, 0
+        epoch, cycle = timeline.epoch, timeline.cycle
+        if not was_in_epoch:
+            consumed = 0
         records = by_epoch[epoch] if epoch <= final_epoch else []
 
         if handshake:
@@ -310,7 +200,7 @@ def _walk(run: _Run) -> ComparisonResult:
             if epoch == final_epoch and cycle == len(records) - 1:
                 return run.result(AnalysisStatus.PASS)
 
-    return _finish(run, seen_active, epoch, final_epoch, final_done, cut)
+    return _finish(run, timeline.active_from is not None, timeline.epoch, final_epoch, final_done, cut, timeline)
 
 
 def _close_epoch(
@@ -339,7 +229,8 @@ def _close_epoch(
 
 
 def _finish(
-    run: _Run, seen_active: bool, epoch: int, final_epoch: int, final_done: bool, cut: _Cut | None
+    run: _Run, seen_active: bool, epoch: int, final_epoch: int, final_done: bool, cut: _Cut | None,
+    timeline: _Timeline,
 ) -> ComparisonResult:
     if cut is not None and cut.code == "CLOCK_INDETERMINATE":
         what = f"an ambiguous clock ({cut.detail})"
@@ -363,7 +254,7 @@ def _finish(
             )
         # Ruling out extra transactions needs every later edge, so an unknown
         # clock anywhere after reset also blocks the pass.
-        run.require_known_clock(None)
+        timeline.require_known_clock(None)
         return run.result(AnalysisStatus.PASS)
     if cut is not None:
         raise _Stop(
