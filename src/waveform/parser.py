@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Final
 
 from src.contracts import (
+    MAX_TIME_PS,
     BitRange,
     ClockEdge,
     ContractError,
@@ -44,7 +45,6 @@ from src.contracts import (
     TimeInterval,
     TimeUnit,
     TraceCoverage,
-    MAX_TIME_PS,
     WaveformWindow,
     to_picoseconds,
 )
@@ -124,6 +124,7 @@ class ParsedTrace:
     decls: dict[str, SignalDecl]
     skipped: tuple[SkippedVariable, ...]
     _series_by_path: dict[str, _Series]
+    unnamed_root_mapping: str | None = None
 
     @property
     def signal_paths(self) -> tuple[str, ...]:
@@ -137,7 +138,11 @@ class ParsedTrace:
 
 
 class _Parser:
-    def __init__(self, text: str, keep: Sequence[str] | None = None) -> None:
+    def __init__(self, text: str, keep: Sequence[str] | None = None, unnamed_root: str | None = None) -> None:
+        check_unnamed_root(unnamed_root)
+        self._unnamed_root = unnamed_root
+        self._root_mapping: str | None = None
+        self._named_roots: set[str] = set()
         self._keep = None if keep is None else check_patterns(keep)
         self._tokens = text.split()
         self._position = 0
@@ -188,6 +193,7 @@ class _Parser:
             decls=self._decls,
             skipped=tuple(self._skipped),
             _series_by_path=series_by_path,
+            unnamed_root_mapping=self._root_mapping,
         )
 
     def _parse_header(self) -> None:
@@ -225,9 +231,19 @@ class _Parser:
         self._unit = TimeUnit(match.group(2))
 
     def _parse_scope(self, body: list[str]) -> None:
-        if len(body) != 2:
-            raise InvalidTraceError(f"invalid $scope {' '.join(body)!r}")
-        name = body[1]
+        if body == ["module"] and not self._scopes and self._unnamed_root is not None:
+            if self._root_mapping is not None or self._unnamed_root in self._named_roots:
+                raise InvalidTraceError("unnamed root mapping collides with another root scope")
+            name = self._unnamed_root
+            self._root_mapping = name
+        else:
+            if len(body) != 2:
+                raise InvalidTraceError(f"invalid $scope {' '.join(body)!r}")
+            name = body[1]
+            if not self._scopes:
+                if name == self._root_mapping:
+                    raise InvalidTraceError("named root collides with the mapped unnamed root")
+                self._named_roots.add(name)
         self._scopes.append(name)
         self._scope_ok.append(_COMPONENT_RE.fullmatch(name) is not None)
 
@@ -460,8 +476,19 @@ class _Parser:
         return TraceCoverage(start_ps=first_time, end_ps=time - 1), unavailable
 
 
-def parse_vcd(text: str, *, keep: Sequence[str] | None = None) -> ParsedTrace:
+def check_unnamed_root(name: str | None) -> None:
+    if name is not None and (not isinstance(name, str) or _COMPONENT_RE.fullmatch(name) is None):
+        raise InvalidQueryError("unnamed_root must be one simple hierarchy component")
+
+
+def parse_vcd(text: str, *, keep: Sequence[str] | None = None, unnamed_root: str | None = None) -> ParsedTrace:
     """Parse VCD text into a normalized trace.
+
+    ``unnamed_root`` explicitly names one unnamed top-level module scope.
+    It never renames named scopes or nested unnamed scopes. Collisions and
+    multiple unnamed roots are rejected. The applied mapping is recorded in
+    ``ParsedTrace.unnamed_root_mapping``; None means no rewrite occurred.
+    Strict parsing remains the default. ``keep`` applies to mapped paths.
 
     With ``keep``, only paths matching one of the hierarchy patterns (see
     ``src.waveform.select``) are stored and queryable. Value changes for other
@@ -481,7 +508,7 @@ def parse_vcd(text: str, *, keep: Sequence[str] | None = None) -> ParsedTrace:
     """
     if not text.endswith("\n"):
         raise InvalidTraceError("trace does not end with a newline; it may be truncated")
-    return _Parser(text, keep).parse()
+    return _Parser(text, keep, unnamed_root).parse()
 
 
 # --------------------------------------------------------------------------
@@ -509,12 +536,12 @@ class VcdWaveformProvider:
         self._values: dict[tuple[int, str], LogicValue] = {}
 
     @classmethod
-    def from_text(cls, text: str) -> VcdWaveformProvider:
-        return cls(parse_vcd(text))
+    def from_text(cls, text: str, *, unnamed_root: str | None = None) -> VcdWaveformProvider:
+        return cls(parse_vcd(text, unnamed_root=unnamed_root))
 
     @classmethod
-    def from_path(cls, path: Path) -> VcdWaveformProvider:
-        return cls(parse_vcd(path.read_text(encoding="utf-8")))
+    def from_path(cls, path: Path, *, unnamed_root: str | None = None) -> VcdWaveformProvider:
+        return cls(parse_vcd(path.read_text(encoding="utf-8"), unnamed_root=unnamed_root))
 
     @property
     def trace(self) -> ParsedTrace:

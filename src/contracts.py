@@ -1291,11 +1291,78 @@ class RawFailureEvent(ContractModel):
     sim_time_ps: TimePs | None = None
     rtl_file: str | None = None
     rtl_line: Annotated[int, Field(strict=True, ge=1)] | None = None
+    # Verbatim simulator evidence, not normalized trace paths or resolved sites.
+    scope: Annotated[str, Field(min_length=1)] | None = None
+    label: Annotated[str, Field(min_length=1)] | None = None
     dut_signal_hints: list[str] = Field(default_factory=list)
     expected_val: str | None = None
     actual_val: str | None = None
     raw_message: str
     timescale_unit: str | None = None
+
+
+class MonitorEqualitySample(ContractModel):
+    """Proposed monitor evidence, not a resolved schema-1 failure anchor.
+
+    A producer explicitly checks one unmodified HDL vector against an external
+    expectation. Separate sample and edge times preserve a delayed monitor's
+    evidence without rewriting the later Python failure timestamp.
+    """
+
+    check_id: Annotated[str, Field(min_length=1, pattern=r"\S")]
+    expectation_origin: Annotated[str, Field(min_length=1, pattern=r"\S")]
+    signal_hint: SignalPath
+    clock_hint: SignalPath
+    sample_time_ps: TimePs
+    sample_phase: SamplingPhase
+    edge_time_ps: TimePs
+    edge_phase: SamplingPhase
+    expected: LogicValue
+    actual: LogicValue
+
+    @model_validator(mode="after")
+    def _check_equality_evidence(self) -> Self:
+        if self.sample_time_ps > self.edge_time_ps:
+            raise ValueError("sample time must not follow the recorded edge")
+        if self.sample_time_ps == self.edge_time_ps:
+            if self.sample_phase is not self.edge_phase:
+                raise ValueError("same-time sample and edge must declare the same phase")
+        elif (self.sample_phase, self.edge_phase) != (
+            SamplingPhase.SETTLED, SamplingPhase.BEFORE
+        ):
+            raise ValueError("an earlier sample requires settled-to-before evidence")
+        if self.expected.width != self.actual.width:
+            raise ValueError("monitor expected and actual widths must agree")
+        if not self.expected.is_fully_known:
+            raise ValueError("monitor equality expectation must be fully known")
+        if self.expected == self.actual:
+            raise ValueError("equal monitor values do not establish a failure")
+        return self
+
+
+class MonitorFailureEvidence(ContractModel):
+    """Separate, versioned proposal; old raw-event consumers reject this shape.
+
+    Identity and waveform provenance come from the enclosed failure. This
+    validates structural consistency only, not monitor truth or reproduction.
+    """
+
+    evidence_kind: Literal["monitor_equality"]
+    evidence_version: Annotated[int, Field(strict=True, ge=1, le=1)] = 1
+    failure: RawFailureEvent
+    check: MonitorEqualitySample
+
+    @model_validator(mode="after")
+    def _check_failure_binding(self) -> Self:
+        if self.failure.source is not AnchorSource.COCOTB_HOOK:
+            raise ValueError("monitor evidence requires a cocotb_hook failure")
+        if not self.failure.test_name.strip():
+            raise ValueError("monitor evidence requires a named test")
+        if self.failure.sim_time_ps is None:
+            raise ValueError("monitor evidence requires the actual failure timestamp")
+        if self.check.edge_time_ps > self.failure.sim_time_ps:
+            raise ValueError("monitor edge must not follow the reported failure")
+        return self
 
 
 @runtime_checkable

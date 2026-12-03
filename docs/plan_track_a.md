@@ -220,3 +220,76 @@ The original notes follow for the record.
    `MockTrace` permits such a first sample, and a mock window starting before it
    would then fail `WaveformWindow` validation. The mock fixture is unaffected
    because its x samples sit at the trace start.
+
+## Phase 2: shared observation lookup and explicit unnamed-root mapping (proposal)
+
+This Track A implementation is a reviewable API proposal for Dev 2 and Dev 3.
+Their resolver and app modules are not changed here. Existing schema-1 models,
+reset rules, and strict default parsing remain unchanged.
+
+### Exact edge/epoch lookup
+
+```python
+from src.contracts import SamplingPhase
+from src.waveform import observation_at_edge
+
+observation = observation_at_edge(
+    provider,
+    clock_path="TOP.dut.clk",
+    reset_path="TOP.dut.rst_n",
+    reset_active="0",
+    time_ps=55000,
+    phase=SamplingPhase.BEFORE,
+)
+```
+
+The returned `Observation` carries the exact recorded edge and epoch/cycle.
+All context is explicit. The helper rejects non-edges rather than snapping;
+unknown reset/clock evidence, dump gaps, and same-edge reset changes still
+block resolution. It scans only through the requested edge, so a later glitch
+cannot invalidate an earlier observation. `TimelineError` is a `ContractError`
+with `status` and `diagnostic`; provider contract errors propagate unchanged.
+The comparison engine and helper now share the same clock scan and reset
+state machine. Comparison-specific golden cancellation rules remain in the
+comparison engine. This helper does not prove the caller's phase, identify a
+failing signal, or reproduce an assertion: those remain resolver obligations.
+
+### Explicit simulator-root mapping
+
+`parse_vcd`, `VcdWaveformProvider.from_text/from_path`, `load_trace` and
+`load_cached` accept `unnamed_root="NAME"`. This names exactly one unnamed
+**top-level module** scope; named scopes are unchanged, nested unnamed scopes
+and multiple unnamed roots are refused, and collisions with named roots are
+refused in either declaration order. The name must be one valid hierarchy
+component. Selection patterns apply after mapping.
+
+`ParsedTrace.unnamed_root_mapping` records the applied name (null if no mapping
+was needed). Direct loader consumers must surface this metadata alongside
+analysis. `WaveformOptions.unnamed_root` and `add_waveform_arguments`'s
+`--unnamed-root NAME` provide the Track A option; `run_comparison` emits
+`UNNAMED_ROOT_MAPPED` when applied, including on cache hits. Track C owns
+adoption in other application flows. No caller automatically chooses `TOP`.
+
+Cache format 3 includes the requested mapping in its key and the applied
+mapping in its validated payload. Old cache entries are not reused. FST uses
+the same parser after conversion; no values, timestamps or record ordering are
+rewritten. The existing benchmark's separate normalization can be replaced
+with this explicit option after review.
+
+Tests use synthetic VCD evidence and the existing comparison regression suite;
+they do not establish a working cocotb-to-causal pipeline. After review, Dev 2
+can replace its duplicate epoch/cycle calculation with `observation_at_edge`.
+
+### Validation of this proposal
+
+- Focused waveform/parser/cache/options/FST suite: **254 passed, 1 skipped**
+  (`fst2vcd` unavailable for its real-converter test).
+- Full unit suite on the independent main-based branch: **783 passed,
+  4 skipped, 109 integration tests deselected**. Local API tests ran with
+  loopback sockets available.
+- Existing real simulator → Track A → Track B directed benchmark suite:
+  **8 passed** (four correct/mutant pairs). This is regression evidence for
+  the existing engine pipeline, not Phase 2 cocotb/resolver integration.
+- `uv sync --locked`, `uv run mypy src/` (26 files), new timeline-module Ruff
+  checks and `git diff --check`: passed. Locked setup needed network access
+  for the package build dependency after the sandbox blocked PyPI DNS.

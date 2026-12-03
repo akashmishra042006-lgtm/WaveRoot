@@ -968,6 +968,7 @@ def test_raw_failure_event_roundtrip() -> None:
     assert event.source is AnchorSource.COCOTB_HOOK
     assert event.sim_time_ps == 55000
     assert event.dut_signal_hints == ["dut.full"]
+    assert event.scope is None and event.label is None  # pre-extension events
     assert RawFailureEvent.model_validate_json(event.model_dump_json()) == event
     huge = event.model_copy(update={"sim_time_ps": 2**70 + 1})
     assert json.loads(huge.model_dump_json())["sim_time_ps"] == str(2**70 + 1)
@@ -1003,3 +1004,42 @@ def test_raw_event_preserves_unknowns_and_rejects_extra_fields() -> None:
     data["sampling"] = "settled"
     with pytest.raises(ValidationError):
         RawFailureEvent.model_validate(data)
+
+
+def test_raw_event_preserves_reported_site_without_resolving_it() -> None:
+    from src.contracts import AnchorSource, RawFailureEvent
+
+    event = RawFailureEvent.model_validate_json(
+        (FIXTURES / "mock_verilator_raw_event.json").read_text()
+    )
+    assert event.source is AnchorSource.SIM_LOG_SVA
+    assert event.scope == "TOP.tb.dut"
+    assert event.label == "fifo_full_matches_count"
+    assert event.dut_signal_hints == []
+    assert event.raw_message in (FIXTURES / "mock_verilator_sva_log.txt").read_text().splitlines()
+    assert RawFailureEvent.model_validate_json(event.model_dump_json()) == event
+    # Capture preserves spelling; hierarchy normalization belongs to resolution.
+    data = json.loads(event.model_dump_json())
+    data.update(scope="TOP.tb.genblk[3].dut", label="CHECK_full")
+    preserved = RawFailureEvent.model_validate(data)
+    assert preserved.scope == data["scope"] and preserved.label == data["label"]
+
+
+@pytest.mark.parametrize("field", ["scope", "label"])
+@pytest.mark.parametrize("value", ["", 42, True, ["dut"], {"name": "dut"}])
+def test_raw_event_rejects_invalid_reported_site(field: str, value: object) -> None:
+    from src.contracts import RawFailureEvent
+
+    data = json.loads((FIXTURES / "mock_verilator_raw_event.json").read_text())
+    data[field] = value
+    with pytest.raises(ValidationError):
+        RawFailureEvent.model_validate(data)
+
+
+def test_raw_event_can_explicitly_omit_reported_site() -> None:
+    from src.contracts import RawFailureEvent
+
+    data = json.loads((FIXTURES / "mock_verilator_raw_event.json").read_text())
+    data.update(scope=None, label=None)
+    event = RawFailureEvent.model_validate(data)
+    assert event.scope is None and event.label is None

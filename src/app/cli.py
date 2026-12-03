@@ -31,6 +31,8 @@ from pathlib import Path
 from types import FrameType
 
 from src.app.api import DEFAULT_DEV_ORIGINS, ApiConfig, ApiServer
+from src.app.explain import DEFAULT_STEPS
+from src.app.explain import run as run_explain
 from src.app.adapters import (
     CausalAdapter,
     ComparisonAdapter,
@@ -119,6 +121,18 @@ def _parser() -> argparse.ArgumentParser:
     open_ = sub.add_parser("open", help="validate and summarize a saved run record")
     open_.add_argument("report", type=Path)
     open_.add_argument("--json", action="store_true")
+
+    explain = sub.add_parser(
+        "explain", help="terminal triage of a saved run record or causal report (exit codes as for analyze)")
+    explain.add_argument("record", type=Path, help="a run record (analyze --json, report.json) or a CausalReport")
+    explain.add_argument("--rtl-root", type=Path, default=None, metavar="DIR",
+                         help="directory the report's source paths are relative to (default: benchmarks/<case_id> "
+                              "for benchmark records); source is shown only when its SHA-256 matches")
+    explain.add_argument("--steps", type=_positive_int, default=DEFAULT_STEPS, metavar="N",
+                         help=f"longest causal chain shown in full (default {DEFAULT_STEPS})")
+    explain.add_argument("--json", action="store_true", help="machine-readable output for CI")
+    explain.add_argument("--color", choices=("auto", "always", "never"), default="auto",
+                         help="ANSI colour (auto: only on a terminal, and never when NO_COLOR is set)")
     return parser
 
 
@@ -132,6 +146,16 @@ def _write_private(path: Path, text: str) -> None:
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w") as handle:
         handle.write(text)
+
+
+def _positive_int(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        value = 0
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a positive integer")
+    return value
 
 
 def _seconds(text: str) -> float:
@@ -177,6 +201,10 @@ def _summary(outcome: AnalysisOutcome) -> str:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
+    if args.command == "explain":
+        return run_explain(args.record, rtl_root=args.rtl_root, steps=args.steps, as_json=args.json,
+                           color=args.color, stdout=sys.stdout, stderr=sys.stderr)
+
     if args.command == "open":
         try:
             data = load_report(args.report)

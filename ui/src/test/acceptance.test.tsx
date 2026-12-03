@@ -107,7 +107,7 @@ describe("scenario 1: suspect selection synchronizes every panel", () => {
     expect(screen.getByTestId("node-wptr.c3.settled")).toHaveTextContent("tb.dut.wptr · epoch 0 cycle 3 settled");
     expect(screen.getByTestId("source-location")).toHaveTextContent("tests/fixtures/mock_fifo_wrap.sv:37-38");
     expect(screen.getByTestId("cursor-time")).toHaveTextContent("55000 ps");
-    expect(screen.getByTestId("announcer")).toHaveTextContent("Suspect 1: wptr, epoch 0, cycle 3, settled");
+    expect(screen.getByTestId("announcer")).toHaveTextContent("Suspect 1: wptr, epoch 0, cycle 3, after the clock edge settles");
 
     // The source text is shown only after its SHA-256 matched the report.
     expect(await screen.findByTestId("source-verified")).toBeInTheDocument();
@@ -342,7 +342,8 @@ describe("scenario 7: invalid documents fail visibly before rendering", () => {
     const user = userEvent.setup();
     render(<App />);
     await user.upload(screen.getByTestId("file-input"), new File(["{nope"], "x.json"));
-    expect(screen.getByTestId("load-error")).toHaveTextContent("not valid JSON");
+    // Reading the file is asynchronous: wait for the error rather than racing it.
+    expect(await screen.findByTestId("load-error")).toHaveTextContent("not valid JSON");
   });
 });
 

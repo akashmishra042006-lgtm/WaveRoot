@@ -153,7 +153,7 @@ def trace_kind(path: Path) -> str:
 
 
 def load_trace(
-    path: Path, *, timeout_s: float = 120.0, keep: Sequence[str] | None = None
+    path: Path, *, timeout_s: float = 120.0, keep: Sequence[str] | None = None, unnamed_root: str | None = None
 ) -> VcdWaveformProvider:
     """Load a ``.vcd`` or ``.fst`` trace into a provider.
 
@@ -163,4 +163,4 @@ def load_trace(
         text = convert_fst_to_vcd_text(path, timeout_s=timeout_s)
     else:
         text = path.read_text(encoding="utf-8")
-    return VcdWaveformProvider(parse_vcd(text, keep=keep))
+    return VcdWaveformProvider(parse_vcd(text, keep=keep, unnamed_root=unnamed_root))
