@@ -16,6 +16,19 @@ Each run prints one JSON line (status, every test's message and failure time
 in picoseconds, the FST trace path) and exits 0 on pass, 1 on fail, 2 when the
 build failed or the tests did not run. A build takes about 30 s.
 
+`sim_time_ps` is when the Python test reports its result (the assertion time
+for a failure). `failure_edge_ps` is the earlier rising edge recorded by the
+bus monitor for its first offending handshake, or null for failures without
+that evidence. The monitor records the edge directly; it does not subtract
+an assumed period from the current time. These are separate observations:
+the cocotb hook captures the assertion time, and a resolver must not silently
+replace it with the handshake time. Both use integer simulator ticks and
+reject fractional-picosecond conversion.
+
+Reusing `--out` clears generated result XML, failure details and waveforms for
+that variant before starting. Missing/malformed results and skipped tests are
+errors; evidence from a previous run cannot stand in for the current run.
+
 cocotb 1.9 is used because cocotb 2.x needs Verilator 5.036 or newer and CI has
 5.020. Verilator flags: `--assert --trace-fst --trace-structs --x-assign unique
 --x-initial unique`. Verilator is two-state, so there is no X-propagation bug
@@ -29,7 +42,7 @@ here; the existing `case_04_alu_xprop` (Icarus) covers unknown values.
 - `test_picorv32.py`: an AXI4-Lite memory model, a protocol monitor (one W beat
   per write address), a per-store check (every store into the result area is
   compared, in order, with the reference model's stores, so a wrong value fails
-  at the clock edge it is written), and two tests:
+  after the clock edge it is written, retaining that edge separately), and two tests:
   - `test_compare`: slt/sltu/slti/sltiu and all six branches on 49 operand
     pairs around the sign boundary (256 result words);
   - `test_memory`: back-to-back stores and loads folded into a checksum.

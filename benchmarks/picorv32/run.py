@@ -58,15 +58,27 @@ def results(xml_path: Path, details: Path) -> dict[str, dict[str, object]]:
         failure = case.find("failure")
         if failure is None:
             failure = case.find("error")
-        entry: dict[str, object] = {"status": "fail" if failure is not None else "pass", "message": None}
+        status = "fail" if failure is not None else "skipped" if case.find("skipped") is not None else "pass"
+        entry: dict[str, object] = {"status": status, "message": None}
         detail = details / f"{name.removeprefix('test_')}.json"
         if detail.is_file():
             data = json.loads(detail.read_text())
             entry.update(message=data["message"], sim_time_ps=data["sim_time_ps"])
+            entry["failure_edge_ps"] = data.get("failure_edge_ps")
         elif failure is not None:
             entry["message"] = (failure.get("message") or failure.text or "").strip()[:500]
         out[name] = entry
     return out
+
+
+def clear_run_evidence(work: Path) -> None:
+    """Remove only generated evidence before a new invocation can produce it."""
+    for name in ("results.xml", "dump.fst", "dump.vcd", "named.vcd", "failures"):
+        path = work / name
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        else:
+            path.unlink(missing_ok=True)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -82,6 +94,7 @@ def main(argv: list[str] | None = None) -> int:
 
     variant = args.bug or "clean"
     work = (args.out / variant).resolve()
+    clear_run_evidence(work)
     rtl = prepare(args.bug, work / "src")
     runner = get_runner("verilator")
     summary: dict[str, object] = {
@@ -101,12 +114,17 @@ def main(argv: list[str] | None = None) -> int:
         summary.update(status="error", message=str(exc)[:500])
         print(json.dumps(summary))
         return 2
-    tests = results(Path(xml_path), work / "failures")
+    try:
+        tests = results(Path(xml_path), work / "failures")
+    except (OSError, ValueError, KeyError, ET.ParseError) as exc:
+        summary.update(status="error", message=f"cannot read current-run results: {exc}")
+        print(json.dumps(summary))
+        return 2
     waves = sorted(str(p) for p in work.glob("*.fst"))
     summary.update(tests=tests, waves=waves)
-    if set(tests) != EXPECTED_TESTS:
+    if set(tests) != EXPECTED_TESTS or any(t["status"] == "skipped" for t in tests.values()):
         # A run where the tests did not execute (import error, crash) is never a pass or a fail.
-        summary.update(status="error", message=f"expected tests {sorted(EXPECTED_TESTS)}, results have {sorted(tests)}")
+        summary.update(status="error", message=f"expected executed tests {sorted(EXPECTED_TESTS)}, results have {tests}")
         print(json.dumps(summary))
         return 2
     summary["status"] = "pass" if all(t["status"] == "pass" for t in tests.values()) else "fail"
