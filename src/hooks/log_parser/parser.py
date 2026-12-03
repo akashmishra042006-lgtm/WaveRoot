@@ -333,6 +333,8 @@ def _event(
     if line_text is not None and line_text.isdigit() and int(line_text) >= 1:
         rtl_line = int(line_text)
     signal = groups.get("signal")
+    scope = groups.get("scope") or None
+    label = groups.get("label") or None
     try:
         event = RawFailureEvent(
             source=rule.source,
@@ -342,6 +344,8 @@ def _event(
             sim_time_ps=sim_time,
             rtl_file=groups.get("file"),
             rtl_line=rtl_line,
+            scope=scope,  # verbatim (spec 17.1); Verilator 5 appends the label to it
+            label=label,
             dut_signal_hints=[signal] if signal else [],
             expected_val=groups.get("expected"),
             actual_val=groups.get("actual"),
@@ -350,4 +354,4 @@ def _event(
         )
     except ValidationError as error:
         raise LogParseError(f"line {number} ({rule.name}): {error}") from error
-    return LogMatch(event, rule.name, number, groups.get("scope"), groups.get("label"))
+    return LogMatch(event, rule.name, number, scope, label)

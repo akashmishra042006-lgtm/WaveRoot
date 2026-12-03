@@ -105,6 +105,8 @@ def test_verilator_runtime_failure_is_one_event_and_lint_warnings_are_excluded(
     assert event.source is AnchorSource.SIM_LOG_SVA
     assert (event.rtl_file, event.rtl_line, event.sim_time_ps) == (file, line, 65000)
     assert (match.scope, match.rule, event.timescale_unit) == (scope, "verilator_assertion", "1ps")
+    # Spec 17.1: the printed scope is carried verbatim; Verilator does not print a separate label.
+    assert (event.scope, event.label) == (scope, None)
     assert event.raw_message.endswith(message)
     assert (event.simulator, event.waveform_path, event.test_name) == ("verilator", "dump.vcd", "t")
     # The -Wall build printed lint warnings with source excerpts: all classified, none an event.
@@ -302,7 +304,7 @@ log_parser:
   rules:
     - name: uvm_error
       source: sim_log_error
-      pattern: '^UVM_ERROR (?P<file>[^(]+)\((?P<line>\d+)\) @ (?P<time>\d+): (?P<scope>\S+) \[(?P<label>[^\]]+)\] (?P<message>.*)$'
+      pattern: '^UVM_ERROR (?P<file>[^(]+)\((?P<line>\d+)\) @ (?P<time>\d+): (?P<scope>\S+) (?P<message>\[[^\]]+\] .*)$'
 """
 
 
@@ -314,8 +316,10 @@ def test_custom_rule_parses_a_format_the_builtins_do_not_know() -> None:
         "UVM_ERROR tb.sv(42) @ 65: uvm_test_top.env [CHK] full low\n"
     )
     [match] = scan_log(text, context("verilator", unit=None), config).matches
-    assert (match.rule, match.scope, match.label) == ("uvm_error", "uvm_test_top.env", "CHK")
+    # A UVM report ID such as [CHK] is not an assertion label, so the rule keeps it in the message.
+    assert (match.rule, match.scope, match.label) == ("uvm_error", "uvm_test_top.env", None)
     event = match.event
+    assert (event.scope, event.label) == ("uvm_test_top.env", None)
     assert (event.source, event.rtl_file, event.rtl_line) == (AnchorSource.SIM_LOG_ERROR, "tb.sv", 42)
     assert (event.sim_time_ps, event.timescale_unit) == (65000, "1ns")
     # A unit given for this run overrides the file's.
@@ -691,13 +695,41 @@ def test_reported_scope_selects_one_of_two_instances() -> None:
     assert anchor.signal_path == "pair_tb.u1.ack"
     assert anchor.observation == Observation(epoch=0, cycle=2, phase=SamplingPhase.BEFORE, time_ps=45000)
     # Synthetic: the same event with the scope removed from its record is ambiguous.
-    unscoped = event.model_copy(update={"raw_message": "assertion failed at pair_chk.sv:9"})
+    unscoped = event.model_copy(update={"raw_message": "assertion failed at pair_chk.sv:9", "scope": None})
     with pytest.raises(AnchorResolutionError, match="holds 2 sites"):
         resolver.locate(unscoped)
     # A scope that names neither instance means trace_scope is misconfigured.
     wrong = LogAnchorResolver(index, dataclasses.replace(config, trace_scope="top"))
     with pytest.raises(AnchorResolutionError, match="check trace_scope"):
         wrong.locate(event)
+
+
+def test_structured_scope_and_label_are_checked_not_trusted() -> None:
+    """Spec 17.1. Synthetic variants of the real pair event; the raw message is a neutral stand-in."""
+    index = AssertionIndex.build([RTL / "pair_chk.sv"], root=RTL)
+    resolver = LogAnchorResolver(
+        index,
+        ResolverConfig(
+            clock_path="pair_tb.clk",
+            reset_path="pair_tb.rst_n",
+            reset_active="0",
+            phase=SamplingPhase.BEFORE,
+            trace_scope="pair_tb",
+        ),
+    )
+    event = real_event("verilator_pair_continue.log")
+    assert (event.scope, event.label) == ("pair_tb.u1.req_gets_ack", None)
+    neutral = "assertion failed at pair_chk.sv:9"
+    # The structured scope alone selects the instance.
+    assert resolver.locate(event.model_copy(update={"raw_message": neutral})).instance == "u1"
+    # Structured and parsed evidence that disagree are rejected, not overwritten.
+    with pytest.raises(AnchorResolutionError, match="conflicts with"):
+        resolver.locate(event.model_copy(update={"scope": "pair_tb.u0.req_gets_ack"}))
+    # A label must match the site's label, and never falls back to another one.
+    labeled = event.model_copy(update={"raw_message": neutral, "scope": "pair_tb.u1", "label": "req_gets_ack"})
+    assert resolver.locate(labeled).instance == "u1"
+    with pytest.raises(AnchorResolutionError, match="labeled req_gets_ack"):
+        resolver.locate(labeled.model_copy(update={"label": "other_label"}))
 
 
 @pytest.mark.parametrize(

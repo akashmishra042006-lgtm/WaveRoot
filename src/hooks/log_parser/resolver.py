@@ -6,8 +6,11 @@ name an RTL location. Each step raises ``AnchorResolutionError`` (a
 
 1. The event must name a waveform, an RTL file and line, and a time.
 2. ``AssertionIndex.find`` locates the site at ``rtl_file:rtl_line``. Several
-   sites (one module, several instances) are narrowed by the scope the
-   simulator printed, which must also agree when there is only one site.
+   sites (one module, several instances) are narrowed by the scope and label
+   the simulator printed, which must also agree when there is only one site.
+   They come from the event's ``scope`` / ``label`` fields (spec 17.1) or from
+   its raw message; if both are present they must be equal, and a reported
+   label never falls back to a site with another label.
 3. The site's expression must reduce to one signal and one required value
    (``AssertionSite.check``): ``s``, ``!s``, ``s == C``, as a boolean or as the
    consequent of ``|->`` / ``|=>``. Other expressions are not representable as
@@ -110,8 +113,9 @@ class LogAnchorResolver:
                 f"no assertion or $error/$fatal call at {where} in the analyzed design "
                 f"(top instance {self._index.top_instance})"
             )
-        groups = match_record(event.raw_message, event.simulator, self._log_config) or {}
-        scope = groups.get("scope")
+        parsed = match_record(event.raw_message, event.simulator, self._log_config) or {}
+        scope = _agree("scope", event.scope, parsed.get("scope"))
+        label = _agree("label", event.label, parsed.get("label"))
         if scope is not None:
             matching = tuple(site for site in sites if self._scope_matches(scope, site))
             if not matching:
@@ -121,9 +125,16 @@ class LogAnchorResolver:
                     f"{instances}; check trace_scope ({self._config.trace_scope!r})"
                 )
             sites = matching
-        label = groups.get("label")
-        if label is not None and len(sites) > 1:
-            sites = tuple(site for site in sites if site.label == label) or sites
+        if label is not None:
+            # Spec 17.1: a reported label never falls back to a different one.
+            labeled = tuple(site for site in sites if site.label == label)
+            if not labeled:
+                found = ", ".join(sorted({site.label or "(unlabeled)" for site in sites}))
+                raise AnchorResolutionError(
+                    f"the log reports label {label!r} for {where}, but the site there is "
+                    f"labeled {found}"
+                )
+            sites = labeled
         if len(sites) > 1:
             instances = ", ".join(f"{self._instance_path(site)} ({site.kind.value})" for site in sites)
             raise AnchorResolutionError(
@@ -253,6 +264,18 @@ class LogAnchorResolver:
             )
         except ContractError:
             return False
+
+
+def _agree(field: str, structured: str | None, parsed: str | None) -> str | None:
+    """The event's own ``field``, or the one parsed from its raw message; never both differing.
+
+    Spec 17.1: structured and parsed evidence that conflict are rejected, not overwritten.
+    """
+    if structured is not None and parsed is not None and structured != parsed:
+        raise AnchorResolutionError(
+            f"the event's {field} {structured!r} conflicts with {parsed!r} in its raw message"
+        )
+    return structured if structured is not None else parsed
 
 
 def _require_rising_edge(wave: WaveformProvider, clock: str, time: int, what: str) -> None:

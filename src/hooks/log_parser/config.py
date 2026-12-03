@@ -16,9 +16,10 @@ it. A time printed with its own unit (``55.000ns``) needs none.
 
 A rule's ``pattern`` is a Python regular expression matched at the start of a
 record of ``lines`` consecutive log lines joined by newlines. Its named groups
-fill the event: ``time``, ``file``, ``line``, ``scope``, ``label``, ``message``,
-``expected``, ``actual``, ``signal``, and ``severity`` (kept in the raw message
-only). Custom rules are tried in file order before the built-in rules, and the
+fill the event: ``time``, ``file``, ``line``, ``scope`` (the hierarchical scope
+the simulator printed), ``label`` (the failing assertion's label, which the
+resolver checks against the RTL; not a message ID), ``message``, ``expected``,
+``actual``, ``signal``, and ``severity`` (kept in the raw message only). Custom rules are tried in file order before the built-in rules, and the
 first rule that matches a record wins. They can never turn a compile-time
 diagnostic into an event: those lines are classified first.
 """
