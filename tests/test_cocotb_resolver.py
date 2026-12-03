@@ -405,6 +405,31 @@ assert len(runs) == 1 and runs[0].completed and runs[0].ready
     )
     assert monitor_report.status is AnalysisStatus.FAIL
     assert monitor_report.failure == monitor_anchor and monitor_report.suspects
+    # The same captures through `waveroot explain --anchor` with Track B inputs.
+    import hashlib
+    import io
+    from contextlib import redirect_stderr, redirect_stdout
+
+    from src.app import cli
+
+    for capture_path, anchor in ((monitor_path, monitor_anchor), (raw_path, None)):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = cli.main(
+                ["explain", "--anchor", str(capture_path), "--rtl", str(rtl),
+                 "--trace-scope", "tb.dut", "--top", "dut", "--json"]
+            )
+        explained = json.loads(out.getvalue())
+        assert code == 1 and explained["status"] == "fail", err.getvalue()
+        assert explained["causal"] is not None and explained["top_suspects"]
+        assert explained["evidence"]["sha256"] == hashlib.sha256(
+            capture_path.read_bytes()
+        ).hexdigest()
+        if anchor is not None:
+            assert explained["failure"] == json.loads(anchor.model_dump_json())
+            assert explained["evidence"]["kind"] == "monitor_equality"
+        else:
+            assert explained["evidence"]["kind"] == "raw_event"
     assert sampled.sample_time_ps < sampled.edge_time_ps == 25000
     assert sampled.actual.bits == "0010"
     assert (

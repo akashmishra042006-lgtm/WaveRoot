@@ -39,6 +39,45 @@ the steps nearest the failure), the top three suspects, the suspect's RTL lines
 labelled "not validated", truncation notes and diagnostics. `--json` prints the
 same plus the `CausalReport` unchanged. Tests: `tests/track_c/test_explain.py`.
 
+### P3-04 `waveroot explain --anchor` (done; implemented by Dev 1 on Dev 3's behalf)
+`waveroot explain --anchor CAPTURE [--rtl PATH ...] [--trace-scope SCOPE]
+[--top MODULE] [--rtl-root DIR] [--json]` explains one cocotb capture from
+`.waveroot/runs/<id>/anchors/`. `src/app/anchor.py` does the work:
+1. It reads the capture, which is a raw event or a monitor envelope.
+2. It requires that capture's own context sidecar (spec §17.4, §17.5) and never
+   reads configuration from the working directory.
+3. It loads the snapshotted waveform with Track A's `load_trace`, which handles
+   both VCD and FST.
+4. It resolves the failure with `CocotbAnchorResolver` or `MonitorAnchorResolver`.
+5. When `--rtl` and `--trace-scope` are given, it runs Track B's
+   `analyze_failure`, with reset taken from the context.
+
+A directory passed to `--rtl` contributes its own `.sv`/`.v` files, not
+recursively. Name the files when the directory also holds testbench sources.
+Sources are relative to `--rtl-root`, or by default to that directory or the
+files' common parent (decision 13).
+
+Statuses follow spec 8.4:
+
+| Case | Status | Exit |
+| --- | --- | --- |
+| Unreadable capture, missing or stale context, missing waveform | `invalid_input` | 2 |
+| Any source other than `cocotb_hook` | `unsupported` | 3 |
+| Resolver refusal | `inconclusive` | 3 |
+| Resolved failure | `fail` | 1 |
+
+A resolver refusal reports a diagnostic code: `MONITOR_<REFUSAL>`,
+`EQUALITY_NOT_RESOLVED`, or Track A's own code such as `RESET_AT_EDGE`. A
+resolved failure includes the causal report when analysis ran.
+
+The text and JSON output always include an `evidence` block: the capture's
+path and SHA-256, its kind and resolver, its waveform, the context sidecar's
+path and SHA-256, and, for a monitor check, its id and expectation origin.
+This keeps the report linked to its evidence (§17.3 obligation 4). Tests:
+`tests/track_c/test_explain_anchor.py` (synthetic). The real Icarus test runs
+the CLI with Track B on monitor and equality captures under cocotb 1.9.2 and
+2.1.0.
+
 ### P3-02 PicoRV32 harness (done)
 `benchmarks/picorv32/` (see its README): `picorv32.v` vendored unchanged at
 upstream `ef203c2` with its ISC notice and SHA-256 (`UPSTREAM.md`); a cocotb

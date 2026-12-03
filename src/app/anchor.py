@@ -1,0 +1,294 @@
+"""``waveroot explain --anchor``: resolve one captured failure, then analyze it.
+
+The anchor file is a capture written by the cocotb hook: either a raw
+``RawFailureEvent`` with an ``equality_context`` sidecar, or a
+``MonitorFailureEvidence`` envelope with a ``monitor_context`` sidecar
+(spec §17.4, §17.5). The sidecar is the only source of configuration.
+Nothing is read from the working directory, and nothing is guessed from the
+Python failure message.
+
+Results map onto spec §8.4:
+
+| Case | Status |
+| --- | --- |
+| Unreadable evidence, missing or stale context, missing waveform | ``invalid_input`` |
+| A source this command cannot resolve | ``unsupported`` |
+| A resolver refusal | ``inconclusive``, with the refusal code |
+| A resolved failure | ``fail``, followed by Track B's report when the RTL sources and trace scope are given |
+
+The evidence path and SHA-256 always accompany the result, so the report
+stays linked to the evidence it came from (spec §17.3 obligation 4).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+from src.contracts import (
+    AnalysisStatus,
+    AnchorResolver,
+    AnchorSource,
+    ContractError,
+    FailureAnchor,
+    MonitorFailureEvidence,
+    RawFailureEvent,
+    WaveformProvider,
+)
+
+RTL_SUFFIXES = (".sv", ".v")
+
+
+class AnchorInputError(Exception):
+    """The anchor, its context or its waveform cannot be used as evidence."""
+
+
+@dataclass(frozen=True)
+class Evidence:
+    """Links the explanation to the exact capture it explains."""
+
+    path: str
+    sha256: str
+    kind: str  # raw_event | monitor_equality
+    test_name: str
+    waveform_path: str
+    failure_time_ps: int | None
+    context_path: str | None = None
+    context_sha256: str | None = None
+    check_id: str | None = None
+    expectation_origin: str | None = None
+    resolver: str | None = None
+
+    def to_json(self) -> dict[str, object]:
+        return {
+            "path": self.path,
+            "sha256": self.sha256,
+            "kind": self.kind,
+            "test_name": self.test_name,
+            "waveform_path": self.waveform_path,
+            "failure_time_ps": None
+            if self.failure_time_ps is None
+            else str(self.failure_time_ps),
+            "context_path": self.context_path,
+            "context_sha256": self.context_sha256,
+            "check_id": self.check_id,
+            "expectation_origin": self.expectation_origin,
+            "resolver": self.resolver,
+        }
+
+
+@dataclass(frozen=True)
+class AnchorOutcome:
+    status: AnalysisStatus
+    evidence: Evidence
+    failure: FailureAnchor | None
+    report: object | None  # CausalReport; typed loosely to keep Track B lazy
+    diagnostics: tuple[tuple[str, str], ...] = ()
+    notes: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class AnalysisInputs:
+    """Track B inputs. Without ``rtl`` and ``trace_scope`` only resolution runs."""
+
+    rtl: tuple[Path, ...] = ()
+    rtl_root: Path | None = None
+    trace_scope: str | None = None
+    top: str | None = None
+
+
+def _sha(path: Path) -> str | None:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def rtl_sources(paths: tuple[Path, ...]) -> tuple[tuple[Path, ...], Path]:
+    """Expand ``--rtl`` arguments and choose the source root (spec decision 13).
+
+    A directory contributes its own ``*.sv`` and ``*.v`` files (not recursive).
+    Name the files explicitly when the directory also holds testbench sources.
+    """
+    files: list[Path] = []
+    for path in paths:
+        if path.is_dir():
+            found = sorted(p for p in path.iterdir() if p.suffix in RTL_SUFFIXES)
+            if not found:
+                raise AnchorInputError(f"no .sv or .v files in {path}")
+            files += [p.resolve() for p in found]
+        elif path.is_file():
+            files.append(path.resolve())
+        else:
+            raise AnchorInputError(f"RTL path {path} does not exist")
+    if len(paths) == 1 and paths[0].is_dir():
+        root = paths[0].resolve()
+    else:
+        root = Path(os.path.commonpath([str(f.parent) for f in files]))
+    return tuple(files), root
+
+
+def _read_evidence(
+    path: Path,
+) -> tuple[bytes, RawFailureEvent | MonitorFailureEvidence]:
+    try:
+        raw = path.read_bytes()
+        payload = json.loads(raw)
+    except (OSError, ValueError) as error:
+        raise AnchorInputError(f"cannot read {path}: {error}") from None
+    if not isinstance(payload, dict):
+        raise AnchorInputError(f"{path} is not a WaveRoot failure capture")
+    try:
+        if "evidence_kind" in payload:
+            return raw, MonitorFailureEvidence.model_validate(payload)
+        return raw, RawFailureEvent.model_validate(payload)
+    except ValueError as error:
+        raise AnchorInputError(
+            f"{path} is not a valid failure capture: {error}"
+        ) from None
+
+
+def _load_wave(event: RawFailureEvent) -> WaveformProvider:
+    from src.waveform.fst import load_trace
+
+    if not event.waveform_path:
+        raise AnchorInputError("the capture names no current-run waveform")
+    wave = Path(event.waveform_path)
+    if not wave.is_file():
+        raise AnchorInputError(f"waveform {wave} does not exist")
+    try:
+        return load_trace(wave)
+    except (OSError, UnicodeDecodeError, ValueError, ContractError) as error:
+        raise AnchorInputError(f"cannot load waveform {wave}: {error}") from None
+
+
+def _refusal(error: ContractError) -> tuple[AnalysisStatus, str, str]:
+    """Map a resolver or Track A refusal to a status and diagnostic."""
+    from src.hooks.cocotb_resolver import CocotbResolutionError
+    from src.hooks.monitor_resolver import MonitorResolutionError
+    from src.waveform import TimelineError
+
+    if isinstance(error, MonitorResolutionError):
+        return AnalysisStatus.INCONCLUSIVE, f"MONITOR_{error.code.name}", str(error)
+    if isinstance(error, CocotbResolutionError):
+        return AnalysisStatus.INCONCLUSIVE, "EQUALITY_NOT_RESOLVED", str(error)
+    if isinstance(error, TimelineError):
+        return error.status, error.diagnostic.code, error.diagnostic.message
+    name = type(error).__name__
+    code = "".join(f"_{c}" if c.isupper() else c.upper() for c in name).lstrip("_")
+    return AnalysisStatus.INCONCLUSIVE, code, str(error)
+
+
+def resolve_anchor(path: Path, inputs: AnalysisInputs) -> AnchorOutcome:
+    """Raises AnchorInputError for unusable input; otherwise returns an outcome."""
+    from src.hooks.equality_transport import context_path
+
+    raw, capture = _read_evidence(path)
+    monitor = isinstance(capture, MonitorFailureEvidence)
+    event = capture.failure if isinstance(capture, MonitorFailureEvidence) else capture
+    sidecar = context_path(path)
+    evidence = Evidence(
+        path=str(path),
+        sha256=hashlib.sha256(raw).hexdigest(),
+        kind="monitor_equality" if monitor else "raw_event",
+        test_name=event.test_name,
+        waveform_path=event.waveform_path,
+        failure_time_ps=event.sim_time_ps,
+        context_path=str(sidecar) if sidecar.is_file() else None,
+        context_sha256=_sha(sidecar) if sidecar.is_file() else None,
+        check_id=capture.check.check_id
+        if isinstance(capture, MonitorFailureEvidence)
+        else None,
+        expectation_origin=capture.check.expectation_origin
+        if isinstance(capture, MonitorFailureEvidence)
+        else None,
+        resolver="monitor_equality" if monitor else "cocotb_equality",
+    )
+    if event.source is not AnchorSource.COCOTB_HOOK:
+        return AnchorOutcome(
+            AnalysisStatus.UNSUPPORTED,
+            evidence,
+            None,
+            None,
+            (
+                (
+                    "ANCHOR_SOURCE_UNSUPPORTED",
+                    f"explain --anchor resolves cocotb_hook captures, not {event.source.value}",
+                ),
+            ),
+        )
+    resolver: AnchorResolver
+    try:
+        if isinstance(capture, MonitorFailureEvidence):
+            from src.hooks.monitor_resolver import MonitorAnchorResolver
+            from src.hooks.monitor_transport import load_monitor_context
+
+            context, envelope = load_monitor_context(path)
+            resolver = MonitorAnchorResolver(context, envelope)
+            reset_path, reset_active = context.reset_path, context.reset_active
+        else:
+            from src.hooks.cocotb_resolver import CocotbAnchorResolver
+            from src.hooks.equality_transport import load_equality_context
+
+            equality = load_equality_context(path)
+            resolver = CocotbAnchorResolver(equality)
+            reset_path, reset_active = equality.reset_path, equality.reset_active
+    except (OSError, ValueError, ContractError) as error:
+        raise AnchorInputError(f"no valid context for {path}: {error}") from None
+    wave = _load_wave(event)
+    try:
+        failure = resolver.resolve(event, wave)
+    except ContractError as error:
+        status, code, message = _refusal(error)
+        return AnchorOutcome(status, evidence, None, None, ((code, message),))
+    notes = (f"Resolution: {failure.detail}",)
+    if not inputs.rtl or inputs.trace_scope is None:
+        return AnchorOutcome(
+            AnalysisStatus.FAIL,
+            evidence,
+            failure,
+            None,
+            notes=notes
+            + (
+                "Causal analysis not run: pass --rtl and --trace-scope to localize the failure.",
+            ),
+        )
+    from src.causal import DesignError, SliceOptions, analyze_failure
+
+    files, root = rtl_sources(inputs.rtl)
+    try:
+        report = analyze_failure(
+            failure,
+            wave,
+            list(files),
+            root=inputs.rtl_root.resolve() if inputs.rtl_root else root,
+            top=inputs.top,
+            options=SliceOptions(
+                trace_scope=inputs.trace_scope,
+                reset_path=reset_path,
+                reset_active=reset_active,
+            ),
+        )
+    except DesignError as error:
+        return AnchorOutcome(
+            AnalysisStatus.FAIL,
+            evidence,
+            failure,
+            None,
+            (("CAUSAL_DESIGN_ERROR", str(error)),),
+            notes,
+        )
+    return AnchorOutcome(report.status, evidence, failure, report, (), notes)
+
+
+__all__ = [
+    "AnalysisInputs",
+    "AnchorInputError",
+    "AnchorOutcome",
+    "Evidence",
+    "resolve_anchor",
+    "rtl_sources",
+]

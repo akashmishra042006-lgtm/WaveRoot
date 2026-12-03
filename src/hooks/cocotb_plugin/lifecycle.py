@@ -72,7 +72,11 @@ def junit_fallback(path: Path, run: Run, waveform: str, simulator: str) -> None:
 
 
 def dispatch(
-    run: Run, rtl: str | None = None
+    run: Run,
+    rtl: str | None = None,
+    *,
+    trace_scope: str | None = None,
+    top: str | None = None,
 ) -> list[subprocess.CompletedProcess[str]]:
     if in_simulator() or not run.completed or not run.ready:
         raise RuntimeError("analysis requires a completed parent simulator invocation")
@@ -97,6 +101,11 @@ def dispatch(
         command = ["waveroot", "explain", "--anchor", str(path)]
         if rtl:
             command += ["--rtl", rtl]
+        # Track B needs the analyzed instance's trace path; it is never guessed.
+        if trace_scope:
+            command += ["--trace-scope", trace_scope]
+        if top:
+            command += ["--top", top]
         result = subprocess.run(command, text=True, capture_output=True, check=False)
         run.dispatched.add(path)
         results.append(result)
@@ -116,6 +125,8 @@ def watch_runner(
     root: Path,
     runs: list[Run],
     rtl: str | None = None,
+    trace_scope: str | None = None,
+    top: str | None = None,
     analyze: bool = False,
     equality_contexts: tuple[EqualityContext, ...] = (),
     monitor_contexts: tuple[MonitorContext, ...] = (),
@@ -266,7 +277,7 @@ def watch_runner(
                         ):
                             write_monitor_context(path, monitors[name])
                 if analyze:
-                    dispatch(run, rtl)
+                    dispatch(run, rtl, trace_scope=trace_scope, top=top)
             except Exception as exc:  # noqa: BLE001 - Optional capture must preserve the original test outcome.
                 run.ready = False
                 logging.getLogger(__name__).warning(
