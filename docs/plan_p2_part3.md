@@ -77,9 +77,10 @@ cycle it happens.
   RisingEdge` (the usual cocotb style) land on the edge's own timestamp, and
   Track A correctly refuses such a trace (`RESET_AT_EDGE`). **Parts 1 and 2
   must handle unchanged testbenches that drive this way.**
-- cocotb's Verilator main writes an unnamed root scope; Track A rejects it.
-  `localize.py` renames it `TOP` and reports doing so. **Track A (Dev 1) to
-  decide.**
+- cocotb's Verilator main writes an unnamed root scope; Track A rejects it by
+  default. Resolved by #53 (explicit `unnamed_root`); `localize.py` uses it and
+  reports `UNNAMED_ROOT_MAPPED` instead of editing the trace (results
+  identical).
 - Baseline with today's pipeline (golden from the clean run, Track A, Track B):
   bug 2 rank 1, line-precise; bugs 1 and 3 not ranked, because the slice stops
   at the core's memory port, whose process calls the empty task behind the
