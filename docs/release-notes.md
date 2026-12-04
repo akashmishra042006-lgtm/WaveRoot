@@ -1,3 +1,175 @@
+# WaveRoot 0.2.0 — release notes (DRAFT, not released)
+
+> **Draft.** These notes describe Phase 2 as it stands on December 3, 2026.
+> Items marked *pending* are in open PRs and are not on `main` yet. Before
+> tagging:
+> 1. Merge the pending PRs (or drop their sections).
+> 2. Re-run every command under "Reproducing the evidence" on the merged
+>    `main`, and replace each number with what it prints.
+> 3. Remove this box.
+>
+> Nothing below has been adjusted after it was observed.
+
+## What's new
+
+0.1.0 needed a golden model of expected values. Phase 2 starts from **the
+failure a testbench already reports** instead: a cocotb assertion, a monitor
+check or a simulator log line. WaveRoot ties that failure to the exact signal,
+cycle and time in the waveform, then runs the same causal analysis on it.
+
+### Explain a captured failure: `waveroot explain --anchor` (*pending: #50 → #54 → #58 → #61 → #62 → #63*)
+
+```sh
+uv sync --locked --extra cocotb
+uv run pytest --waveroot --waveroot-rtl rtl/ --waveroot-trace-scope tb.dut   # pytest runners
+uv run waveroot explain --anchor .waveroot/runs/<id>/anchors/<test>.json \
+    --rtl rtl/dut.sv --trace-scope tb.dut [--top dut] [--json]
+```
+
+- **Capture (#50):** the cocotb hook records failed tests, including the exact
+  simulator time of the failure, without changing the testbench. Analysis runs
+  only after the simulator has exited, against that run's own waveform, which
+  is snapshotted so a later run can't overwrite it.
+- **Equality checks (#54, #58):** a caller declares which signal, clock, reset
+  and phase a check compares. The resolver then confirms the waveform really
+  shows the failing value at that instant before it reports anything. The
+  declaration is saved next to the capture, bound to the capture's exact bytes,
+  so replaying it later never reads configuration from the current folder.
+- **Monitor checks (#58, #61, #62):** a monitor can raise
+  `MonitorEqualityFailure` carrying the value it sampled and the clock edge it
+  checked. The resolver accepts this only when all of the following hold:
+  - the waveform reproduces the sample;
+  - the edge is the first rising edge after the sample;
+  - the value, clock and reset stayed steady and available in between.
+
+  The rules are in spec §17.5. Otherwise it refuses with a named reason.
+- **`explain --anchor` (#63):**
+  - **Exit codes:** `fail` (1) for a resolved failure, with Track B's report
+    when `--rtl` and `--trace-scope` are given. `inconclusive` (3) with the
+    refusal code when the evidence doesn't hold up. `invalid_input` (2) for
+    unusable input.
+  - **Evidence link:** the output always names the capture file and its
+    SHA-256, so a report can be traced back to its evidence.
+
+### PicoRV32 benchmark (#49, #52, #59; monitor evidence *pending: #65, #66*)
+
+- **A larger design (#49):** a real RISC-V core (`picorv32_axi`, vendored
+  unchanged) with a cocotb 1.9 testbench, an AXI4-Lite memory model, a protocol
+  monitor and three injected one-line bugs with graders. `waveroot explain`
+  reads saved results (`explain RECORD`).
+- **Trace handling (#52, #53, #59):**
+  - stale run evidence is discarded;
+  - handshake time is kept separate from assertion time;
+  - older Verilator's unnamed root scope is mapped explicitly
+    (`unnamed_root="TOP"`) instead of the trace being edited.
+- **macOS and newer Verilator (*pending: #65*):** builds on macOS (Homebrew
+  lz4), and `localize.py` recognizes both the Verilator 5.020 and 5.054 trace
+  layouts.
+- **Monitor evidence (*pending: #66*):** `run.py --waveroot` turns a wrong
+  full-word store into monitor evidence that `explain --anchor` resolves.
+
+### Other changes on `main`
+
+- **UI (#44, #46, #57):**
+  - a `waveroot` command in the UI;
+  - a public read-only viewer for Vercel;
+  - clearer suspect cards;
+  - the failure's evidence on the first screen.
+- **Contracts (#47, #56):** additive failure-ingestion contracts and the
+  monitor evidence envelope. Schema-1 models are unchanged.
+- **Licensing and dependencies (#45, #48):** MIT license; PyYAML for the
+  log-parser rules.
+
+## Results
+
+Measured on macOS (Apple silicon, Verilator 5.054, Icarus 13.0, cocotb 1.9.2
+and 2.1.0) on December 3, 2026, with the pending PRs merged locally. *Re-run on
+merged `main` before tagging.*
+
+### Capture to explanation, real simulators
+
+- **Small DUT:** under both cocotb 1.9.2 and 2.1.0, an Icarus run is captured,
+  resolved and analyzed by Track B. This is done once for an equality check and
+  once for a monitor check. `explain --anchor` exits 1 with suspects, and the
+  evidence hash matches the capture.
+- **PicoRV32 with `--waveroot`:**
+
+  | Run | Result |
+  | --- | --- |
+  | Bug 1 (`bgeu` signed) | Monitor evidence |
+  | Bug 3 (`slt` unsigned) | Monitor evidence |
+  | Bug 2 (AXI `wvalid` held; protocol error, excluded by the spec) | Plain capture only |
+  | Clean core | Nothing captured |
+
+  For bug 3, the sample is at 5,365,000 ps, the edge at 5,370,000 ps and the
+  Python failure at 5,380,000 ps. `explain --anchor` resolves it to
+  `picorv32_axi.mem_axi_wdata`, epoch 0, cycle 532.
+
+### PicoRV32 localization
+
+| Bug | Rank of the mutated line |
+| --- | --- |
+| Bug 2 | 1, line-precise. Same on Verilator 5.020 (CI) and 5.054 |
+| Bug 1 | Not ranked |
+| Bug 3 | Not ranked |
+
+Bugs 1 and 3 stay unranked through both the golden path and the monitor path,
+even with #60 merged and much higher limits. The mutated lines are inside the
+ALU generate block (`genblk3`), which Track B doesn't traverse yet, and
+blocking assignments in clocked processes also stop the slice (issue #67).
+
+### Test suite
+
+With the full pending stack merged into `main`, the unit and integration suite
+gives **1104 passed**. Its only failure was the FST test while GTKWave's
+converters were missing from `PATH`; it passes once they are installed. The
+PicoRV32 suite on macOS (with #65 and #66) gives 20 passed and 2 skipped.
+
+## Limits
+
+- **Track B coverage:** generate blocks and blocking assignments in clocked
+  processes end the slice (issue #67). The empty `` `assert`` task is handled
+  by #60 (*pending*, one confirmed finding open).
+- **Monitor evidence** covers one predicate only: one unmodified HDL vector
+  against an externally supplied expected value. It excludes:
+  - partial or byte-masked writes;
+  - address-only errors;
+  - extra or missing transactions;
+  - protocol-history checks (such as bug 2's duplicate W beat).
+
+  Multi-signal predicates need a future contract (spec §17.1).
+- **Configuration is explicit.** Signal, clock and reset paths, reset polarity,
+  phase, trace scope and top module are declared by the user, never guessed.
+  Without `--rtl` and `--trace-scope`, `explain --anchor` resolves the failure
+  but runs no analysis.
+- **Supported versions:** cocotb 1.9 and 2.1, through classic runners and
+  pytest. Other versions should be tested before the range is widened.
+- **Simulator logs:** the log parser and log anchor resolver (#51) are still in
+  draft.
+- **Platforms:** Windows is supported only through WSL2 (unchanged).
+
+## Reproducing the evidence
+
+```sh
+uv sync --locked --extra cocotb-test
+uv run mypy src/
+WAVEROOT_COCOTB19_PYTHON=<python with cocotb==1.9.2, pytest, pydantic> \
+  uv run --extra cocotb-test pytest -m "integration or not integration"
+# PicoRV32 (Verilator; on macOS needs Homebrew lz4 and GTKWave's fst2vcd on PATH)
+uv run pytest tests/track_c/test_picorv32.py -m "integration or not integration" -v
+uv run --with cocotb==1.9.2 python benchmarks/picorv32/run.py --bug bug_03_alu_slt_unsigned --waveroot
+```
+
+## Release decisions (Dev 1)
+
+- **§17.3 / §17.5 rulings by stand-in review.** The Dev 2 and Dev 3 reviews of
+  the monitor-evidence spec were done by two independent AI reviewers at Dev
+  1's request. Dev 1 reconciled their five disagreements; the table is on #61.
+  Akash and Neil may reopen any ruling before release.
+- *(Add the tag decision, reviewers and date here when finalizing.)*
+
+---
+
 # WaveRoot 0.1.0 — release notes
 
 Released November 20, 2026. Drafted by Track C; reviewed and finalized by
