@@ -27,6 +27,16 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     group.addoption(
         "--waveroot-rtl", metavar="PATH", help="RTL path passed to waveroot explain"
     )
+    group.addoption(
+        "--waveroot-trace-scope",
+        metavar="SCOPE",
+        help="trace path of the analyzed RTL instance (e.g. tb.dut), for explain",
+    )
+    group.addoption(
+        "--waveroot-top",
+        metavar="MODULE",
+        help="top RTL module to analyze when the sources hold several",
+    )
 
 
 def _enabled(config: pytest.Config) -> bool:
@@ -89,7 +99,12 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     for run in session.config.stash.get(_RUNS, []):
         if run.completed and run.ready:
             try:
-                dispatch(run, session.config.getoption("waveroot_rtl"))
+                dispatch(
+                    run,
+                    session.config.getoption("waveroot_rtl"),
+                    trace_scope=session.config.getoption("waveroot_trace_scope"),
+                    top=session.config.getoption("waveroot_top"),
+                )
             except Exception as exc:  # noqa: BLE001 - Optional capture must preserve the original test outcome.
                 logging.getLogger(__name__).warning(
                     f"WaveRoot analysis unavailable: {exc}", stacklevel=2
