@@ -1,0 +1,31 @@
+{
+  "benchmark": "picorv32",
+  "bug": "bug_01_branch_bgeu_signed",
+  "comment": "Grader-only ground truth; never an analysis input. Read after analysis; recompute the hash first.",
+  "mutation": {
+    "file": "rtl/picorv32.v",
+    "kind": "branch_condition",
+    "description": "The unsigned branch bgeu uses the signed comparison (!alu_lts instead of !alu_ltu), so bgeu takes the wrong direction whenever the operands differ in sign bit.",
+    "accepted_spans": [
+      {
+        "path": "rtl/picorv32.v",
+        "start_line": 1260,
+        "end_line": 1260,
+        "sha256": "503b91f5850320805d07d8f1ac033d0b85ed516e08212898c223d48430e4db4b"
+      }
+    ]
+  },
+  "expected_detection": "test_compare (bgeu result words)",
+  "track_b_support_before_analysis": {
+    "recorded": "2026-12-01, before any analysis of this bug",
+    "driver": "picorv32_core.alu_out_0",
+    "driver_span": [
+      1249,
+      1290
+    ],
+    "process": "always",
+    "unsupported": null,
+    "note": "The driver is one always @* block spanning lines 1249-1290, so a suspect on it covers the bug line but is not line-precise.",
+    "path_risk": "The causal path from a failing result word or bus signal back to this driver may pass through clocked processes with blocking assignments (Track B B-06), where the slice stops."
+  }
+}
