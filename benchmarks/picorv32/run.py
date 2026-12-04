@@ -81,6 +81,29 @@ def clear_run_evidence(work: Path) -> None:
             path.unlink(missing_ok=True)
 
 
+def lz4_build_args() -> list[str]:
+    """macOS only: point Verilator's FST writer at Homebrew's lz4.
+
+    Verilator 5.054's FST writer includes ``<lz4.h>``, which Apple's toolchain
+    does not search for under Homebrew. Linux (including CI) finds lz4 in system
+    paths, so no flags are added there and the build is unchanged.
+    """
+    if sys.platform != "darwin":
+        return []
+    prefixes: list[Path] = []
+    try:
+        found = subprocess.run(["brew", "--prefix", "lz4"], capture_output=True, text=True, check=False, timeout=30)
+        if found.returncode == 0 and found.stdout.strip():
+            prefixes.append(Path(found.stdout.strip()))
+    except (OSError, subprocess.SubprocessError):
+        pass
+    prefixes += [Path("/opt/homebrew/opt/lz4"), Path("/usr/local/opt/lz4")]
+    for prefix in prefixes:
+        if (prefix / "include" / "lz4.h").is_file():
+            return ["-CFLAGS", f"-I{prefix / 'include'}", "-LDFLAGS", f"-L{prefix / 'lib'} -llz4"]
+    return []  # Leave the build to report the missing header itself.
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--bug", choices=bugs(), default=None, help="inject one bug (default: the clean core)")
@@ -103,7 +126,7 @@ def main(argv: list[str] | None = None) -> int:
         "top": TOP,
     }
     try:
-        runner.build(verilog_sources=[rtl], hdl_toplevel=TOP, build_args=BUILD_ARGS,
+        runner.build(verilog_sources=[rtl], hdl_toplevel=TOP, build_args=BUILD_ARGS + lz4_build_args(),
                      build_dir=work / "sim_build", always=True, waves=True)
         # The simulator runs in the variant's own directory, so its dump.fst lands
         # there (never in the source tree, never shared between variants).
