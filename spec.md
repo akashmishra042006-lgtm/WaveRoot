@@ -682,7 +682,7 @@ name was `TOP`. A reset change at a clock edge remains ambiguous under schema
 1, even when a testbench commonly drives that way. Retain an inconclusive
 result rather than infer simulator phases from waveform record order.
 
-### 17.3 Monitor equality evidence proposal (review pending; no consumer adoption)
+### 17.3 Monitor equality evidence proposal (decided December 3 by stand-in review; see §17.5)
 
 The PicoRV32 monitor exposes three distinct times: it reads bus values, records
 a later rising handshake edge, and eventually raises a Python failure. Its
@@ -793,3 +793,86 @@ two-step helpers in `src.hooks.monitor_capture` capture those times at separate
 calls; they do not prove that the caller awaited the correct trigger. A full
 monitor resolver and CLI adoption remain required before claiming automatic
 monitor-to-analysis coverage.
+
+### 17.5 Monitor resolver and transport decision (December 3; stand-in review)
+
+Dev 2's and Dev 3's §17.3 reviews were done by two independent AI reviewers at
+Dev 1's request, not by Akash or Neil. Each seat ruled separately; Dev 1
+reconciled the five points where they disagreed: items 1, 2, 3 and 9 below
+(marked *reconciled*), and this section's own status. On status, Dev 2's seat
+would have accepted only its own review and left Dev 3's pending; Dev 3's seat
+accepted §17.3 as decided provided the stand-in review is disclosed. Dev 1 took
+the second option, since both seats have now reviewed, and records the
+disclosure here. Akash and Neil may reopen any ruling. Until then, these
+rulings bind the implementation.
+
+1. **API.** `MonitorAnchorResolver(context, evidence)` conforms to the existing
+   `AnchorResolver.resolve(event, wave)`. It refuses unless `event` equals
+   `evidence.failure` exactly. The envelope is required at construction, so a
+   stripped failure cannot reach this resolver. *(reconciled: Dev 3 preferred
+   a separate envelope-typed method.)*
+2. **Consumer configuration.** `MonitorContext` holds `test_name`,
+   `signal_hint`, `signal_path`, `clock_hint`, `clock_path`, `reset_path`,
+   `reset_active`, `sample_phase` and `edge_phase`. Every hint, name and
+   phase must equal the evidence exactly: no prefix matching, case folding or
+   phase trial. `signal_path` must differ from the clock and reset paths.
+   `check_id`, `expectation_origin` and `expected` are not pinned, because they
+   vary by occurrence. They are reported verbatim and labelled unauthenticated.
+   *(reconciled: Dev 2 proposed pinning `check_id`.)*
+3. **Message fields.** `failure.expected_val` and `actual_val` must be null.
+   Non-null values mean a parsed assertion competes with the typed check, so
+   the resolver refuses. `dut_signal_hints` are frame-local scrapes. They are
+   ignored and never used as fallback evidence. *(reconciled: Dev 3 proposed
+   ignoring both.)*
+4. **Reproduction.** These checks run in addition to the §17.3 envelope
+   validation:
+   - The trace width of `signal_path` must equal the check width.
+   - The sample and edge times must lie inside coverage. The failure time may
+     lie past coverage end.
+   - The waveform value at `(sample_time, sample_phase)` must equal
+     `check.actual`, compared exactly in four states.
+5. **Edge identity.** For an earlier sample, the provider's recorded rising
+   edges in `(sample_time, edge_time]` must be exactly `edge_time`. "Strictly
+   after" applies even when the sample is a settled read at a rising edge.
+   Both cases then use the shared Track A `observation_at_edge(edge_time,
+   edge_phase)` for epoch, cycle, gap, unknown-clock and reset-at-edge rules.
+   No copied edge algorithm is used (§17.1 item 3).
+6. **Stability.** For an earlier sample, the half-open window
+   `[sample_time, edge_time)` must meet all of these conditions:
+   - It has no unavailable interval.
+   - The signal's initial value equals `check.actual`, and the window holds no
+     signal changes.
+   - The clock is known (0/1) throughout.
+   - Reset is known and at its inactive level, with no reset change.
+
+   `get_value_at(signal, edge_time, before)` must then equal `check.actual`.
+   Equal endpoints alone never suffice. A reset pulse that leaves the value
+   unchanged still refuses.
+7. **Anchor.** `observation` is the edge observation. `expected` is
+   `check.expected`, and `actual` is the reproduced value. The kind is
+   `value_mismatch`, or `unknown_value` when the actual contains x/z. The mode
+   is `cycle`. The resolver refuses if the reproduced value equals expected.
+   `detail` names the check id, expectation origin, hint-to-path mappings,
+   sample, edge and failure times and phases, and the expected and actual
+   bits. The no-upper-bound rule for edge-to-failure delay is kept.
+8. **Refusals.** Resolver refusals raise `MonitorResolutionError(ContractError)`
+   with a stable `code`. Track A's typed errors (`TimelineError`,
+   `DataUnavailableError`, `SignalNotFoundError`, `OutOfRangeError`)
+   propagate unchanged with their diagnostics. Resolution inside the
+   simulator, or for an envelope with an empty waveform path, refuses. The
+   caller must load the provider from `failure.waveform_path`.
+9. **Transport.** A parent-written sidecar at
+   `anchors/contexts/<event-filename>.json` carries kind `monitor_context`,
+   integer version 1, `event_sha256` over the finalized envelope bytes, and the
+   `MonitorContext`. The kind literal keeps it distinct from equality context.
+   `watch_runner(monitor_contexts=...)` takes runner-level contexts keyed by
+   unique test name and writes them after waveform snapshotting, for monitor
+   envelopes only. Equality sidecars stay raw-event only. The loader refuses
+   absent, stale, mismatched or unknown-kind or unknown-version context, and
+   never discovers configuration from the working directory. *(reconciled:
+   Dev 2 proposed deferring transport.)*
+10. **Out of scope.** `waveroot explain --anchor` adoption, including linking
+    the evidence path and digest from the report (§17.3 obligation 4), stays
+    with Track C. PicoRV32 is not adopted. A later benchmark change may adopt
+    one full-word (`wstrb == 0b1111`) W-beat data check whose sample is taken
+    after `ReadOnly` on that beat. No schema or contract version changes.
