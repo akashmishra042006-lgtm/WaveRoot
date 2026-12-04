@@ -15,10 +15,10 @@ per bug). For each bug:
 This is a measurement, not the Phase 2 path: Phase 2 replaces the golden with
 anchors from the cocotb hook (part 1) and simulator logs (part 2).
 
-One normalization is applied, and reported: cocotb's Verilator main writes an
-unnamed root scope (``$scope module  $end``), which the VCD grammar does not
-allow and Track A rejects. The script renames that scope to ``TOP`` (no value
-or time changes) before parsing. Track A support for it is Dev 1's to decide.
+cocotb's Verilator main writes an unnamed root scope (``$scope module  $end``),
+which Track A rejects by default. The script asks Track A to map it explicitly
+(``unnamed_root="TOP"``, #53) and reports the mapping Track A records; the
+trace file itself is not edited.
 """
 
 from __future__ import annotations
@@ -26,7 +26,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import re
 import subprocess
 import sys
 import time
@@ -54,17 +53,20 @@ CLOCK, RESET = f"{SCOPE}.clk", f"{SCOPE}.resetn"
 # The core's outputs: everything it drives onto the AXI bus, and trap.
 OUTPUTS = ("mem_axi_awvalid", "mem_axi_awaddr", "mem_axi_wvalid", "mem_axi_wdata", "mem_axi_wstrb",
            "mem_axi_bready", "mem_axi_arvalid", "mem_axi_araddr", "mem_axi_rready", "trap")
-UNNAMED_ROOT = re.compile(r"^\$scope module\s+\$end$", re.MULTILINE)
+UNNAMED_ROOT = "TOP"  # what Track A calls cocotb/Verilator's unnamed root scope
 
 
-def vcd_text(run_dir: Path) -> tuple[str, bool]:
-    """The run's trace as VCD text, with an unnamed root scope named TOP.
-    Returns (text, whether the rename was needed)."""
+def vcd_path(run_dir: Path) -> Path:
+    """The run's FST trace converted to VCD, unchanged."""
     vcd = run_dir / "dump.vcd"
     subprocess.run(["fst2vcd", "-f", str(run_dir / "dump.fst"), "-o", str(vcd)], check=True, capture_output=True)
-    text = vcd.read_text()
-    named, count = UNNAMED_ROOT.subn("$scope module TOP $end", text, count=1)
-    return named, bool(count)
+    return vcd
+
+
+def load(vcd: Path) -> tuple[VcdWaveformProvider, str | None]:
+    """A provider for the trace, and the unnamed-root mapping Track A applied (if any)."""
+    parsed = parse_vcd(vcd.read_text(), unnamed_root=UNNAMED_ROOT)
+    return VcdWaveformProvider(parsed), parsed.unnamed_root_mapping
 
 
 def golden_from(provider: VcdWaveformProvider) -> GoldenTrace:
@@ -100,11 +102,10 @@ def golden_from(provider: VcdWaveformProvider) -> GoldenTrace:
 def measure(runs: Path, bug: str, golden_path: Path) -> dict[str, object]:
     run_dir = runs / bug
     rtl = run_dir / "src" / "rtl" / "picorv32.v"
-    text, renamed = vcd_text(run_dir)
-    named = run_dir / "named.vcd"
-    named.write_text(text)
-    row: dict[str, object] = {"bug": bug, "root_scope_renamed": renamed}
-    comparison = run_comparison(WaveformOptions(trace=named, golden=golden_path))
+    vcd = vcd_path(run_dir)
+    row: dict[str, object] = {"bug": bug}
+    comparison = run_comparison(WaveformOptions(trace=vcd, golden=golden_path, unnamed_root=UNNAMED_ROOT))
+    row["comparison_diagnostics"] = sorted({d.code for d in comparison.diagnostics})
     row["comparison"] = comparison.status.value
     failure = comparison.failure
     if comparison.status is not AnalysisStatus.FAIL or failure is None:
@@ -112,7 +113,8 @@ def measure(runs: Path, bug: str, golden_path: Path) -> dict[str, object]:
         return row
     o = failure.observation
     row["anchor"] = f"{failure.signal_path} epoch {o.epoch} cycle {o.cycle} {o.phase.value} @ {o.time_ps} ps"
-    provider = VcdWaveformProvider(parse_vcd(text))
+    provider, mapping = load(vcd)
+    row["unnamed_root_mapping"] = mapping
     started = time.monotonic()
     report = analyze_failure(
         failure, provider, [rtl], root=rtl.parent.parent, top="picorv32_axi",
@@ -148,12 +150,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--runs", type=Path, required=True)
     args = ap.parse_args(argv)
     bugs = sorted(p.stem for p in (HERE / "patches").glob("*.patch"))
-    clean_text, renamed = vcd_text(args.runs / "clean")
-    golden = golden_from(VcdWaveformProvider(parse_vcd(clean_text)))
+    clean, mapping = load(vcd_path(args.runs / "clean"))
+    golden = golden_from(clean)
     golden_path = args.runs / "golden_axi.jsonl"
     golden_path.write_text(golden.to_jsonl())
     rows = [measure(args.runs, bug, golden_path) for bug in bugs]
-    summary = {"golden_records": len(golden.records), "clean_root_scope_renamed": renamed, "rows": rows}
+    summary = {"golden_records": len(golden.records), "clean_unnamed_root_mapping": mapping, "rows": rows}
     print(json.dumps(summary, indent=2))
     return 0
 

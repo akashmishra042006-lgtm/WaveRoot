@@ -77,9 +77,11 @@ uv run python benchmarks/picorv32/localize.py --runs DIR   # DIR from run.py --o
 A cycle-mode golden of the core's AXI outputs is taken from the clean run;
 Track A compares each bug run against it; Track B slices back from the first
 failure; the grader is read only afterwards. This is a measurement, not the
-Phase 2 path. One normalization is applied and reported: cocotb's Verilator
-main writes an unnamed root scope (`$scope module  $end`), which the VCD
-grammar does not allow and Track A rejects, so it is renamed `TOP`.
+Phase 2 path. cocotb's Verilator main writes an unnamed root scope
+(`$scope module  $end`), which Track A rejects by default; the script asks
+Track A to map it explicitly (`unnamed_root="TOP"`, #53) and reports the
+mapping (`UNNAMED_ROOT_MAPPED`). No trace text is edited. Rerun after #53 on
+December 3, 2026 with fresh runs: identical to the table below.
 
 Single run, December 1, 2026 (Verilator 5.020, cocotb 1.9.2), reported as found:
 
