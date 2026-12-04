@@ -129,6 +129,7 @@ def test_unusable_input_is_invalid(tmp_path: Path, damage: str) -> None:
         ["record.json", "--anchor", "a.json"],
         ["record.json", "--rtl", "dut.sv"],
         ["record.json", "--trace-scope", "tb.dut"],
+        ["record.json", "--unnamed-root", "TOP"],
     ],
 )
 def test_argument_combinations_are_checked(argv: list[str]) -> None:

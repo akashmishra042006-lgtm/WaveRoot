@@ -98,6 +98,8 @@ class AnalysisInputs:
     rtl_root: Path | None = None
     trace_scope: str | None = None
     top: str | None = None
+    # Track A's explicit name for an unnamed root scope (e.g. older Verilator's).
+    unnamed_root: str | None = None
 
 
 def _sha(path: Path) -> str | None:
@@ -151,7 +153,7 @@ def _read_evidence(
         ) from None
 
 
-def _load_wave(event: RawFailureEvent) -> WaveformProvider:
+def _load_wave(event: RawFailureEvent, unnamed_root: str | None = None) -> WaveformProvider:
     from src.waveform.fst import load_trace
 
     if not event.waveform_path:
@@ -160,7 +162,7 @@ def _load_wave(event: RawFailureEvent) -> WaveformProvider:
     if not wave.is_file():
         raise AnchorInputError(f"waveform {wave} does not exist")
     try:
-        return load_trace(wave)
+        return load_trace(wave, unnamed_root=unnamed_root)
     except (OSError, UnicodeDecodeError, ValueError, ContractError) as error:
         raise AnchorInputError(f"cannot load waveform {wave}: {error}") from None
 
@@ -238,7 +240,7 @@ def resolve_anchor(path: Path, inputs: AnalysisInputs) -> AnchorOutcome:
             reset_path, reset_active = equality.reset_path, equality.reset_active
     except (OSError, ValueError, ContractError) as error:
         raise AnchorInputError(f"no valid context for {path}: {error}") from None
-    wave = _load_wave(event)
+    wave = _load_wave(event, inputs.unnamed_root)
     try:
         failure = resolver.resolve(event, wave)
     except ContractError as error:

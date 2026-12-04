@@ -54,6 +54,20 @@ describe("the local service is optional", () => {
     expect(screen.queryByTestId("run-start")).not.toBeInTheDocument();
   });
 
+  it("shrinks to one line once a report is open", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({ health: vi.fn().mockRejectedValue(new ApiError("The analysis service at http://127.0.0.1:8765 is not reachable.", "offline")) });
+    render(<App client={client} />);
+    expect(await screen.findByTestId("service-offline")).toHaveAttribute("role", "alert");
+    await user.selectOptions(screen.getByTestId("sample-select"), "real-fifo-fail");
+    const line = await screen.findByTestId("service-offline");
+    expect(line).toHaveAttribute("role", "status");
+    expect(line).toHaveTextContent("Analysis service offline");
+    expect(line).toHaveTextContent("uv run waveroot serve --dev");
+    expect(line).toHaveAttribute("title", expect.stringContaining("not reachable"));  // full reason kept
+    expect(screen.getByTestId("service-retry")).toBeInTheDocument();
+  });
+
   it("retries on request", async () => {
     const user = userEvent.setup();
     const health = vi.fn().mockRejectedValueOnce(new ApiError("down", "offline")).mockResolvedValue(undefined);

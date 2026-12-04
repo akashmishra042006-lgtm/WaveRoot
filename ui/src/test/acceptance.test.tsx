@@ -342,7 +342,8 @@ describe("scenario 7: invalid documents fail visibly before rendering", () => {
     const user = userEvent.setup();
     render(<App />);
     await user.upload(screen.getByTestId("file-input"), new File(["{nope"], "x.json"));
-    expect(screen.getByTestId("load-error")).toHaveTextContent("not valid JSON");
+    // Reading the file is asynchronous: wait for the error rather than racing it.
+    expect(await screen.findByTestId("load-error")).toHaveTextContent("not valid JSON");
   });
 });
 
