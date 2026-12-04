@@ -14,11 +14,21 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from src.contracts import AnchorSource, RawFailureEvent
 
-from .capture import find_waveform, in_simulator, write_event
+from .capture import (
+    find_waveform,
+    in_simulator,
+    raw_failure,
+    read_evidence,
+    with_waveform,
+    write_event,
+)
+
+if TYPE_CHECKING:
+    from src.hooks.cocotb_resolver import EqualityContext
 
 
 @dataclass
@@ -35,8 +45,7 @@ def junit_fallback(path: Path, run: Run, waveform: str, simulator: str) -> None:
     if not path.is_file() or path.stat().st_mtime_ns < run.started_ns:
         return
     captured = {
-        RawFailureEvent.model_validate_json(p.read_text()).test_name
-        for p in run.anchors.glob("*.json")
+        raw_failure(read_evidence(p)).test_name for p in run.anchors.glob("*.json")
     }
     root = ET.parse(path).getroot()
     for case in root.iter("testcase"):
@@ -70,7 +79,8 @@ def dispatch(
     for path in sorted(run.anchors.glob("*.json")):
         if path in run.dispatched:
             continue
-        event = RawFailureEvent.model_validate_json(path.read_text())
+        evidence = read_evidence(path)
+        event = raw_failure(evidence)
         wave = Path(event.waveform_path)
         if (
             not event.waveform_path
@@ -106,6 +116,7 @@ def watch_runner(
     runs: list[Run],
     rtl: str | None = None,
     analyze: bool = False,
+    equality_contexts: tuple[EqualityContext, ...] = (),
 ) -> Callable[..., Any]:
     """Wrap synchronous cocotb Runner.test (bound or unbound), preserving errors.
 
@@ -113,7 +124,12 @@ def watch_runner(
     cannot be dispatched by this invocation. No background processes are joined
     by guessing PIDs or waiting for file sizes to stabilize.
     """
+    contexts = {context.test_name: context for context in equality_contexts}
+    if len(contexts) != len(equality_contexts):
+        raise ValueError("duplicate equality context test names")
     if getattr(test, "_waveroot_watched", False):
+        if contexts:
+            raise ValueError("cannot attach new context to an already watched runner")
         return test
     signature = inspect.signature(test)
 
@@ -175,10 +191,11 @@ def watch_runner(
                     directory, run.started_ns, extra.get("WAVEROOT_WAVEFORM")
                 )
                 for path in run.anchors.glob("*.json"):
-                    event = RawFailureEvent.model_validate_json(path.read_text())
+                    evidence = read_evidence(path)
+                    event = raw_failure(evidence)
                     if not event.waveform_path and waveform:
                         write_event(
-                            event.model_copy(update={"waveform_path": waveform}),
+                            with_waveform(evidence, waveform),
                             run.anchors,
                         )
                 xml_name = bound.arguments.get("results_xml")
@@ -196,7 +213,8 @@ def watch_runner(
                 # each completed run before returning control to the caller.
                 copies: dict[str, str] = {}
                 for path in run.anchors.glob("*.json"):
-                    event = RawFailureEvent.model_validate_json(path.read_text())
+                    evidence = read_evidence(path)
+                    event = raw_failure(evidence)
                     source = event.waveform_path
                     if (
                         source
@@ -214,9 +232,21 @@ def watch_runner(
                             shutil.copy2(source, destination)
                             copies[source] = str(destination)
                         write_event(
-                            event.model_copy(update={"waveform_path": copies[source]}),
+                            with_waveform(evidence, copies[source]),
                             run.anchors,
                         )
+                if contexts:
+                    # Import only in the parent, after all event rewrites finish.
+                    from src.hooks.equality_transport import write_equality_context
+
+                    for path in run.anchors.glob("*.json"):
+                        evidence = read_evidence(path)
+                        event = raw_failure(evidence)
+                        if (
+                            isinstance(evidence, RawFailureEvent)
+                            and event.test_name in contexts
+                        ):
+                            write_equality_context(path, contexts[event.test_name])
                 if analyze:
                     dispatch(run, rtl)
             except Exception as exc:  # noqa: BLE001 - Optional capture must preserve the original test outcome.

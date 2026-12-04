@@ -14,9 +14,14 @@ import os
 from pathlib import Path
 from typing import Any
 
-from src.contracts import RawFailureEvent
-
-from .capture import in_simulator, make_event, write_event
+from .capture import (
+    FailureEvidence,
+    MonitorEqualityFailure,
+    in_simulator,
+    make_event,
+    make_evidence,
+    write_event,
+)
 
 
 def install() -> None:
@@ -38,7 +43,7 @@ def install() -> None:
         )
         return
 
-    pending: dict[int, RawFailureEvent] = {}
+    pending: dict[int, FailureEvidence] = {}
     init_test = getattr(regression, "_init_test", None)
     if init_test is not None:
 
@@ -63,7 +68,7 @@ def install() -> None:
                     return await function(*a, **kw)
                 except Exception as error:
                     try:
-                        pending[id(error)] = make_event(error, name)
+                        pending[id(error)] = make_evidence(error, name)
                     except Exception as capture_error:  # noqa: BLE001 - Optional capture must preserve the original test outcome.
                         logging.getLogger(__name__).warning(
                             "WaveRoot capture failed: %s", capture_error
@@ -91,6 +96,10 @@ def install() -> None:
             if isinstance(error, BaseException):
                 event = pending.pop(id(error), None)
                 if event is None:
+                    if isinstance(error, MonitorEqualityFailure):
+                        raise RuntimeError(
+                            "monitor failure was not observed at its exact failure time"
+                        )
                     # Background-task/simulator failures can arrive after a
                     # scheduler advance. Never label callback time as failure time.
                     event = make_event(error, str(name)).model_copy(
