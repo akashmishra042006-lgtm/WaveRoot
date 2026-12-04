@@ -1,0 +1,11 @@
+$ verilator --binary --assert --trace -Wall -Wno-fatal -DCASE_COMPILE_ERROR --top-module tb fifo_chk.sv -o sim
+%Warning-DECLFILENAME: fifo_chk.sv:67:8: Filename 'fifo_chk' does not match MODULE name: 'tb'
+   67 | module tb;
+      |        ^~
+                       ... For warning description see https://verilator.org/warn/DECLFILENAME?v=5.032
+                       ... Use "/* verilator lint_off DECLFILENAME */" and lint_on around source to disable this message.
+%Error: fifo_chk.sv:63:16: Can't find definition of variable: 'undeclared_rhs'
+   63 |   assign dbg = undeclared_rhs;
+      |                ^~~~~~~~~~~~~~
+%Error: Exiting due to 1 error(s)
+[verilator exit status 1]
