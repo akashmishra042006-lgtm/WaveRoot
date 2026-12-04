@@ -78,6 +78,66 @@ This keeps the report linked to its evidence (§17.3 obligation 4). Tests:
 the CLI with Track B on monitor and equality captures under cocotb 1.9.2 and
 2.1.0.
 
+### P3-05 PicoRV32 monitor evidence (done; Dev 1, spec §17.5 item 10)
+
+```
+uv run --with cocotb==1.9.2 python benchmarks/picorv32/run.py --bug NAME --waveroot
+```
+
+This is opt-in. Without `--waveroot` the run, the testbench's behaviour and the
+failure records are unchanged.
+
+The testbench's store check now produces evidence for one case only: a
+full-word store (`wstrb == 0b1111`) to the expected address with wrong data.
+- **Sample:** `mem_axi_wdata` at the W beat's falling edge, settled after
+  `ReadOnly`.
+- **Edge:** the beat's own rising edge, recorded when it happens.
+- **Failure:** raised as `MonitorEqualityFailure`. The check id is
+  `<program>.store[k].wdata`, and the expectation comes from the reference
+  interpreter.
+
+Partial writes, address errors, extra or missing stores, and protocol errors
+stay plain failures.
+
+`run.py` wraps the runner with `watch_runner`. After the simulator exits, it
+detects the trace layout (as `localize.py` does) and writes each envelope's
+`monitor_context` sidecar, with the signal and clock hints declared rather than
+copied from the evidence.
+
+`waveroot explain --anchor` gained `--unnamed-root NAME`. It passes Track A's
+explicit mapping through, which CI's Verilator 5.020 layout needs.
+
+Results:
+
+| Run | Capture |
+| --- | --- |
+| Bugs 1 and 3 | One monitor envelope each |
+| Bug 2 (duplicate W, excluded by §17.3) | Plain captures only |
+| Clean core | Nothing |
+
+For bug 3, the sample is taken at 5,365,000 ps and the edge is at 5,370,000
+ps, with the Python failure at 5,380,000 ps. `explain --anchor` resolves this
+to `picorv32_axi.mem_axi_wdata`, epoch 0, cycle 532, expected `…0000`, actual
+`…0001`, and Track B produces a report. Tests:
+`test_waveroot_monitor_evidence_is_explained` (bugs 1 and 3) and
+`test_waveroot_monitor_evidence_only_for_data_checks`.
+
+**Localization finding (Track B, reported as found).** With these anchors,
+the mutated lines (1260, 1262) are not among the suspects. This is true even
+with #60 merged locally, with `max_nodes=50000`, `max_suspects=None`, and 3, 8
+or unbounded cycles back. Two things stop the slice:
+
+1. The ALU is generate block `genblk3` (`picorv32.v:1238`). Track B does not
+   traverse it (`UNSUPPORTED_SCOPE`), so `alu_lts`, `alu_ltu` and the mutated
+   lines are never reached.
+2. Several core registers are driven by blocking assignments in clocked
+   processes. These include `reg_op2`, `mem_do_wdata` and `mem_wordsize`
+   (`UNSUPPORTED_DRIVER: intra-process ordering is not reconstructed yet`).
+
+Ranking bugs 1 and 3 therefore needs Track B support for generate blocks, and
+probably for that blocking-assignment ordering. #60 alone is not enough. The
+monitor path itself (capture → resolve → anchor → report) is complete.
+
 ### P3-02 PicoRV32 harness (done)
 `benchmarks/picorv32/` (see its README): `picorv32.v` vendored unchanged at
 upstream `ef203c2` with its ISC notice and SHA-256 (`UPSTREAM.md`); a cocotb

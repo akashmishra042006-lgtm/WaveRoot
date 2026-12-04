@@ -10,6 +10,18 @@ exits 0 when every test passed, 1 when a test failed, 2 on a build or tool error
 
 cocotb 1.9 is used because cocotb 2.x requires Verilator 5.036 or newer and CI
 has 5.020 (see docs/plan_p2_part3.md).
+
+``--waveroot`` (run inside the project: ``uv run --with cocotb==1.9.2 python
+benchmarks/picorv32/run.py --waveroot``) also captures WaveRoot evidence:
+1. Failures are captured with ``watch_runner``, and the testbench's monitor
+   evidence is enabled (``WAVEROOT_MONITOR=1``; see tb/test_picorv32.py).
+2. After the simulator exits, the trace layout is detected, refusing an
+   ambiguous one exactly as localize.py does.
+3. Each monitor envelope gets its ``monitor_context`` sidecar (spec §17.5) with
+   declared hints and paths.
+
+The summary lists the captures, which ``waveroot explain --anchor`` explains.
+Without the flag nothing about the run changes.
 """
 
 from __future__ import annotations
@@ -24,6 +36,9 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+# The cocotb handle paths the monitor samples (declared, never read from evidence).
+SIGNAL_HINT, CLOCK_HINT = "picorv32_axi.mem_axi_wdata", "picorv32_axi.clk"
 RTL = HERE / "rtl" / "picorv32.v"
 TOP = "picorv32_axi"
 EXPECTED_TESTS = {"test_compare", "test_memory"}
@@ -104,10 +119,44 @@ def lz4_build_args() -> list[str]:
     return []  # Leave the build to report the missing header itself.
 
 
+def write_monitor_contexts(anchors: Path, trace: Path) -> dict[str, object]:
+    """Give each monitor envelope its context sidecar; report what was written."""
+    sys.path.insert(0, str(REPO))
+    from src.contracts import MonitorFailureEvidence, SamplingPhase
+    from src.hooks.cocotb_plugin.capture import read_evidence
+    from src.hooks.monitor_resolver import MonitorContext
+    from src.hooks.monitor_transport import write_monitor_context
+    from src.waveform.fst import load_trace
+
+    sys.path.insert(0, str(HERE))
+    from localize import UNNAMED_ROOT, trace_scope
+
+    captures = sorted(anchors.glob("*.json"))
+    report: dict[str, object] = {"anchors": [str(p) for p in captures], "monitor_contexts": []}
+    monitors = [p for p in captures if isinstance(read_evidence(p), MonitorFailureEvidence)]
+    if not monitors:
+        return report
+    scope = trace_scope(load_trace(trace, unnamed_root=UNNAMED_ROOT))
+    report.update(trace_scope=scope, unnamed_root=UNNAMED_ROOT if scope.startswith(f"{UNNAMED_ROOT}.") else None)
+    for path in monitors:
+        evidence = read_evidence(path)
+        assert isinstance(evidence, MonitorFailureEvidence)
+        context = MonitorContext(
+            test_name=evidence.failure.test_name, signal_hint=SIGNAL_HINT, signal_path=f"{scope}.mem_axi_wdata",
+            clock_hint=CLOCK_HINT, clock_path=f"{scope}.clk", reset_path=f"{scope}.resetn", reset_active="0",
+            sample_phase=SamplingPhase.SETTLED, edge_phase=SamplingPhase.BEFORE,
+        )
+        write_monitor_context(path, context)
+        report["monitor_contexts"].append(str(path))  # type: ignore[union-attr]
+    return report
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--bug", choices=bugs(), default=None, help="inject one bug (default: the clean core)")
     ap.add_argument("--out", type=Path, default=HERE / "build", help="build and results directory")
+    ap.add_argument("--waveroot", action="store_true",
+                    help="capture WaveRoot failure evidence (run inside the project; see the module docstring)")
     args = ap.parse_args(argv)
 
     from cocotb.runner import get_runner  # imported here so --help works without cocotb
@@ -125,14 +174,23 @@ def main(argv: list[str] | None = None) -> int:
         "rtl_sha256": hashlib.sha256(rtl.read_bytes()).hexdigest(),
         "top": TOP,
     }
+    test = runner.test
+    runs: list = []
+    extra_env: dict[str, str] = {}
+    if args.waveroot:
+        sys.path.insert(0, str(REPO))
+        from src.hooks.cocotb_plugin.lifecycle import watch_runner
+
+        test = watch_runner(runner.test, root=work / ".waveroot", runs=runs)
+        extra_env = {"WAVEROOT_MONITOR": "1", "WAVEROOT_WAVEFORM": str(work / "dump.fst")}
     try:
         runner.build(verilog_sources=[rtl], hdl_toplevel=TOP, build_args=BUILD_ARGS + lz4_build_args(),
                      build_dir=work / "sim_build", always=True, waves=True)
         # The simulator runs in the variant's own directory, so its dump.fst lands
         # there (never in the source tree, never shared between variants).
-        xml_path = runner.test(hdl_toplevel=TOP, test_module="test_picorv32", test_dir=work,
-                               build_dir=work / "sim_build", waves=True,
-                               results_xml=str(work / "results.xml"))
+        xml_path = test(hdl_toplevel=TOP, test_module="test_picorv32", test_dir=work,
+                        build_dir=work / "sim_build", waves=True,
+                        results_xml=str(work / "results.xml"), **({"extra_env": extra_env} if extra_env else {}))
     except (SystemExit, subprocess.CalledProcessError, RuntimeError) as exc:
         summary.update(status="error", message=str(exc)[:500])
         print(json.dumps(summary))
@@ -145,6 +203,12 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     waves = sorted(str(p) for p in work.glob("*.fst"))
     summary.update(tests=tests, waves=waves)
+    if args.waveroot:
+        if len(runs) != 1 or not runs[0].completed:
+            summary.update(status="error", message="WaveRoot capture did not complete")
+            print(json.dumps(summary))
+            return 2
+        summary["waveroot"] = write_monitor_contexts(runs[0].anchors, work / "dump.fst")
     if set(tests) != EXPECTED_TESTS or any(t["status"] == "skipped" for t in tests.values()):
         # A run where the tests did not execute (import error, crash) is never a pass or a fail.
         summary.update(status="error", message=f"expected executed tests {sorted(EXPECTED_TESTS)}, results have {tests}")
