@@ -29,6 +29,7 @@ from .capture import (
 
 if TYPE_CHECKING:
     from src.hooks.cocotb_resolver import EqualityContext
+    from src.hooks.monitor_resolver import MonitorContext
 
 
 @dataclass
@@ -117,6 +118,7 @@ def watch_runner(
     rtl: str | None = None,
     analyze: bool = False,
     equality_contexts: tuple[EqualityContext, ...] = (),
+    monitor_contexts: tuple[MonitorContext, ...] = (),
 ) -> Callable[..., Any]:
     """Wrap synchronous cocotb Runner.test (bound or unbound), preserving errors.
 
@@ -127,8 +129,11 @@ def watch_runner(
     contexts = {context.test_name: context for context in equality_contexts}
     if len(contexts) != len(equality_contexts):
         raise ValueError("duplicate equality context test names")
+    monitors = {context.test_name: context for context in monitor_contexts}
+    if len(monitors) != len(monitor_contexts):
+        raise ValueError("duplicate monitor context test names")
     if getattr(test, "_waveroot_watched", False):
-        if contexts:
+        if contexts or monitors:
             raise ValueError("cannot attach new context to an already watched runner")
         return test
     signature = inspect.signature(test)
@@ -247,6 +252,19 @@ def watch_runner(
                             and event.test_name in contexts
                         ):
                             write_equality_context(path, contexts[event.test_name])
+                if monitors:
+                    # Envelopes only; written after every event rewrite above.
+                    from src.contracts import MonitorFailureEvidence
+                    from src.hooks.monitor_transport import write_monitor_context
+
+                    for path in run.anchors.glob("*.json"):
+                        evidence = read_evidence(path)
+                        name = raw_failure(evidence).test_name
+                        if (
+                            isinstance(evidence, MonitorFailureEvidence)
+                            and name in monitors
+                        ):
+                            write_monitor_context(path, monitors[name])
                 if analyze:
                     dispatch(run, rtl)
             except Exception as exc:  # noqa: BLE001 - Optional capture must preserve the original test outcome.
