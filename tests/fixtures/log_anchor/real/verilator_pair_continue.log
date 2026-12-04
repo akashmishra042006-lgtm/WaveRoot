@@ -1,0 +1,8 @@
+$ ./obj_dir/sim +verilator+error+limit+100
+[45000] %Error: pair_chk.sv:9: Assertion failed in pair_tb.u1.req_gets_ack: 'assert' failed.
+-Info: pair_chk.sv:9: Verilog $stop, ignored due to +verilator+error+limit
+- pair_chk.sv:37: Verilog $finish
+- S i m u l a t i o n   R e p o r t: Verilator 5.032 2025-01-01
+- Verilator: $finish at 85ns; walltime 0.004 s; speed 18.553 us/s
+- Verilator: cpu 0.005 s on 1 threads; alloced 89 MB
+[exit status 0]
