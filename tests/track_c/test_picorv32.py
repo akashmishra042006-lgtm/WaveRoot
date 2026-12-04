@@ -207,10 +207,18 @@ def test_localization_measurement_runs_end_to_end(tmp_path: Path) -> None:
     proc = subprocess.run([sys.executable, str(BENCH / "localize.py"), "--runs", str(tmp_path)],
                           cwd=REPO, capture_output=True, text=True, timeout=900)
     assert proc.returncode == 0, proc.stderr[-2000:]
-    rows = {r["bug"]: r for r in json.loads(proc.stdout)["rows"]}
+    summary = json.loads(proc.stdout)
+    rows = {r["bug"]: r for r in summary["rows"]}
     assert sorted(rows) == BUGS
+    # The layout depends on the Verilator version; the script reports which it found.
+    mapped = summary["trace_scope"] == "TOP.picorv32_axi"
+    assert summary["trace_scope"] in ("TOP.picorv32_axi", "picorv32_axi"), summary
     for bug, row in rows.items():
         assert row["comparison"] == "fail", (bug, row)
-        # Track A maps cocotb/Verilator's unnamed root itself (#53); the trace is not edited.
-        assert "UNNAMED_ROOT_MAPPED" in row["comparison_diagnostics"] and row["unnamed_root_mapping"] == "TOP", row
+        if mapped:
+            # Older Verilator: Track A maps the unnamed root itself (#53); the trace is not edited.
+            assert "UNNAMED_ROOT_MAPPED" in row["comparison_diagnostics"] and row["unnamed_root_mapping"] == "TOP", row
+        else:
+            # Newer Verilator writes no unnamed root, so nothing is mapped.
+            assert "UNNAMED_ROOT_MAPPED" not in row["comparison_diagnostics"] and row["unnamed_root_mapping"] is None, row
         assert "rank" in row and row["suspects"] >= 1, (bug, row)
