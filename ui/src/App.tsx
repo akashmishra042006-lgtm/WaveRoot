@@ -217,7 +217,7 @@ export function App({ client, hosted = HOSTED_BUILD }: { client?: ApiClient; hos
             </section>
           )
         ) : (
-          <RunPanel client={api} onResult={onApiResult} />
+          <RunPanel client={api} onResult={onApiResult} compact={doc !== null} />
         )}
         {view.kind === "empty" && !hosted && (
           <section className="empty-state" data-testid="empty-state">
@@ -281,14 +281,19 @@ export function App({ client, hosted = HOSTED_BUILD }: { client?: ApiClient; hos
                   </div>
                 </div>
               ) : (
+                // One screen first: suspects next to the source, the waveform right
+                // below; the graph and the assertion candidates follow.
                 <div className="workspace">
-                  <div className="col-suspects">
-                    {panels.suspects}
-                    {panels.details}
-                  </div>
-                  <div className="col-graph">{panels.graph}</div>
+                  <div className="col-suspects">{panels.suspects}</div>
                   <div className="col-source">{panels.source}</div>
                   <div className="col-wave">{panels.waveform}</div>
+                  <div className="col-graph">{panels.graph}</div>
+                  <details className="col-details" data-testid="assertions-details">
+                    <summary>
+                      Candidate assertions ({doc.report?.assertions.length ?? 0})
+                    </summary>
+                    {panels.details}
+                  </details>
                 </div>
               ))}
           </>

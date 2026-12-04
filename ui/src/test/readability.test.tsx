@@ -71,3 +71,30 @@ describe("hosted welcome", () => {
     expect(screen.queryByTestId("hosted-example")).not.toBeInTheDocument();
   });
 });
+
+describe("one-screen layout (UI phase 2)", () => {
+  it("shows the top three suspects and the rest on request", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await loadSample(user, /FIFO mutant, real Verilator run/);
+    expect(screen.getAllByTestId(/^suspect-s\d+$/)).toHaveLength(3);
+    await user.click(screen.getByTestId("suspects-more"));
+    expect(screen.getAllByTestId(/^suspect-s\d+$/)).toHaveLength(10);
+    await user.click(screen.getByTestId("suspect-s7"));
+    await user.click(screen.getByTestId("suspects-more")); // back to the top three
+    // A selected suspect stays visible even outside the top three.
+    expect(screen.getAllByTestId(/^suspect-s\d+$/).map((e) => e.dataset.testid)).toEqual([
+      "suspect-s1", "suspect-s2", "suspect-s3", "suspect-s7",
+    ]);
+    expect(screen.getByTestId("suspects-more")).toHaveTextContent("Show 6 more suspects");
+  });
+
+  it("keeps assertion candidates collapsed below the evidence", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await loadSample(user, /FIFO mutant, real Verilator run/);
+    const details = screen.getByTestId("assertions-details") as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+    expect(details).toHaveTextContent("Candidate assertions (1)");
+  });
+});
