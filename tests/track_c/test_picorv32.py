@@ -211,4 +211,6 @@ def test_localization_measurement_runs_end_to_end(tmp_path: Path) -> None:
     assert sorted(rows) == BUGS
     for bug, row in rows.items():
         assert row["comparison"] == "fail", (bug, row)
+        # Track A maps cocotb/Verilator's unnamed root itself (#53); the trace is not edited.
+        assert "UNNAMED_ROOT_MAPPED" in row["comparison_diagnostics"] and row["unnamed_root_mapping"] == "TOP", row
         assert "rank" in row and row["suspects"] >= 1, (bug, row)
