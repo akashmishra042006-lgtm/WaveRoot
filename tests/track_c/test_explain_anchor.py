@@ -173,3 +173,36 @@ def test_dispatch_forwards_analysis_inputs(
         "--top",
         "dut",
     ]
+
+
+def unnamed_root_capture(tmp_path: Path, **context_changes: object) -> Path:
+    """A monitor capture whose trace has an unnamed root scope (as Verilator 5.020 writes)."""
+    wave = vcd(tmp_path / "dump.vcd", BASE)
+    wave.write_text(wave.read_text().replace("$scope module top $end", "$scope module $end", 1))
+    path = capture.write_event(evidence(waveform_path=str(wave)), tmp_path / "anchors")
+    write_monitor_context(path, context(**context_changes))
+    return path
+
+
+MAPPED = {"signal_path": "TOP.q", "clock_path": "TOP.clk", "reset_path": "TOP.rst_n"}
+
+
+def test_recorded_unnamed_root_needs_no_flag(tmp_path: Path) -> None:
+    path = unnamed_root_capture(tmp_path, **MAPPED, unnamed_root="TOP")
+    code, out, _ = explain("--anchor", str(path), "--json")
+    data = json.loads(out)
+    assert code == 1 and data["failure"]["signal_path"] == "TOP.q"
+    assert any("recorded in the capture's context" in note for note in data["notes"])
+    # restating the same mapping is fine; a different one is refused
+    assert explain("--anchor", str(path), "--unnamed-root", "TOP")[0] == 1
+    code, out, err = explain("--anchor", str(path), "--unnamed-root", "ROOT")
+    assert code == 2 and out == "" and "conflicts with the mapping 'TOP'" in err
+
+
+def test_unmapped_unnamed_root_says_how_to_map_it(tmp_path: Path) -> None:
+    path = unnamed_root_capture(tmp_path, **MAPPED)
+    code, out, err = explain("--anchor", str(path))
+    assert code == 2 and out == ""
+    assert "invalid $scope" in err and "--unnamed-root" in err
+    code, out, _ = explain("--anchor", str(path), "--unnamed-root", "TOP", "--json")
+    assert code == 1 and any("from --unnamed-root" in n for n in json.loads(out)["notes"])

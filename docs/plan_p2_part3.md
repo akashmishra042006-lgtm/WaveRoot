@@ -78,6 +78,13 @@ This keeps the report linked to its evidence (§17.3 obligation 4). Tests:
 the CLI with Track B on monitor and equality captures under cocotb 1.9.2 and
 2.1.0.
 
+
+Follow-up (December 6, Akash's suggestion on #63): both context sidecars may
+record `unnamed_root` (spec §17.5 item 9). `explain --anchor` loads the trace
+with the recorded mapping and reports it in the notes. `--unnamed-root` is
+then only for captures that recorded none, and a different value is refused
+(exit 2). A trace that fails to load because its root scope is unnamed gets
+an error saying how to map it.
 ### P3-05 PicoRV32 monitor evidence (done; Dev 1, spec §17.5 item 10)
 
 ```

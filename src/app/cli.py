@@ -138,7 +138,8 @@ def _parser() -> argparse.ArgumentParser:
                          help="with --anchor: top module to analyze when the RTL holds more than one")
     explain.add_argument("--unnamed-root", default=None, metavar="NAME",
                          help="with --anchor: name for the trace's unnamed root scope (Track A's explicit mapping, "
-                              "e.g. TOP for older Verilator); never applied implicitly")
+                              "e.g. TOP for older Verilator); not needed when the capture's context "
+                              "records it, and refused if it differs; never applied implicitly")
     explain.add_argument("--rtl-root", type=Path, default=None, metavar="DIR",
                          help="directory the report's source paths are relative to (default: benchmarks/<case_id> "
                               "for benchmark records); source is shown only when its SHA-256 matches")

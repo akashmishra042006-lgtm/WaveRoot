@@ -164,7 +164,14 @@ def _load_wave(event: RawFailureEvent, unnamed_root: str | None = None) -> Wavef
     try:
         return load_trace(wave, unnamed_root=unnamed_root)
     except (OSError, UnicodeDecodeError, ValueError, ContractError) as error:
-        raise AnchorInputError(f"cannot load waveform {wave}: {error}") from None
+        hint = ""
+        if unnamed_root is None and "invalid $scope" in str(error):
+            # Track A refuses an unnamed root scope unless it is explicitly named.
+            hint = (
+                "; the trace may have an unnamed root scope (cocotb + Verilator): record unnamed_root "
+                "in the capture's context, or pass --unnamed-root (e.g. TOP)"
+            )
+        raise AnchorInputError(f"cannot load waveform {wave}: {error}{hint}") from None
 
 
 def _refusal(error: ContractError) -> tuple[AnalysisStatus, str, str]:
@@ -231,6 +238,7 @@ def resolve_anchor(path: Path, inputs: AnalysisInputs) -> AnchorOutcome:
             context, envelope = load_monitor_context(path)
             resolver = MonitorAnchorResolver(context, envelope)
             reset_path, reset_active = context.reset_path, context.reset_active
+            recorded = context.unnamed_root
         else:
             from src.hooks.cocotb_resolver import CocotbAnchorResolver
             from src.hooks.equality_transport import load_equality_context
@@ -238,15 +246,27 @@ def resolve_anchor(path: Path, inputs: AnalysisInputs) -> AnchorOutcome:
             equality = load_equality_context(path)
             resolver = CocotbAnchorResolver(equality)
             reset_path, reset_active = equality.reset_path, equality.reset_active
+            recorded = equality.unnamed_root
     except (OSError, ValueError, ContractError) as error:
         raise AnchorInputError(f"no valid context for {path}: {error}") from None
-    wave = _load_wave(event, inputs.unnamed_root)
+    # The context's recorded mapping (spec §17.5 item 9) is what its paths mean;
+    # a flag may restate it but never override it.
+    if recorded is not None and inputs.unnamed_root not in (None, recorded):
+        raise AnchorInputError(
+            f"--unnamed-root {inputs.unnamed_root!r} conflicts with the mapping {recorded!r} "
+            "recorded in the capture's context"
+        )
+    unnamed_root = recorded or inputs.unnamed_root
+    wave = _load_wave(event, unnamed_root)
     try:
         failure = resolver.resolve(event, wave)
     except ContractError as error:
         status, code, message = _refusal(error)
         return AnchorOutcome(status, evidence, None, None, ((code, message),))
-    notes = (f"Resolution: {failure.detail}",)
+    notes: tuple[str, ...] = (f"Resolution: {failure.detail}",)
+    if unnamed_root is not None:
+        origin = "recorded in the capture's context" if recorded is not None else "from --unnamed-root"
+        notes += (f"Trace loaded with its unnamed root scope named {unnamed_root!r} ({origin}).",)
     if not inputs.rtl or inputs.trace_scope is None:
         return AnchorOutcome(
             AnalysisStatus.FAIL,
