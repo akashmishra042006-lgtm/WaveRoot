@@ -44,6 +44,110 @@ this implementation follows the repository's focused-PR contract process.
 
 ## Usage
 
+### December 3 decision: transport the exact equality declaration with each event
+
+Use a per-event JSON sidecar, not runtime lookup from `.waveroot.yml`.
+A central test-keyed file is convenient to author and avoids repetition, but
+lookup depends on checkout/cwd, mutable configuration, and exact parameterized
+test naming. A sidecar costs another file and requires binding/atomic writes,
+but preserves the declaration for replay and moves with the captured run.
+The latter properties decide this choice. A future authoring configuration may
+produce these snapshots; consumers must not use it as a fallback at replay time.
+
+`EqualityContextSidecar` lives at `anchors/contexts/<event-filename>.json` within
+the same run. Its `kind` is `equality_context`, `version` is integer 1,
+`event_sha256` hashes the exact event bytes, and `context` is the complete
+validated `EqualityContext`. The nested directory avoids the hook's event glob.
+The parent writes it atomically **after** finalizing the current-run waveform
+snapshot path. The digest binds configuration to the event, not to waveform
+contents or an authenticated producer; artifact provenance remains a separate
+obligation. Rewriting even whitespace in the event invalidates its sidecar.
+
+Supply explicit declarations through
+`waveroot_watch(runner.test, equality_contexts=(context,))` or the internal
+`watch_runner` equivalent. Exact test-name matching only; duplicate declarations
+are rejected before running. This first implementation covers the explicit
+runner helper, not automatic/native pytest configuration discovery.
+`write_equality_context(event_path, context)` also supports a caller that has
+already waited for its simulator and finalized the event. No writer helper can
+itself prove that an arbitrary caller actually waited for a separate process.
+
+Track C's `explain --anchor FILE` adoption should use
+`src.hooks.equality_transport.load_equality_context(FILE)` for a raw cocotb
+equality event. The loader rejects missing, unknown-version, test-mismatched
+or digest-mismatched context rather than finding another configuration. It must
+not parse a context sidecar as an event or treat a monitor envelope as a raw
+event. The CLI integration is still Track C's pending work.
+
+### December 3 timing decision and producer helpers
+
+A value read at falling-edge time `s` must retain `sample_time_ps=s`, even if
+the testbench expects it to stay stable until rising-edge time `r`. Record
+`edge_time_ps=r` separately and retain the later Python failure time in the
+enclosing raw event. Relabeling the read as `sample_time_ps=r` bypasses the
+historical-stability obligation in spec §17.3 and is not permitted.
+
+`src.hooks.monitor_capture.sample_monitor_value(handle, clock=clock, phase=...)`
+captures exact simulator time and the unmodified four-state vector at the call.
+For a settled read, establish it explicitly with `await ReadOnly()` after the
+desired falling edge. Retain that immutable sample until the actual next
+`RisingEdge(clock)`, then call `record_monitor_equality_edge(sample, expected=...,
+check_id=..., expectation_origin=..., phase=SamplingPhase.BEFORE)`. It reads the
+current simulator time rather than accepting a guessed edge timestamp, and
+retains the earlier bits even if the live signal has since changed.
+
+These helpers do not establish the trigger, oracle, handshake validity or
+predicate by themselves. The benchmark must associate the correct captured
+sample with the accepted transaction and refuse partial writes, address-only
+errors mislabeled as data errors, and protocol-history checks. Both helpers
+require an active simulator and never read waveform files or run analysis.
+
+The future monitor resolver must reproduce both observations and check the
+whole intervening interval for transitions, dump gaps, ambiguous clocks and
+reset changes. Equal endpoints alone are insufficient. These helpers return
+capture evidence only.
+
+### Binding a monitor check to its failure
+
+To attach a check to the failing test, raise
+`MonitorEqualityFailure(check)` (exported from `src.hooks.monitor_capture`).
+Capture then writes a versioned `MonitorFailureEvidence` envelope
+(`evidence_kind="monitor_equality"`, `evidence_version=1`) that encloses the
+raw failure event and the exact sample. Binding is by exception identity only.
+No global pending sample is kept. An unrelated exception chained from a monitor
+failure (`__cause__`) is captured as a plain raw event, so no evidence is
+inferred from a wrapped exception. If the scheduler reports a
+`MonitorEqualityFailure` that the assertion-site wrapper never observed, the
+classic hook raises rather than relabel callback time as failure time.
+
+Runner snapshotting rewrites only the enclosed failure's `waveform_path`, so the
+check survives unchanged. JUnit fallback and post-exit dispatch read both
+shapes. Raw events keep their existing format, and equality-context sidecars
+are still written only for raw events. Unknown envelope versions are rejected.
+`tests/test_monitor_lifecycle.py` covers binding, versioning, snapshot, JUnit
+and single dispatch. The real Icarus case in `tests/test_cocotb_resolver.py`
+raises the failure under both cocotb 1.9.2 and 2.1.0. It asserts that the
+saved envelope keeps the 25 ns edge and the 27 ns failure time and points at
+the snapshotted VCD.
+
+**Not done:** no monitor resolver consumes the envelope yet. `waveroot explain`
+receives it but cannot resolve it. Monitor evidence therefore produces no
+end-to-end analysis, and no PicoRV32 acceptance claim is made.
+
+Real Icarus tests under cocotb 1.9 and 2.1 now exercise parent-written context
+replay after snapshotting, and record an earlier monitor sample and later edge.
+The closed VCD reproduces the sample at the edge's `before` phase while its
+`settled` value differs. This is timing/capture evidence, not a completed
+monitor resolver or PicoRV32 end-to-end acceptance result.
+
+Validation: 955 unit tests passed, 6 skipped (124 integration tests deselected).
+The contracts' consumers were typechecked across 35 source files; Ruff on
+changed Python files and diff checks passed. The focused transport, monitor,
+resolver and hook suite passed 75 cases with 2 unsupported cocotb-1.9/native-IPC
+skips after rerunning the two native-IPC cases with local socket permission.
+The initial sandbox run blocked those two socket binds; neither failure was
+hidden or counted as a pass. Both real 1.9/2.1 context-and-timing cases passed.
+
 ```sh
 uv sync --locked --extra cocotb
 uv run --extra cocotb pytest --waveroot --waveroot-rtl path/to/rtl

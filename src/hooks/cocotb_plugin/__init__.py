@@ -6,10 +6,13 @@ import functools
 import logging
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .capture import capture_failure
 from .lifecycle import Run, watch_runner
+
+if TYPE_CHECKING:
+    from src.hooks.cocotb_resolver import EqualityContext
 
 
 def waveroot_capture[**P, T](
@@ -34,11 +37,22 @@ def waveroot_capture[**P, T](
 
 
 def waveroot_watch(
-    test: Callable[..., Any], *, rtl: str | None = None, root: Path = Path(".waveroot")
+    test: Callable[..., Any],
+    *,
+    rtl: str | None = None,
+    root: Path = Path(".waveroot"),
+    equality_contexts: tuple[EqualityContext, ...] = (),
 ) -> Callable[..., Any]:
     """Wrap a bound synchronous Runner.test; analyze after its subprocess exits."""
     runs: list[Run] = []
-    return watch_runner(test, root=root, runs=runs, rtl=rtl, analyze=True)
+    return watch_runner(
+        test,
+        root=root,
+        runs=runs,
+        rtl=rtl,
+        analyze=True,
+        equality_contexts=equality_contexts,
+    )
 
 
 __all__ = ["waveroot_capture", "waveroot_watch"]

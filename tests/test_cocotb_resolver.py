@@ -278,18 +278,39 @@ async def fails(dut):
 
 @cocotb.test()
 async def close_trace(dut):
-    # Finish a later timestep so the failing edge has complete VCD coverage.
+    from pathlib import Path
+    from src.contracts import LogicValue, SamplingPhase
+    from src.hooks.monitor_capture import sample_monitor_value, record_monitor_equality_edge, MonitorEqualityFailure
     await Timer(2, {units}="ns")
+    await ReadOnly()
+    sampled = sample_monitor_value(dut.dut.q, clock=dut.clk, phase=SamplingPhase.SETTLED)
+    await RisingEdge(dut.clk)
+    check = record_monitor_equality_edge(sampled, expected=LogicValue(width=4, bits="0011"),
+        check_id="monitor.q", expectation_origin="test oracle", phase=SamplingPhase.BEFORE)
+    Path("monitor-sample.json").write_text(check.model_dump_json())
+    # Finish later so both recorded edges have complete VCD coverage.
+    await Timer(2, {units}="ns")
+    raise MonitorEqualityFailure(check)
 """)
+    configured = context(
+        test_name="test_design.fails",
+        signal_hint="tb.dut.q",
+        signal_path="tb.dut.q",
+        clock_path="tb.dut.clk",
+        reset_path="tb.dut.rst_n",
+        expected={"width": 4, "bits": "0001"},
+    )
     runner_module = "cocotb.runner" if legacy else "cocotb_tools.runner"
     (tmp_path / "runner.py").write_text(f"""from pathlib import Path
 from {runner_module} import get_runner
 from src.hooks.cocotb_plugin.lifecycle import watch_runner
+from src.hooks.cocotb_resolver import EqualityContext
+configuration = EqualityContext.model_validate_json({configured.model_dump_json()!r})
 root = Path(__file__).parent
 runner = get_runner("icarus")
 runner.build(sources=[root / "dut.sv", root / "top.sv"], hdl_toplevel="tb", build_dir=root / "build")
 runs = []
-watched = watch_runner(runner.test, root=root / "captured", runs=runs, analyze=False)
+watched = watch_runner(runner.test, root=root / "captured", runs=runs, analyze=False, equality_contexts=(configuration,))
 try:
     watched(hdl_toplevel="tb", test_module="test_design", test_dir=root,
             extra_env={{"WAVEROOT_WAVEFORM": str(root / "dump.vcd")}})
@@ -313,19 +334,55 @@ assert len(runs) == 1 and runs[0].completed and runs[0].ready
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     paths = list((tmp_path / "captured").glob("runs/*/anchors/*.json"))
-    assert len(paths) == 1, proc.stdout + proc.stderr
-    captured = RawFailureEvent.model_validate_json(paths[0].read_text())
+    assert len(paths) == 2, proc.stdout + proc.stderr
+    from src.contracts import MonitorFailureEvidence
+    from src.hooks.cocotb_plugin.capture import read_evidence
+
+    envelopes = [read_evidence(path) for path in paths]
+    monitor = next(
+        item for item in envelopes if isinstance(item, MonitorFailureEvidence)
+    )
+    assert monitor.failure.test_name == "test_design.close_trace"
+    assert monitor.failure.sim_time_ps == 27000
+    assert monitor.check.edge_time_ps == 25000
+    assert Path(monitor.failure.waveform_path).is_relative_to(paths[0].parent.parent)
+    raw_path = next(
+        path for path in paths if isinstance(read_evidence(path), RawFailureEvent)
+    )
+    captured = RawFailureEvent.model_validate_json(raw_path.read_text())
     assert captured.test_name == "test_design.fails"
     assert captured.sim_time_ps == 15000 and captured.actual_val == "0010"
     assert captured.waveform_path, proc.stdout + proc.stderr
     provider = VcdWaveformProvider.from_path(Path(captured.waveform_path))
-    configured = context(
-        test_name="test_design.fails",
-        signal_hint="tb.dut.q",
-        signal_path="tb.dut.q",
-        clock_path="tb.dut.clk",
-        reset_path="tb.dut.rst_n",
-        expected={"width": 4, "bits": "0001"},
+    from src.hooks.equality_transport import load_equality_context
+
+    assert load_equality_context(raw_path) == configured
+    from src.contracts import MonitorEqualitySample
+
+    sampled = MonitorEqualitySample.model_validate_json(
+        (tmp_path / "monitor-sample.json").read_text()
+    )
+    assert monitor.check == sampled
+    assert monitor.failure.waveform_path == captured.waveform_path
+    assert sampled.sample_time_ps < sampled.edge_time_ps == 25000
+    assert sampled.actual.bits == "0010"
+    assert (
+        provider.get_value_at(
+            sampled.signal_hint, sampled.sample_time_ps, phase=sampled.sample_phase
+        )
+        == sampled.actual
+    )
+    assert (
+        provider.get_value_at(
+            sampled.signal_hint, sampled.edge_time_ps, phase=sampled.edge_phase
+        )
+        == sampled.actual
+    )
+    assert (
+        provider.get_value_at(
+            sampled.signal_hint, sampled.edge_time_ps, phase=SamplingPhase.SETTLED
+        )
+        != sampled.actual
     )
     anchor = CocotbAnchorResolver(configured).resolve(captured, provider)
     assert anchor.observation.epoch == 0 and anchor.observation.cycle == 0

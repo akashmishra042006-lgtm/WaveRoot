@@ -772,3 +772,24 @@ monitor adoption, artifact transport and CLI dispatch. Only after agreement
 should capture, resolvers, benchmarks or app modules adopt the envelope. The
 synthetic fixture and validation tests are contract coverage only, not monitor,
 simulator, functional resolver or end-to-end coverage.
+
+### 17.4 Equality-context transport and monitor timestamp decision (December 3)
+
+For caller-declared cocotb equality resolution, persist the complete
+`EqualityContext` in a per-event JSON sidecar at
+`anchors/contexts/<event-filename>.json`. Its kind is `equality_context`, version
+is integer 1, and `event_sha256` binds it to the exact bytes of the finalized
+raw event. The parent writes this atomically after waveform snapshotting.
+Consumers validate the version, digest and test-name binding; absent or invalid
+context is a refusal, not a request to discover configuration in the current
+directory. `.waveroot.yml` is not the replay source of truth. The sidecar's
+digest does not authenticate a producer or prove waveform provenance.
+
+Monitor sample time means the actual read time, not an equivalent value's
+later observation time. A falling-edge sample must not be labeled as a
+same-time `before` sample at the following rising edge. Retain the actual read
+and edge timestamps and perform §17.3's historical stability checks. The
+two-step helpers in `src.hooks.monitor_capture` capture those times at separate
+calls; they do not prove that the caller awaited the correct trigger. A full
+monitor resolver and CLI adoption remain required before claiming automatic
+monitor-to-analysis coverage.
