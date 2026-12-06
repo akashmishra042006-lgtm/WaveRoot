@@ -34,6 +34,37 @@ cocotb 1.9 is used because cocotb 2.x needs Verilator 5.036 or newer and CI has
 --x-initial unique`. Verilator is two-state, so there is no X-propagation bug
 here; the existing `case_04_alu_xprop` (Icarus) covers unknown values.
 
+### macOS on Apple silicon: building cocotb 1.9.2
+
+PyPI has macOS wheels of cocotb 1.9.2 only for x86_64, so on Apple silicon
+`uv` builds it from source. That build fails at the link step:
+
+```
+ld: unsupported mach-o filetype (only MH_OBJECT and MH_DYLIB can be linked) in '.../cocotb/libs/libgpilog.so'
+```
+
+The cause is in cocotb 1.9.2's `cocotb_build_libs.py`. It switches distutils'
+`-bundle` link flag to `-dynamiclib`, so that cocotb's libraries can link
+against each other, but current setuptools doesn't pick up that change for
+C++. Pinning an older setuptools (`<80`, `<75`, `<70`) does not help. Setting
+the link commands in the environment does, because setuptools reads them from
+there:
+
+```bash
+export LDSHARED="clang -dynamiclib -undefined dynamic_lookup -arch arm64 -arch x86_64 -g"
+export LDCXXSHARED="clang++ -dynamiclib -undefined dynamic_lookup -arch arm64 -arch x86_64 -g"
+uv run --no-project --with cocotb==1.9.2 python -c "import cocotb; print(cocotb.__version__)"   # builds once: 1.9.2
+```
+
+`uv` caches the built wheel, so this is needed once per cache. The
+architectures match python.org's universal2 Python; for an arm64-only Python,
+`-arch arm64` alone is enough. Verified on macOS 26.6 (Xcode 27.1, Python
+3.12) by building and then running `tests/track_c/test_picorv32.py`
+(20 passed, 2 skipped). Linux CI and Intel Macs use prebuilt wheels and need
+none of this. On macOS the benchmark also needs Homebrew `lz4` for the
+Verilator FST build (#65), and GTKWave's `fst2vcd` on `PATH` (see the top-level
+README).
+
 ## Testbench (`tb/`)
 
 - `rv32.py`: a small RV32I assembler and a reference interpreter. Expected
