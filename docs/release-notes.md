@@ -114,9 +114,9 @@ merged `main` before tagging.*
 | Bug 3 | Not ranked |
 
 Bugs 1 and 3 stay unranked through both the golden path and the monitor path,
-even with #60 merged and much higher limits. The mutated lines are inside the
-ALU generate block (`genblk3`), which Track B doesn't traverse yet, and
-blocking assignments in clocked processes also stop the slice (issue #67).
+even with #60 merged and much higher limits. The slice stops at blocking
+assignments in clocked processes (B-06, issue #67) before it reaches the ALU
+compare logic. Generate-block traversal is a later step.
 
 ### Test suite
 
@@ -127,9 +127,10 @@ PicoRV32 suite on macOS (with #65 and #66) gives 20 passed and 2 skipped.
 
 ## Limits
 
-- **Track B coverage:** generate blocks and blocking assignments in clocked
-  processes end the slice (issue #67). The empty `` `assert`` task is handled
-  by #60 (*pending*, one confirmed finding open).
+- **Track B coverage:** blocking assignments in clocked processes end the
+  slice (B-06, issue #67), and generate blocks are not traversed yet. The
+  empty `` `assert`` task is handled by #60 (*pending*; its review finding
+  was fixed in 399032b).
 - **Monitor evidence** covers one predicate only: one unmodified HDL vector
   against an externally supplied expected value. It excludes:
   - partial or byte-masked writes;
