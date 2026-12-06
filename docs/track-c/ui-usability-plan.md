@@ -26,11 +26,30 @@ render at about 4 px); long source lines run off the source panel.
 - Result on the same report: page 4,273 px (-14%), suspect list -24%, cards
   -31% each, no sideways overflow in the source panel.
 
-## Phase 2: one-screen layout
-Failure card, suspect #1 with its source line, and a waveform strip centred on
-the failure all visible at 1440x900. Top 3 suspects in full, the rest behind
-"Show more". Assertions, pruned branches and "also mismatched" collapsed by
-default. A calmer header with actions grouped at narrow widths.
+## Phase 2: one-screen layout (done)
+- Wide layout: suspects next to the source, the waveform directly below, then
+  the graph, then assertion candidates collapsed in a `<details>`. The suspect
+  list and source box scroll inside fixed heights.
+- Top 3 suspects, plus the selected one, with "Show N more".
+- Failure card: "also mismatched" and per-mode counts on one line.
+- With a report open, an offline analysis service is one line (full reason
+  kept as the tooltip).
+- Measured on the real FIFO report (same script before and after):
+
+  | Viewport | Failure | Suspect #1 | Source line | Waveform panel | First track |
+  | --- | --- | --- | --- | --- | --- |
+  | 1920x1080 | yes | yes | yes | yes | yes |
+  | 1536x864 | yes | yes | yes | header | no (952 px) |
+  | 1440x900 | yes | yes | yes | header | no (968 px) |
+  | 1280x800 | yes | yes | yes | no | no |
+
+  Before: the waveform started at 3,702 px at 1440x900; page 4,273 -> 1,986 px.
+- CI: `ui/scripts/visual_check.py` now fails unless everything is on the first
+  screen at 1920x1080, and everything but the first track at 1440x900. Its
+  overlap check now measures only the visible part of each element (clipped by
+  scrolling containers); an injected real overlap still fails at every width.
+- Not done: the remaining ~70 px at 1440x900, and a header that fits one row
+  (the long run title wraps the actions to a second row).
 
 ## Phase 3: a readable graph
 Default to the causal path from the selected suspect to the failing signal;

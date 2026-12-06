@@ -435,7 +435,7 @@ def run(
         if anchor is not None:
             inputs = analysis or AnalysisInputs()
             if rtl_root is not None:
-                inputs = AnalysisInputs(inputs.rtl, rtl_root, inputs.trace_scope, inputs.top)
+                inputs = AnalysisInputs(inputs.rtl, rtl_root, inputs.trace_scope, inputs.top, inputs.unnamed_root)
             result = load_anchor(anchor, inputs)
         else:
             assert record is not None

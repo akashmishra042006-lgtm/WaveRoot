@@ -59,14 +59,17 @@ export function FailureStrip({ doc, radix, dispatch }: { doc: Loaded; radix: Rad
         <div><dt>Expected</dt><dd><Value value={failure.expected} radix={radix} testId="failure-expected" /></dd></div>
         <div><dt>Actual</dt><dd><Value value={failure.actual} radix={radix} testId="failure-actual" /></dd></div>
       </dl>
-      {others.length > 0 && (
-        <p className="also">
-          Also mismatched at this observation (declaration order):{" "}
-          {others.map((o) => <code key={o.signal_path}>{o.signal_path}</code>).reduce<ReactNode[]>(
-            (acc, el, i) => (i ? [...acc, ", ", el] : [el]), [])}
-        </p>
-      )}
-      <ComparisonCounts doc={doc} />
+      <p className="failure-meta">
+        {others.length > 0 && (
+          <span className="also">
+            Also mismatched here:{" "}
+            {others.map((o) => <code key={o.signal_path}>{o.signal_path}</code>).reduce<ReactNode[]>(
+              (acc, el, i) => (i ? [...acc, ", ", el] : [el]), [])}
+            <span aria-hidden="true"> · </span>
+          </span>
+        )}
+        <ComparisonCounts doc={doc} />
+      </p>
     </section>
   );
 }
@@ -75,16 +78,17 @@ function ComparisonCounts({ doc }: { doc: Loaded }) {
   const modes = Object.entries(doc.comparisons) as [Mode, NonNullable<Loaded["comparisons"][Mode]>][];
   if (modes.length === 0) return null;
   return (
-    <ul className="comparison-counts" data-testid="comparison-counts">
-      {modes.map(([mode, r]) => (
-        <li key={mode}>
+    <span className="comparison-counts" data-testid="comparison-counts">
+      {modes.map(([mode, r], i) => (
+        <span key={mode}>
+          {i > 0 && <span aria-hidden="true"> · </span>}
           {mode} mode: <strong>{r.status}</strong>, {r.compared_values} value{r.compared_values === 1 ? "" : "s"} compared
           {doc.comparisonKind === "benchmark_self_check" && mode === modes[0]?.[0] && (
-            <span className="note"> · compared by the Track C benchmark self-check (testbench samples), not waveform analysis</span>
+            <span className="note"> (compared by the Track C benchmark self-check (testbench samples), not waveform analysis)</span>
           )}
-        </li>
+        </span>
       ))}
-    </ul>
+    </span>
   );
 }
 

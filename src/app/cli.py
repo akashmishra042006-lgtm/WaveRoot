@@ -136,6 +136,9 @@ def _parser() -> argparse.ArgumentParser:
                          help="with --anchor: trace path of the analyzed module instance, e.g. tb.dut (never guessed)")
     explain.add_argument("--top", default=None, metavar="MODULE",
                          help="with --anchor: top module to analyze when the RTL holds more than one")
+    explain.add_argument("--unnamed-root", default=None, metavar="NAME",
+                         help="with --anchor: name for the trace's unnamed root scope (Track A's explicit mapping, "
+                              "e.g. TOP for older Verilator); never applied implicitly")
     explain.add_argument("--rtl-root", type=Path, default=None, metavar="DIR",
                          help="directory the report's source paths are relative to (default: benchmarks/<case_id> "
                               "for benchmark records); source is shown only when its SHA-256 matches")
@@ -213,11 +216,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
     if args.command == "explain":
-        anchor_only = bool(args.rtl or args.trace_scope or args.top)
+        anchor_only = bool(args.rtl or args.trace_scope or args.top or args.unnamed_root)
         if anchor_only and args.anchor is None:
             print("waveroot explain: --rtl, --trace-scope and --top apply only with --anchor", file=sys.stderr)
             return EXIT_CODES[AnalysisStatus.INVALID_INPUT]
-        analysis = AnalysisInputs(tuple(args.rtl), None, args.trace_scope, args.top)
+        analysis = AnalysisInputs(tuple(args.rtl), None, args.trace_scope, args.top, args.unnamed_root)
         return run_explain(args.record, rtl_root=args.rtl_root, steps=args.steps, as_json=args.json,
                            color=args.color, stdout=sys.stdout, stderr=sys.stderr,
                            anchor=args.anchor, analysis=analysis)
