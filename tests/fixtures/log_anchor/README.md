@@ -16,7 +16,7 @@ build directory. The RTL was written for these captures; it is not a benchmark.
 | --- | --- |
 | `verilator_case_<case>.log` / `.vcd` | Default Verilator behavior: `-Wall` lint warnings, then the first failed check, `$stop`, and an abort. The trace ends before the failing edge. |
 | `verilator_case_<case>_continue.log` / `.vcd` | The same binary run with `+verilator+error+limit+100`: every failure is reported and the run reaches `$finish`, so the trace covers the failing edge. |
-| `icarus_case_<case>.log` / `.vcd` | Icarus 12. `$error` does not stop the run. Labeled immediate assertions and concurrent assertions do not compile (`syntax error`, `sorry:`). |
+| `icarus_case_<case>.log` / `.vcd` | Icarus 12.0. `$error` does not stop the run. Labeled immediate assertions and concurrent assertions do not compile in 12.0 (`syntax error`, `sorry:`); Icarus 13.0 compiles labeled immediate assertions (#51 review). |
 | `*_compile_error.log` | Failed builds; nothing runs. |
 | `verilator_didnotconverge.log` | Run-time `NBA region did not converge.` (DIDNOTCONVERGE). |
 | `verilator_pair*.log` / `.vcd` | One assertion line in two instances; only the printed scope tells them apart. |

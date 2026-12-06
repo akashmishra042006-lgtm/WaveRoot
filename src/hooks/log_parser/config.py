@@ -60,6 +60,15 @@ def parse_time_unit(text: str) -> tuple[int, TimeUnit]:
     return int(match.group(1)), TimeUnit(match.group(2))
 
 
+def canonical_time_unit(text: str) -> str:
+    """One spelling of a time unit: ``"1ps"``, ``"10ns"``. A bare unit (``"ps"``) means 1."""
+    stripped = text.strip()
+    if stripped in _FS_PER_UNIT:
+        stripped = f"1{stripped}"
+    magnitude, unit = parse_time_unit(stripped)
+    return f"{magnitude}{unit.value}"
+
+
 def log_time_to_ps(text: str, unit: str | None) -> int | None:
     """Exact picoseconds of a time printed in a log, or None when its unit is unknown.
 

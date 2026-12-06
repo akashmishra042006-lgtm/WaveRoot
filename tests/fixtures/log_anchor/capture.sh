@@ -11,6 +11,11 @@ cp "$src"/*.sv "$src"/*.svh "$work"/
 cd "$work"
 
 # Run a simulator binary without the shell's own "Aborted" job message.
+# Lower-case a name without bash 4's ${var,,}, so macOS /bin/bash 3.2 can run this.
+lower() {
+  printf '%s' "$1" | tr '[:upper:]' '[:lower:]'
+}
+
 runsim() {
   python3 -c 'import subprocess, sys; r = subprocess.run(sys.argv[1:]); print(f"[exit status {r.returncode}]")' "$@" 2>&1
 }
@@ -20,7 +25,7 @@ iverilog -V 2>&1 | head -1 >> "$out/versions.txt"
 
 run_verilator() {
   local case="$1"
-  local log="$out/verilator_${case,,}.log"
+  local log="$out/verilator_$(lower "$case").log"
   rm -rf obj_dir dump.vcd
   {
     echo "\$ verilator --binary --assert --trace -Wall -Wno-fatal -D${case} --top-module tb fifo_chk.sv -o sim"
@@ -31,8 +36,8 @@ run_verilator() {
       runsim ./obj_dir/sim
     fi
   } > "$log" 2>&1
-  if [ -f dump.vcd ]; then cp dump.vcd "$out/verilator_${case,,}.vcd"; fi
-  continue_run "verilator_${case,,}"
+  if [ -f dump.vcd ]; then cp dump.vcd "$out/verilator_$(lower "$case").vcd"; fi
+  continue_run "verilator_$(lower "$case")"
 }
 
 # By default Verilator aborts on the first failed assertion, before the trace
@@ -52,7 +57,7 @@ continue_run() {
 
 run_icarus() {
   local case="$1"
-  local log="$out/icarus_${case,,}.log"
+  local log="$out/icarus_$(lower "$case").log"
   rm -f sim dump.vcd
   {
     echo "\$ iverilog -g2012 -D${case} -o sim fifo_chk.sv"
@@ -63,7 +68,7 @@ run_icarus() {
       runsim vvp -n sim
     fi
   } > "$log" 2>&1
-  if [ -f dump.vcd ]; then cp dump.vcd "$out/icarus_${case,,}.vcd"; fi
+  if [ -f dump.vcd ]; then cp dump.vcd "$out/icarus_$(lower "$case").vcd"; fi
 }
 
 for c in CASE_SVA_LABEL CASE_SVA_PLAIN CASE_SVA_SIMPLE CASE_IMMEDIATE CASE_IMMEDIATE_PLAIN CASE_IMMEDIATE_ELSE \

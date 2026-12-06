@@ -136,6 +136,7 @@ _SEVERITY_TASKS: Final = frozenset({"$error", "$fatal"})
 _ADVANCE: Final = ast.VisitAction.Advance
 _SKIP: Final = ast.VisitAction.Skip
 _LocationKey = tuple[int, int]
+_Scope = ast.InstanceSymbol | ast.GenerateBlockSymbol
 
 
 class AssertionIndex:
@@ -296,20 +297,30 @@ class _Collector:
 
     def run(self, top: ast.InstanceSymbol) -> list[_Record]:
         records: list[_Record] = []
-        pending: list[ast.InstanceSymbol] = [top]
+        pending: list[_Scope] = [top]
         while pending:
-            instance = pending.pop(0)
-            records.extend(self._instance(instance, pending))
+            scope = pending.pop(0)
+            records.extend(self._instance(scope, pending))
         return records
 
-    def _instance(
-        self, instance: ast.InstanceSymbol, pending: list[ast.InstanceSymbol]
-    ) -> list[_Record]:
+    def _instance(self, scope: _Scope, pending: list[_Scope]) -> list[_Record]:
+        """Sites directly in ``scope``: an instance, or a generate block inside one.
+
+        Each instantiated generate block (``g[0]``, ``genblk1``) is its own scope,
+        so a site in a generate loop gets the path the simulator prints for it
+        (``dut.g[0]``). A generate branch that is not instantiated never runs and
+        is skipped.
+        """
         found = _Found([], [], [], [])
+        root_path = scope.hierarchicalPath
 
         def visit(node: object) -> ast.VisitAction:
             if isinstance(node, ast.InstanceSymbol):
                 pending.append(node)
+                return _SKIP
+            if isinstance(node, ast.GenerateBlockSymbol) and node.hierarchicalPath != root_path:
+                if not node.isUninstantiated:
+                    pending.append(node)
                 return _SKIP
             if isinstance(node, (ast.ConcurrentAssertionStatement, ast.ImmediateAssertionStatement)):
                 found.assertions.append(node)
@@ -322,9 +333,13 @@ class _Collector:
                 found.conditionals.append(node)
             return _ADVANCE
 
-        instance.body.visit(visit)
-        path = instance.hierarchicalPath
-        relative = "" if path == self._top else self._relative(path)
+        if isinstance(scope, ast.InstanceSymbol):
+            scope.body.visit(visit)
+        else:
+            if scope.isUninstantiated:
+                return []
+            scope.visit(visit)
+        relative = "" if root_path == self._top else self._relative(root_path)
         if relative is None:
             return []
 

@@ -45,7 +45,7 @@ from typing import Final
 from pydantic import ValidationError
 
 from src.contracts import AnchorSource, ContractError, RawFailureEvent
-from src.hooks.log_parser.config import LogParserConfig, LogRule, log_time_to_ps
+from src.hooks.log_parser.config import LogParserConfig, LogRule, canonical_time_unit, log_time_to_ps
 
 
 class LogParseError(Exception):
@@ -62,6 +62,19 @@ class BuildFailedError(LogParseError):
         super().__init__(
             "the log shows a failed build, so its waveform is from an earlier run "
             f"and is not analyzed:\n{shown}{more}"
+        )
+
+
+class UnclassifiedLinesError(LogParseError):
+    """Lines that look like errors match no rule; they are reported, not dropped."""
+
+    def __init__(self, lines: tuple[LogLine, ...]) -> None:
+        self.lines = lines
+        shown = "\n".join(f"  line {entry.line}: {entry.text}" for entry in lines[:5])
+        more = f"\n  ... and {len(lines) - 5} more" if len(lines) > 5 else ""
+        super().__init__(
+            "the log has error-looking lines that no rule recognizes; add a .waveroot.yml rule "
+            f"or pass allow_unclassified=True:\n{shown}{more}"
         )
 
 
@@ -123,11 +136,16 @@ class _Detector:
     error: bool | None  # None: Error/Warning from the "severity" group
 
 
-_FILE_LINE: Final = r"[^\s:]+:\d+"
-_CPP: Final = r"[^\s:]+\.(?:c|cc|cpp|cxx|h|hh|hpp):\d+(?::\d+)?"
+# A source path, optionally with a Windows drive letter (C:\proj\fifo.sv).
+_PATH: Final = r"(?:[A-Za-z]:)?[^\s:]+"
+_FILE_LINE: Final = rf"{_PATH}:\d+"
+_CPP: Final = r"(?:[A-Za-z]:)?[^\s:]+\.(?:c|cc|cpp|cxx|h|hh|hpp):\d+(?::\d+)?"
+# Terminal colour codes and a byte-order mark are removed before matching; an
+# event's raw_message keeps the line as written.
+_ANSI: Final = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 
 _COMPILE: Final[tuple[_Detector, ...]] = (
-    _Detector("verilator_tagged", re.compile(r"%(?P<severity>Error|Warning)-[A-Z][A-Z0-9_]*:"), None),
+    _Detector("verilator_tagged", re.compile(r"%(?P<severity>Error|Warning)-(?!DIDNOTCONVERGE:)[A-Z][A-Z0-9_]*:"), None),
     _Detector("verilator_located", re.compile(rf"%(?P<severity>Error|Warning): {_FILE_LINE}:\d+: "), None),
     _Detector("verilator_exit", re.compile(r"%Error: Exiting due to \d+ error"), True),
     _Detector(
@@ -156,14 +174,14 @@ _COMPILE: Final[tuple[_Detector, ...]] = (
 _CONTINUATION: Final = re.compile(rf"(?:\s+\d+ \||\s+\||\s+: \.\.\.|\s+\.\.\. |{_FILE_LINE}:\s+: )")
 
 _NOTES: Final = re.compile(
-    r"(?:%Error: [^\s:]+:\d+: Verilog \$stop"
-    r"|- [^\s:]+:\d+: Verilog \$finish"
+    rf"(?:%Error: {_FILE_LINE}: Verilog \$stop"
+    rf"|- {_FILE_LINE}: Verilog \$finish"
     r"|Aborting\.\.\."
     r"|\[[^\]]*\] (?:%Warning|-Info): "
-    r"|-Info: [^\s:]+:\d+: Verilog \$stop, ignored"
-    r"|(?:WARNING|INFO): [^\s:]+:\d+: "
+    rf"|-Info: {_FILE_LINE}: Verilog \$stop, ignored"
+    rf"|(?:WARNING|INFO): {_FILE_LINE}: "
     r"|\s+Time: \S+\s+Scope: "
-    r"|[^\s:]+:\d+: \$(?:finish|stop)(?:\(\d+\))? called at "
+    rf"|{_FILE_LINE}: \$(?:finish|stop)(?:\(\d+\))? called at "
     r"|VCD info: "
     r"|- (?:V e r i l a t i o n|S i m u l a t i o n|Verilator: ))"
 )
@@ -178,8 +196,8 @@ BUILTIN_RULES: Final[tuple[LogRule, ...]] = (
         source=AnchorSource.SIM_LOG_SVA,
         simulators=(),
         pattern=(
-            r"\[\s*(?P<time>[^\]]*?)\s*\] %(?P<severity>Error|Fatal): "
-            r"(?P<file>[^\s:]+):(?P<line>\d+): Assertion failed in (?P<scope>[^\s:]+)"
+            r"\s*\[\s*(?P<time>[^\]\s]+(?: [munpf]?s)?)\s*\] %(?P<severity>Error|Fatal): "
+            rf"(?P<file>{_PATH}):(?P<line>\d+): Assertion failed in (?P<scope>[^\s:]+)"
             r"(?::\s?(?P<message>.*))?$"
         ),
     ),
@@ -187,7 +205,9 @@ BUILTIN_RULES: Final[tuple[LogRule, ...]] = (
         name="verilator_convergence",
         source=AnchorSource.SIM_LOG_ERROR,
         pattern=(
-            r"%Error: (?P<file>[^\s:]+):(?P<line>\d+): "
+            # 5.032: "%Error: converge.sv:2: NBA region did not converge."
+            # 5.054: "%Error-DIDNOTCONVERGE: NBA region did not converge after ..."
+            rf"\s*%Error(?:-DIDNOTCONVERGE)?: (?:(?P<file>{_PATH}):(?P<line>\d+): )?"
             r"(?P<message>.*(?:did not converge|didn't (?:DC )?converge|DIDNOTCONVERGE).*)$"
         ),
     ),
@@ -196,14 +216,14 @@ BUILTIN_RULES: Final[tuple[LogRule, ...]] = (
         source=AnchorSource.SIM_LOG_ERROR,
         lines=2,
         pattern=(
-            r"(?P<severity>ERROR|FATAL): (?P<file>[^\s:]+):(?P<line>\d+): ?(?P<message>.*)\n"
+            rf"\s*(?P<severity>ERROR|FATAL): (?P<file>{_PATH}):(?P<line>\d+): ?(?P<message>.*)\n"
             r"\s+Time: (?P<time>\d+)\s+Scope: (?P<scope>\S+)\s*$"
         ),
     ),
     LogRule(
         name="icarus_severity_untimed",
         source=AnchorSource.SIM_LOG_ERROR,
-        pattern=r"(?P<severity>ERROR|FATAL): (?P<file>[^\s:]+):(?P<line>\d+): ?(?P<message>.*)$",
+        pattern=rf"\s*(?P<severity>ERROR|FATAL): (?P<file>{_PATH}):(?P<line>\d+): ?(?P<message>.*)$",
     ),
 )
 
@@ -213,7 +233,8 @@ def scan_log(text: str, context: LogContext, config: LogParserConfig | None = No
     settings = config if config is not None else LogParserConfig()
     rules = tuple(rule for rule in settings.rules if rule.applies_to(context.simulator)) + BUILTIN_RULES
     default_unit = context.time_unit if context.time_unit is not None else settings.time_unit
-    lines = text.splitlines()
+    raw_lines = text.splitlines()
+    lines = [_clean(line) for line in raw_lines]
 
     matches: list[LogMatch] = []
     compile_diagnostics: list[CompileDiagnostic] = []
@@ -226,7 +247,7 @@ def scan_log(text: str, context: LogContext, config: LogParserConfig | None = No
         if after_compile and _CONTINUATION.match(line):
             index += 1
             continue
-        diagnostic = _compile_diagnostic(index + 1, line)
+        diagnostic = _compile_diagnostic(index + 1, line, raw_lines[index])
         if diagnostic is not None:
             compile_diagnostics.append(diagnostic)
             after_compile = True
@@ -235,28 +256,37 @@ def scan_log(text: str, context: LogContext, config: LogParserConfig | None = No
         after_compile = False
         hit = _first_match(rules, lines, index)
         if hit is not None:
-            rule, match, record = hit
-            matches.append(_event(rule, match, record, context, default_unit, index + 1, notes))
+            rule, match, _ = hit
+            raw_record = "\n".join(raw_lines[index : index + rule.lines])
+            matches.append(_event(rule, match, raw_record, context, default_unit, index + 1, notes))
             index += rule.lines
             continue
-        if not _NOTES.match(line) and _ERRORISH.search(line):
-            unclassified.append(LogLine(index + 1, line))
+        if not (_NOTES.match(line) or _NOTES.match(line.lstrip())) and _ERRORISH.search(line):
+            unclassified.append(LogLine(index + 1, raw_lines[index]))
         index += 1
     return LogScan(tuple(matches), tuple(compile_diagnostics), tuple(unclassified), tuple(notes))
 
 
 def parse_log(
-    text: str, context: LogContext, config: LogParserConfig | None = None
+    text: str,
+    context: LogContext,
+    config: LogParserConfig | None = None,
+    *,
+    allow_unclassified: bool = False,
 ) -> list[RawFailureEvent]:
     """The run-time failure events in ``text``, in log order.
 
     Raises ``BuildFailedError`` when the log shows a failed compile or
     elaboration, and ``LogParseError`` when a matched record has an invalid
-    time or line.
+    time or line. A line that looks like an error but matches no rule raises
+    ``UnclassifiedLinesError`` unless ``allow_unclassified`` is set, so a
+    failure in an unexpected form is never dropped silently.
     """
     scan = scan_log(text, context, config)
     if scan.build_failed:
         raise BuildFailedError(tuple(d for d in scan.compile_diagnostics if d.error))
+    if scan.unclassified and not allow_unclassified:
+        raise UnclassifiedLinesError(scan.unclassified)
     return list(scan.events)
 
 
@@ -265,6 +295,7 @@ def match_record(
 ) -> dict[str, str] | None:
     """Named groups of the first rule that matches a whole record, such as ``raw_message``."""
     settings = config if config is not None else LogParserConfig()
+    record = "\n".join(_clean(line) for line in record.splitlines())
     count = len(record.splitlines()) or 1
     rules = tuple(rule for rule in settings.rules if rule.applies_to(simulator)) + BUILTIN_RULES
     for rule in rules:
@@ -276,15 +307,19 @@ def match_record(
     return None
 
 
-def _compile_diagnostic(number: int, line: str) -> CompileDiagnostic | None:
+def _clean(line: str) -> str:
+    return _ANSI.sub("", line).replace("\ufeff", "")
+
+
+def _compile_diagnostic(number: int, line: str, raw: str) -> CompileDiagnostic | None:
     for detector in _COMPILE:
-        match = detector.regex.match(line)
+        match = detector.regex.match(line.lstrip())
         if match is None:
             continue
         error = detector.error
         if error is None:
             error = match.group("severity") == "Error"
-        return CompileDiagnostic(number, line, error, detector.kind)
+        return CompileDiagnostic(number, raw, error, detector.kind)
     return None
 
 
@@ -325,12 +360,15 @@ def _event(
                 f"line {number}: time {time_text.strip()!r} has no unit, so the event has no time; "
                 "set log_parser.time_unit in .waveroot.yml"
             )
-        else:
-            suffix = re.search(r"[a-z]+$", time_text.strip())
-            timescale_unit = suffix.group(0) if suffix is not None else unit
+        elif time_text.strip().isdigit() and unit is not None:
+            # Set only for a converted tick count, so a resolver can check the unit
+            # against the trace; a time printed with its own unit needs none.
+            timescale_unit = canonical_time_unit(unit)
     rtl_line: int | None = None
     line_text = groups.get("line")
-    if line_text is not None and line_text.isdigit() and int(line_text) >= 1:
+    if line_text is not None:
+        if not line_text.isdigit() or int(line_text) < 1:
+            raise LogParseError(f"line {number} ({rule.name}): source line {line_text!r} is not a positive integer")
         rtl_line = int(line_text)
     signal = groups.get("signal")
     scope = groups.get("scope") or None

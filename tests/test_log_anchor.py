@@ -22,6 +22,7 @@ from src.causal.anchor_lookup import (
     SiteKind,
 )
 from src.contracts import (
+    OutOfRangeError,
     AnchorResolver,
     AnchorSource,
     BitRange,
@@ -52,6 +53,7 @@ from src.hooks.log_parser import (
     LogParserConfig,
     LogRule,
     ResolverConfig,
+    UnclassifiedLinesError,
     canonical_trace_path,
     load_config_from,
     log_time_to_ps,
@@ -292,7 +294,8 @@ def test_timeformat_style_time_carries_its_own_unit() -> None:
     """Synthetic: Verilator output under $timeformat(-9, 3, "ns", 10)."""
     text = "[  65.000ns] %Error: fifo_chk.sv:20: Assertion failed in tb.dut.x: msg"
     [event] = parse_log(text, context("verilator", unit=None))
-    assert (event.sim_time_ps, event.timescale_unit) == (65000, "ns")
+    # No tick count was converted, so there is no tick unit to check against a trace.
+    assert (event.sim_time_ps, event.timescale_unit) == (65000, None)
 
 
 # --------------------------------------------------------------------------
@@ -458,14 +461,25 @@ def mock_wave(
 @pytest.mark.parametrize("reported", ["tb.dut.full", "TOP.tb.dut.full", "$root.tb.dut.full", "dut.full", "full"])
 def test_reported_names_normalize_to_the_one_trace_signal(reported: str) -> None:
     wave = mock_wave({"tb.dut.full": (1, [(0, "0")]), "tb.full": (1, [(0, "0")])})
-    assert canonical_trace_path(reported, wave, trace_scope="tb.dut") == "tb.dut.full"
+    roots = ("TOP", "$root")  # spec 17.2: mapped only because the caller configured them
+    assert canonical_trace_path(reported, wave, trace_scope="tb.dut", simulator_roots=roots) == "tb.dut.full"
+
+
+def test_simulator_roots_are_not_mapped_by_default() -> None:
+    """Spec 17.2: an unnamed or simulator root needs an explicit mapping."""
+    wave = mock_wave({"tb.dut.full": (1, [(0, "0")])})
+    with pytest.raises(HierarchyError, match="names no signal"):
+        canonical_trace_path("TOP.tb.dut.full", wave, trace_scope="tb.dut")
+    assert not scope_matches("TOP.tb.dut", "tb.dut", label=None, trace_scope="tb")
 
 
 def test_verilator4_top_rooted_trace() -> None:
     """Verilator 4 traces start at TOP; Verilator 5 scopes in the log do not."""
     wave = mock_wave({"TOP.tb.dut.full": (1, [(0, "0")])})
     for reported in ("tb.dut.full", "dut.full", "TOP.tb.dut.full"):
-        assert canonical_trace_path(reported, wave, trace_scope="TOP.tb.dut") == "TOP.tb.dut.full"
+        assert canonical_trace_path(reported, wave, trace_scope="TOP.tb.dut", simulator_roots=("TOP",)) == (
+            "TOP.tb.dut.full"
+        )
 
 
 def test_ambiguous_unknown_and_unrepresentable_names_are_refused() -> None:
@@ -482,7 +496,8 @@ def test_ambiguous_unknown_and_unrepresentable_names_are_refused() -> None:
 
 def test_path_candidates_are_deterministic_readings() -> None:
     assert path_candidates("dut.full", trace_scope="tb.dut") == ("dut.full", "tb.dut.full", "tb.dut.dut.full")
-    assert path_candidates("TOP.tb.dut", trace_scope="tb") == (
+    assert path_candidates("TOP.tb.dut", trace_scope="tb") == ("TOP.tb.dut", "tb.TOP.tb.dut")
+    assert path_candidates("TOP.tb.dut", trace_scope="tb", simulator_roots=("TOP",)) == (
         "TOP.tb.dut",
         "tb.TOP.tb.dut",
         "tb.dut",
@@ -492,7 +507,7 @@ def test_path_candidates_are_deterministic_readings() -> None:
 
 def test_scope_matching_accepts_a_trailing_assertion_label() -> None:
     assert scope_matches("tb.dut.fifo_full_matches_count", "tb.dut", label="fifo_full_matches_count", trace_scope="tb")
-    assert scope_matches("TOP.tb.dut", "tb.dut", label=None, trace_scope="tb")  # Verilator 4
+    assert scope_matches("TOP.tb.dut", "tb.dut", label=None, trace_scope="tb", simulator_roots=("TOP",))
     assert scope_matches("tb.dut", "tb.dut", label="a", trace_scope="tb.dut")  # Icarus, unlabeled form
     assert not scope_matches("tb.dut.other_label", "tb.dut", label="a", trace_scope="tb")
     assert not scope_matches("tb.u0", "tb.u1", label=None, trace_scope="tb")
@@ -628,6 +643,7 @@ FIFO_CONFIG = ResolverConfig(
     reset_active="0",
     phase=SamplingPhase.BEFORE,
     trace_scope="tb",
+    trace_timescale="1ps",  # the captures' $timescale
 )
 
 
@@ -649,7 +665,8 @@ def test_default_verilator_abort_leaves_the_failing_edge_outside_the_trace() -> 
     """Verilator aborts on the failed assertion before the 65 ns edge reaches the VCD."""
     wave = real_wave("verilator_case_sva_label.vcd")
     assert wave.get_coverage().end_ps == 59_999
-    with pytest.raises(AnchorResolutionError, match="outside the trace coverage"):
+    # Track A's OutOfRangeError propagates unchanged (spec 17.5 item 8).
+    with pytest.raises(OutOfRangeError, match="outside trace coverage"):
         fifo_resolver("CASE_SVA_LABEL").resolve(real_event("verilator_case_sva_label.log"), wave)
 
 
@@ -689,6 +706,7 @@ def test_reported_scope_selects_one_of_two_instances() -> None:
         reset_active="0",
         phase=SamplingPhase.BEFORE,
         trace_scope="pair_tb",
+        trace_timescale="1ps",
     )
     resolver = LogAnchorResolver(index, config)
     event = real_event("verilator_pair_continue.log")
@@ -717,6 +735,7 @@ def test_structured_scope_and_label_are_checked_not_trusted() -> None:
             reset_active="0",
             phase=SamplingPhase.BEFORE,
             trace_scope="pair_tb",
+            trace_timescale="1ps",
         ),
     )
     event = real_event("verilator_pair_continue.log")
@@ -728,10 +747,20 @@ def test_structured_scope_and_label_are_checked_not_trusted() -> None:
     with pytest.raises(AnchorResolutionError, match="conflicts with"):
         resolver.locate(event.model_copy(update={"scope": "pair_tb.u0.req_gets_ack"}))
     # A label must match the site's label, and never falls back to another one.
-    labeled = event.model_copy(update={"raw_message": neutral, "scope": "pair_tb.u1", "label": "req_gets_ack"})
+    labeled = event.model_copy(
+        update={"raw_message": neutral, "scope": "pair_tb.u1.req_gets_ack", "label": "req_gets_ack"}
+    )
     assert resolver.locate(labeled).instance == "u1"
     with pytest.raises(AnchorResolutionError, match="labeled req_gets_ack"):
         resolver.locate(labeled.model_copy(update={"label": "other_label"}))
+    # Verilator 5 always appends the label, so a Verilator scope without it contradicts the site.
+    unlabeled_scope = event.model_copy(update={"raw_message": neutral, "scope": "pair_tb.u1"})
+    with pytest.raises(AnchorResolutionError, match="check trace_scope"):
+        resolver.locate(unlabeled_scope)
+    assert resolver.locate(unlabeled_scope.model_copy(update={"simulator": "icarus"})).instance == "u1"
+    # An escaped scope is refused as such, not as a trace_scope mismatch.
+    with pytest.raises(HierarchyError, match="escaped identifier"):
+        resolver.locate(event.model_copy(update={"raw_message": neutral, "scope": "\\u1.x "}))
 
 
 @pytest.mark.parametrize(
@@ -760,19 +789,61 @@ def test_icarus_scope_locates_the_reporting_site() -> None:
 def test_failure_time_is_never_snapped() -> None:
     resolver = fifo_resolver("CASE_SVA_LABEL")
     wave = real_wave("verilator_case_sva_label_continue.vcd")
+    event = real_event("verilator_case_sva_label_continue.log")
+    for moved in (65001, 64999, 60000):  # near the edge, and a falling edge
+        with pytest.raises(TimelineError, match="never snapped") as raised:
+            resolver.resolve(event.model_copy(update={"sim_time_ps": moved}), wave)
+        assert raised.value.diagnostic.code == "NOT_CLOCK_EDGE"
+    with pytest.raises(AnchorResolutionError, match="has no time"):
+        resolver.resolve(event.model_copy(update={"sim_time_ps": None}), wave)
+
+
+def test_log_time_unit_is_checked_against_the_trace_timescale() -> None:
+    """Review finding 5: a wrong log_parser.time_unit must not resolve to a wrong cycle."""
+    wave = real_wave("verilator_case_sva_label_continue.vcd")
     # Synthetic misconfiguration: the log's ps ticks read as ns.
     scaled = parse_log(
         read_log("verilator_case_sva_label_continue.log"), context("verilator", waveform="w.vcd", unit="1ns")
     )[0]
-    assert scaled.sim_time_ps == 65_000_000
-    with pytest.raises(AnchorResolutionError, match="outside the trace coverage"):
-        resolver.resolve(scaled, wave)
-    for moved in (65001, 64999, 60000):  # near the edge, and a falling edge
-        with pytest.raises(TimelineError, match="never snapped") as raised:
-            resolver.resolve(scaled.model_copy(update={"sim_time_ps": moved}), wave)
-        assert raised.value.diagnostic.code == "NOT_CLOCK_EDGE"
-    with pytest.raises(AnchorResolutionError, match="has no time"):
-        resolver.resolve(scaled.model_copy(update={"sim_time_ps": None}), wave)
+    assert (scaled.sim_time_ps, scaled.timescale_unit) == (65_000_000, "1ns")
+    with pytest.raises(AnchorResolutionError, match="log_parser.time_unit is wrong"):
+        fifo_resolver("CASE_SVA_LABEL").resolve(scaled, wave)
+    unknown = dataclasses.replace(FIFO_CONFIG, trace_timescale=None)
+    with pytest.raises(AnchorResolutionError, match="supply trace_timescale"):
+        fifo_resolver("CASE_SVA_LABEL", unknown).resolve(real_event("verilator_case_sva_label_continue.log"), wave)
+
+
+def test_event_evidence_must_agree_with_the_anchor() -> None:
+    """Review finding 6 (spec 17.1): hints and expected/actual values are checked, not dropped."""
+    resolver = fifo_resolver("CASE_SVA_LABEL")
+    wave = real_wave("verilator_case_sva_label_continue.vcd")
+    event = real_event("verilator_case_sva_label_continue.log")
+    agreeing = event.model_copy(update={"dut_signal_hints": ["dut.full"], "expected_val": "1", "actual_val": "0"})
+    anchor = resolver.resolve(agreeing, wave)
+    assert "signal hint 'dut.full' names tb.dut.full" in anchor.detail
+    for update, reason in (
+        ({"dut_signal_hints": ["dut.count"]}, "names tb.dut.count"),
+        ({"expected_val": "0"}, "contradicts"),
+        ({"actual_val": "1"}, "contradicts"),
+        ({"expected_val": "4"}, "not a 1-bit binary value"),
+    ):
+        with pytest.raises(AnchorResolutionError, match=reason):
+            resolver.resolve(event.model_copy(update=update), wave)
+
+
+def test_simulator_root_in_a_scope_is_mapped_only_when_configured() -> None:
+    """Review finding 7 (spec 17.2). Synthetic: the real event's scope with a TOP. prefix."""
+    wave = real_wave("verilator_case_sva_label_continue.vcd")
+    event = real_event("verilator_case_sva_label_continue.log")
+    rooted = event.model_copy(
+        update={"scope": "TOP.tb.dut.fifo_full_matches_count", "raw_message": "assertion at fifo_chk.sv:20"}
+    )
+    with pytest.raises(AnchorResolutionError, match="simulator_roots"):
+        fifo_resolver("CASE_SVA_LABEL").resolve(rooted, wave)
+    mapped = fifo_resolver("CASE_SVA_LABEL", dataclasses.replace(FIFO_CONFIG, simulator_roots=("TOP",)))
+    anchor = mapped.resolve(rooted, wave)
+    assert anchor.signal_path == "tb.dut.full"
+    assert "simulator root 'TOP' in the reported scope" in anchor.detail
 
 
 def test_configured_context_is_checked_not_trusted() -> None:
@@ -913,3 +984,143 @@ def test_dump_gap_before_the_failure_is_refused(tmp_path: Path) -> None:
     with pytest.raises(TimelineError) as raised:
         ok_resolver(tmp_path).resolve(ok_event(65_000), wave)
     assert raised.value.diagnostic.code == "TRACE_GAP"
+
+
+# --------------------------------------------------------------------------
+# #51 review findings (Dev 1, December 6)
+# --------------------------------------------------------------------------
+
+
+def test_verilator_5054_tagged_convergence_error_is_a_runtime_event() -> None:
+    """Finding 2. The line is Verilator 5.054 output as quoted in the #51 review (no 5.054 here)."""
+    text = "%Error-DIDNOTCONVERGE: NBA region did not converge after '--converge-limit' of 10000 tries\n"
+    scan = scan_log(text, context("verilator"))
+    assert not scan.build_failed and scan.compile_diagnostics == ()
+    [event] = parse_log(text, context("verilator"))
+    assert (event.source, event.rtl_file, event.rtl_line, event.sim_time_ps) == (
+        AnchorSource.SIM_LOG_ERROR,
+        None,
+        None,
+        None,
+    )
+    # Other tagged %Error lines are still compile errors.
+    assert scan_log("%Error-PINNOTFOUND: a.sv:3:5: Pin not found: 'x'", context("verilator")).build_failed
+
+
+def test_unterminated_bracket_line_is_linear_time() -> None:
+    """Finding 3: a '[' with thousands of spaces and no ']' must not backtrack."""
+    import time as clock_time
+
+    line = "[" + " " * 20_000 + "%Error: x"
+    started = clock_time.perf_counter()
+    scan = scan_log(line, context("verilator"))
+    assert clock_time.perf_counter() - started < 0.5
+    assert scan.matches == () and [entry.line for entry in scan.unclassified] == [1]
+
+
+@pytest.mark.parametrize(
+    ("line", "file"),
+    [
+        ("\x1b[31m[65000] %Error: fifo_chk.sv:20: Assertion failed in tb.dut: boom\x1b[0m", "fifo_chk.sv"),
+        ("   [65000] %Error: fifo_chk.sv:20: Assertion failed in tb.dut: boom", "fifo_chk.sv"),
+        ("\ufeff[65000] %Error: fifo_chk.sv:20: Assertion failed in tb.dut: boom", "fifo_chk.sv"),
+        (r"[65000] %Error: C:\proj\fifo_chk.sv:20: Assertion failed in tb.dut: boom", r"C:\proj\fifo_chk.sv"),
+    ],
+    ids=["ansi-colour", "indent", "bom", "windows-path"],
+)
+def test_decorated_runtime_lines_still_parse(line: str, file: str) -> None:
+    """Finding 4. Synthetic lines; the raw message keeps the line as written."""
+    [event] = parse_log(line, context("verilator"))
+    assert (event.rtl_file, event.rtl_line, event.sim_time_ps) == (file, 20, 65000)
+    assert event.raw_message == line
+
+
+def test_unrecognized_error_lines_are_never_dropped_silently() -> None:
+    """Finding 4: parse_log raises; scan_log and allow_unclassified keep them visible."""
+    text = "[0] [65000] %Error: fifo_chk.sv:20: Assertion failed in tb.dut: boom"
+    with pytest.raises(UnclassifiedLinesError, match="no rule recognizes") as raised:
+        parse_log(text, context("verilator"))
+    assert [entry.line for entry in raised.value.lines] == [1]
+    assert parse_log(text, context("verilator"), allow_unclassified=True) == []
+
+
+def test_invalid_source_line_is_an_error_not_a_missing_line() -> None:
+    """Nit: a custom rule that captures line 0 is refused, not silently dropped."""
+    rule = LogRule(name="zero", source=AnchorSource.SIM_LOG_ERROR, pattern=r"FAIL (?P<file>\S+):(?P<line>\d+)")
+    with pytest.raises(LogParseError, match="not a positive integer"):
+        parse_log("FAIL a.sv:0", context("custom"), LogParserConfig(rules=(rule,)))
+
+
+IMMEDIATE_SV = (
+    "module m(input logic clk, input logic rst_n, input logic ok);\n"
+    "  always_ff @(posedge clk) if (rst_n) a_ok: assert (ok);\n"
+    "  always_comb c_ok: assert (ok);\n"
+    "endmodule\n"
+)
+
+
+def immediate_event(line: int, scope: str) -> RawFailureEvent:
+    return RawFailureEvent(
+        source=AnchorSource.SIM_LOG_SVA,
+        test_name="t",
+        simulator="verilator",
+        waveform_path="synthetic.vcd",
+        sim_time_ps=65_000,
+        rtl_file="m.sv",
+        rtl_line=line,
+        raw_message=f"[65000] %Error: m.sv:{line}: Assertion failed in {scope}: 'assert' failed.",
+    )
+
+
+def test_immediate_assertion_phase_is_checked(tmp_path: Path) -> None:
+    """Finding 1. Synthetic RTL and trace: ok is 1 before the 65 ns edge and 0 after it."""
+    (tmp_path / "m.sv").write_text(IMMEDIATE_SV, encoding="utf-8")
+    index = AssertionIndex.build([tmp_path / "m.sv"], root=tmp_path, top="m")
+    wave = ok_trace([(0, "0"), (20_000, "1")], [(0, "1"), (60_000, "0")])
+    event = immediate_event(2, "tb.dut.a_ok")
+    anchor = LogAnchorResolver(index, OK_CONFIG).resolve(event, wave)
+    assert anchor.observation == Observation(epoch=0, cycle=4, phase=SamplingPhase.BEFORE, time_ps=65_000)
+    settled = LogAnchorResolver(index, dataclasses.replace(OK_CONFIG, phase=SamplingPhase.SETTLED))
+    with pytest.raises(AnchorResolutionError, match="immediate assertion in a block triggered by posedge"):
+        settled.resolve(event, wave)
+    # always_comb: no edge establishes what it sampled.
+    with pytest.raises(AnchorResolutionError, match="outside a block triggered by a clock edge"):
+        LogAnchorResolver(index, OK_CONFIG).resolve(immediate_event(3, "tb.dut.c_ok"), wave)
+
+
+GENERATE_SV = (
+    "module dut(input logic clk, input logic rst_n, input logic [1:0] ok);\n"
+    "  for (genvar i = 0; i < 2; i++) begin : g\n"
+    "    logic okb;\n"
+    "    assign okb = ok[i];\n"
+    "    a_ok: assert property (@(posedge clk) disable iff (!rst_n) okb);\n"
+    "  end\n"
+    "  if (0) begin : never\n"
+    "    n_ok: assert property (@(posedge clk) ok[0]);\n"
+    "  end\n"
+    "endmodule\n"
+)
+
+
+def test_generate_loop_assertions_get_their_generate_scope(tmp_path: Path) -> None:
+    """Finding 8. Synthetic RTL modeled on the review's gen.sv (Verilator 5.054 scope form)."""
+    (tmp_path / "gen.sv").write_text(GENERATE_SV, encoding="utf-8")
+    index = AssertionIndex.build([tmp_path / "gen.sv"], root=tmp_path, top="dut")
+    sites = index.find("gen.sv", 5)
+    assert [(s.instance, s.check.signal.path if s.check else None) for s in sites] == [
+        ("g[0]", "g[0].okb"),
+        ("g[1]", "g[1].okb"),
+    ]
+    assert index.find("gen.sv", 8) == ()  # an uninstantiated branch never runs
+    resolver = LogAnchorResolver(index, dataclasses.replace(OK_CONFIG, trace_scope="tb.dut"))
+    event = RawFailureEvent(
+        source=AnchorSource.SIM_LOG_SVA,
+        test_name="t",
+        simulator="verilator",
+        waveform_path="synthetic.vcd",
+        sim_time_ps=75_000,
+        rtl_file="gen.sv",
+        rtl_line=5,
+        raw_message="[75000] %Error: gen.sv:5: Assertion failed in tb.dut.g[1].a_ok: 'assert' failed.",
+    )
+    assert resolver.locate(event).instance == "g[1]"

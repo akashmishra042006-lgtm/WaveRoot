@@ -1,34 +1,50 @@
 """Resolve a log ``RawFailureEvent`` into a schema-1 ``FailureAnchor`` (spec 17).
 
 ``LogAnchorResolver`` implements the ``AnchorResolver`` protocol for events that
-name an RTL location. Each step raises ``AnchorResolutionError`` (a
-``ContractError``) instead of guessing:
+name an RTL location. It refuses instead of guessing. Its own refusals raise
+``AnchorResolutionError``; errors from the trace and Track A's timeline
+(``SignalNotFoundError``, ``OutOfRangeError``, ``DataUnavailableError``,
+``IndeterminateClockError``, ``TimelineError``) propagate unchanged, as for the
+cocotb resolvers (spec 17.5 item 8).
 
-1. The event must name a waveform, an RTL file and line, and a time.
+1. The event must name a waveform, an RTL file and line, and a time. A time
+   converted from bare ticks must have been converted in the trace's own
+   timescale (``ResolverConfig.trace_timescale``): both Verilator and Icarus
+   print run-time times in the global time precision, which is the VCD
+   ``$timescale``.
 2. ``AssertionIndex.find`` locates the site at ``rtl_file:rtl_line``. Several
-   sites (one module, several instances) are narrowed by the scope and label
-   the simulator printed, which must also agree when there is only one site.
-   They come from the event's ``scope`` / ``label`` fields (spec 17.1) or from
-   its raw message; if both are present they must be equal, and a reported
-   label never falls back to a site with another label.
+   sites (one module, several instances or generate iterations) are narrowed
+   by the scope and label the simulator printed, which must also agree when
+   there is only one site. They come from the event's ``scope`` / ``label``
+   fields (spec 17.1) or from its raw message; if both are present they must
+   be equal, and a reported label never falls back to a site with another
+   label. Verilator 5 always appends a labeled assertion's label to the scope,
+   so for a Verilator event a labeled site requires it. A simulator root such
+   as ``TOP.`` is mapped only when configured (``simulator_roots``, spec 17.2),
+   and the anchor reports the mapping.
 3. The site's expression must reduce to one signal and one required value
    (``AssertionSite.check``): ``s``, ``!s``, ``s == C``, as a boolean or as the
    consequent of ``|->`` / ``|=>``. Other expressions are not representable as
    a schema-1 anchor; their sites are still returned by ``locate``.
-4. Time is never snapped, rounded, or derived from a period. ``sim_time_ps``
-   must be a rising edge of ``clock_path`` in the trace; the site's own clock,
-   when the trace declares it, must have a rising edge there too.
-5. Epoch and cycle come from Track A's shared ``observation_at_edge`` (spec
-   17.1 item 3), the same numbering the comparison engine uses (spec 6.1 and
-   7). Its ``TimelineError`` refusals (``NOT_CLOCK_EDGE``, ``RESET_AT_EDGE``,
-   ``TRACE_GAP``, ...) propagate unchanged, with their diagnostic codes.
+4. The configured phase is checked, not chosen. A concurrent assertion samples
+   preponed values (IEEE 1800-2017 16.5.1), and an immediate assertion in a
+   block triggered by a clock edge reads values before that edge's
+   nonblocking updates, so both require ``before``. An immediate assertion
+   outside an edge-triggered block is refused: its sampling phase at an edge
+   cannot be established.
+5. Time is never snapped, rounded, or derived from a period. Track A's shared
+   ``observation_at_edge`` (spec 17.1 item 3) requires an exact recorded
+   rising edge of ``clock_path`` and numbers the epoch and cycle (spec 6.1 and
+   7). The site's own clock, when the trace declares it, must rise there too.
 6. The trace must reproduce the failure (spec 5.1): the signal's value at the
    edge, in the configured phase, is not the required value.
+7. Evidence the event carries is checked against the anchor, never dropped
+   (spec 17.1): every ``dut_signal_hints`` entry must name the anchored
+   signal, and ``expected_val`` / ``actual_val``, when present, must be the
+   anchor's bits at the signal's width.
 
-The configured phase is checked, not chosen: a concurrent assertion samples
-preponed values (IEEE 1800-2017 16.5.1), so it requires ``before``. The
-resolver does not re-evaluate an implication's antecedent or a ``disable iff``
-condition; the anchor's ``detail`` says so.
+The resolver does not re-evaluate an implication's antecedent or a
+``disable iff`` condition; the anchor's ``detail`` says so.
 """
 
 from __future__ import annotations
@@ -47,10 +63,15 @@ from src.contracts import (
     SignalNotFoundError,
     WaveformProvider,
 )
-from src.hooks.log_parser.config import LogParserConfig
-from src.hooks.log_parser.hierarchy import DEFAULT_SIMULATOR_ROOTS, scope_matches, split_path
+from src.hooks.log_parser.config import LogConfigError, LogParserConfig, canonical_time_unit
+from src.hooks.log_parser.hierarchy import (
+    DEFAULT_SIMULATOR_ROOTS,
+    canonical_trace_path,
+    path_candidates,
+    split_path,
+)
 from src.hooks.log_parser.parser import match_record
-from src.waveform.timeline import TimelineError, observation_at_edge
+from src.waveform.timeline import observation_at_edge
 
 
 class AnchorResolutionError(ContractError):
@@ -64,7 +85,11 @@ class ResolverConfig:
     ``trace_scope`` is the trace path of the analyzed top instance (for example
     ``tb.dut`` when the analyzed top is the DUT module, or ``tb`` when it is the
     testbench). ``clock_path`` and ``reset_path`` are trace paths;
-    ``reset_active`` is ``"0"`` or ``"1"``.
+    ``reset_active`` is ``"0"`` or ``"1"``. ``trace_timescale`` is the trace's
+    ``$timescale`` (for example ``"1ps"``); it is required to resolve an event
+    whose time was converted from bare ticks. ``simulator_roots`` lists the
+    leading scope components (such as ``"TOP"``) the caller has established
+    the simulator adds; none are mapped by default (spec 17.2).
     """
 
     clock_path: str
@@ -72,6 +97,7 @@ class ResolverConfig:
     reset_active: str
     phase: SamplingPhase
     trace_scope: str
+    trace_timescale: str | None = None
     simulator_roots: tuple[str, ...] = DEFAULT_SIMULATOR_ROOTS
 
     def __post_init__(self) -> None:
@@ -81,6 +107,11 @@ class ResolverConfig:
             raise AnchorResolutionError("phase must be a SamplingPhase")
         for path in (self.clock_path, self.reset_path, self.trace_scope):
             split_path(path)
+        if self.trace_timescale is not None:
+            try:
+                canonical_time_unit(self.trace_timescale)
+            except LogConfigError as error:
+                raise AnchorResolutionError(f"trace_timescale: {error}") from error
 
 
 class LogAnchorResolver:
@@ -113,16 +144,17 @@ class LogAnchorResolver:
                 f"no assertion or $error/$fatal call at {where} in the analyzed design "
                 f"(top instance {self._index.top_instance})"
             )
-        parsed = match_record(event.raw_message, event.simulator, self._log_config) or {}
-        scope = _agree("scope", event.scope, parsed.get("scope"))
-        label = _agree("label", event.label, parsed.get("label"))
+        scope, label = self._reported(event)
         if scope is not None:
-            matching = tuple(site for site in sites if self._scope_matches(scope, site))
+            candidates = self._candidates(scope)  # raises for an escaped or malformed scope
+            verilator = event.simulator == "verilator"
+            matching = tuple(site for site in sites if self._scope_matches(candidates, site, verilator))
             if not matching:
                 instances = ", ".join(self._instance_path(site) for site in sites)
                 raise AnchorResolutionError(
                     f"the log reports scope {scope!r} for {where}, but the site there is in "
-                    f"{instances}; check trace_scope ({self._config.trace_scope!r})"
+                    f"{instances}; check trace_scope ({self._config.trace_scope!r}) and "
+                    "simulator_roots"
                 )
             sites = matching
         if label is not None:
@@ -158,11 +190,7 @@ class LogAnchorResolver:
                 f"{where}: {site.check_note}. A schema-1 FailureAnchor names one signal and "
                 "one expected value."
             )
-        if site.kind is SiteKind.CONCURRENT and config.phase is not SamplingPhase.BEFORE:
-            raise AnchorResolutionError(
-                f"{where} is a concurrent assertion, which samples preponed values "
-                "(IEEE 1800-2017 16.5.1); configure phase 'before'"
-            )
+        self._require_phase(site, where)
         if site.clock is not None and site.clock.edge is not EdgeKind.POSEDGE:
             raise AnchorResolutionError(
                 f"{where} is clocked on {site.clock.edge.value} {site.clock.signal}; schema-1 "
@@ -174,25 +202,8 @@ class LogAnchorResolver:
                 "the event has no time (set log_parser.time_unit when the log prints bare ticks); "
                 "a failure time is never inferred"
             )
-        try:
-            return self._anchor(site, time, wave)
-        except (AnchorResolutionError, TimelineError):
-            raise  # TimelineError keeps Track A's diagnostic code (as in spec 17.5 item 8)
-        except ContractError as error:
-            raise AnchorResolutionError(f"{where} at {time} ps: {error}") from error
+        self._require_trace_timescale(event)
 
-    # ---- internals --------------------------------------------------------
-
-    def _anchor(self, site: AssertionSite, time: int, wave: WaveformProvider) -> FailureAnchor:
-        config = self._config
-        check = site.check
-        assert check is not None
-        coverage = wave.get_coverage()
-        if not coverage.start_ps <= time <= coverage.end_ps:
-            raise AnchorResolutionError(
-                f"{time} ps lies outside the trace coverage "
-                f"[{coverage.start_ps}, {coverage.end_ps}] ps"
-            )
         # Track A's shared timeline: exact recorded edge, epoch and cycle (spec 17.1 item 3).
         observation = observation_at_edge(
             wave,
@@ -229,6 +240,9 @@ class LogAnchorResolver:
                 f"the trace shows {signal_path} = {actual.bits} ({config.phase.value}) at {time} ps, "
                 "the value the assertion requires, so it does not reproduce the failure"
             )
+        checked.extend(self._check_event_evidence(event, wave, signal_path, expected, actual))
+        checked.extend(self._root_mapping(event))
+
         kind = FailureKind.VALUE_MISMATCH if actual.is_fully_known else FailureKind.UNKNOWN_VALUE
         name = site.label or site.task or site.kind.value
         implication = (
@@ -253,6 +267,111 @@ class LogAnchorResolver:
             detail=detail,
         )
 
+    # ---- checks -----------------------------------------------------------
+
+    def _require_phase(self, site: AssertionSite, where: str) -> None:
+        phase = self._config.phase
+        if site.kind is SiteKind.CONCURRENT and phase is not SamplingPhase.BEFORE:
+            raise AnchorResolutionError(
+                f"{where} is a concurrent assertion, which samples preponed values "
+                "(IEEE 1800-2017 16.5.1); configure phase 'before'"
+            )
+        if site.kind is SiteKind.IMMEDIATE:
+            if site.clock is None:
+                raise AnchorResolutionError(
+                    f"{where} is an immediate assertion outside a block triggered by a clock edge, "
+                    "so the phase it sampled at an edge cannot be established"
+                )
+            if phase is not SamplingPhase.BEFORE:
+                raise AnchorResolutionError(
+                    f"{where} is an immediate assertion in a block triggered by "
+                    f"{site.clock.edge.value} {site.clock.signal}; it reads values before that "
+                    "edge's nonblocking updates, so configure phase 'before'"
+                )
+
+    def _require_trace_timescale(self, event: RawFailureEvent) -> None:
+        """A time converted from bare ticks must have used the trace's own timescale."""
+        if event.timescale_unit is None:
+            return
+        try:
+            unit = canonical_time_unit(event.timescale_unit)
+        except LogConfigError as error:
+            raise AnchorResolutionError(f"the event's timescale_unit: {error}") from error
+        trace = self._config.trace_timescale
+        if trace is None:
+            raise AnchorResolutionError(
+                f"the event's time was converted from ticks of {unit}; supply trace_timescale "
+                "so it can be checked against the trace"
+            )
+        if canonical_time_unit(trace) != unit:
+            raise AnchorResolutionError(
+                f"the event's time was converted from ticks of {unit}, but the trace's timescale "
+                f"is {canonical_time_unit(trace)}; simulators print run-time times in the trace "
+                "precision, so log_parser.time_unit is wrong"
+            )
+
+    def _check_event_evidence(
+        self,
+        event: RawFailureEvent,
+        wave: WaveformProvider,
+        signal_path: str,
+        expected: LogicValue,
+        actual: LogicValue,
+    ) -> list[str]:
+        """Spec 17.1: evidence the event carries must agree with the anchor, or it is refused."""
+        checked: list[str] = []
+        for hint in event.dut_signal_hints:
+            named = canonical_trace_path(
+                hint,
+                wave,
+                trace_scope=self._config.trace_scope,
+                simulator_roots=self._config.simulator_roots,
+            )
+            if named != signal_path:
+                raise AnchorResolutionError(
+                    f"the event's signal hint {hint!r} names {named}, but the assertion's signal "
+                    f"is {signal_path}"
+                )
+            checked.append(f"signal hint {hint!r} names {signal_path}")
+        for role, text, value in (
+            ("expected_val", event.expected_val, expected),
+            ("actual_val", event.actual_val, actual),
+        ):
+            if text is None:
+                continue
+            bits = text.strip().lower()
+            if len(bits) != value.width or any(bit not in "01xz" for bit in bits):
+                raise AnchorResolutionError(
+                    f"the event's {role} {text!r} is not a {value.width}-bit binary value, so it "
+                    "cannot be compared with the anchor"
+                )
+            if bits != value.bits:
+                raise AnchorResolutionError(
+                    f"the event's {role} {text!r} contradicts the anchor's {value.bits}"
+                )
+            checked.append(f"{role} {text!r} agrees")
+        return checked
+
+    def _reported(self, event: RawFailureEvent) -> tuple[str | None, str | None]:
+        parsed = match_record(event.raw_message, event.simulator, self._log_config) or {}
+        return (
+            _agree("scope", event.scope, parsed.get("scope")),
+            _agree("label", event.label, parsed.get("label")),
+        )
+
+    def _root_mapping(self, event: RawFailureEvent) -> list[str]:
+        """Spec 17.2: a mapped simulator root is reported, never silent."""
+        scope, _ = self._reported(event)
+        if scope is None:
+            return []
+        return [
+            f"simulator root {root!r} in the reported scope {scope!r} mapped by configuration"
+            for root in self._config.simulator_roots
+            if scope.startswith(f"{root}.")
+        ]
+
+    # ---- paths ------------------------------------------------------------
+
     def _trace_path(self, relative: str) -> str:
         scope = self._config.trace_scope
         return f"{scope}.{relative}" if relative else scope
@@ -260,17 +379,27 @@ class LogAnchorResolver:
     def _instance_path(self, site: AssertionSite) -> str:
         return self._trace_path(site.instance)
 
-    def _scope_matches(self, scope: str, site: AssertionSite) -> bool:
-        try:
-            return scope_matches(
+    def _candidates(self, scope: str) -> frozenset[str]:
+        return frozenset(
+            path_candidates(
                 scope,
-                self._instance_path(site),
-                label=site.label,
                 trace_scope=self._config.trace_scope,
                 simulator_roots=self._config.simulator_roots,
             )
-        except ContractError:
-            return False
+        )
+
+    def _scope_matches(self, candidates: frozenset[str], site: AssertionSite, verilator: bool) -> bool:
+        """Whether a reported scope denotes the site's instance (and label).
+
+        Verilator 5 appends a labeled assertion's label to the scope it prints,
+        so for a Verilator event a labeled site requires the labeled form.
+        """
+        instance = self._instance_path(site)
+        if site.label:
+            targets = {f"{instance}.{site.label}"} if verilator else {instance, f"{instance}.{site.label}"}
+        else:
+            targets = {instance}
+        return not candidates.isdisjoint(targets)
 
 
 def _agree(field: str, structured: str | None, parsed: str | None) -> str | None:

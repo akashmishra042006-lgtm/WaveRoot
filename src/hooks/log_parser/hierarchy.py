@@ -5,7 +5,8 @@ from the trace. Verilator 4 prefixed ``%m`` with ``TOP.`` (5.032 does not); a
 cocotb handle starts at the DUT (``dut.full``); a testbench-rooted name starts
 above it (``tb.dut.full``). ``path_candidates`` lists every reading of a
 reported name relative to ``trace_scope``, the trace path of the analyzed top
-instance: the name as written, without a known simulator root, and joined
+instance: the name as written, without a simulator root the caller configured
+(none by default, spec 17.2), and joined
 under ``trace_scope`` at each place where the end of ``trace_scope`` overlaps the
 start of the name. ``canonical_trace_path`` keeps the readings the trace
 declares and accepts exactly one. Nothing is matched by suffix search or by
@@ -20,7 +21,9 @@ from typing import Final
 
 from src.contracts import ContractError, SignalNotFoundError, WaveformProvider
 
-DEFAULT_SIMULATOR_ROOTS: Final = ("TOP", "$root")
+# Spec 17.2: a simulator root such as "TOP" or "$root" is mapped only when the caller
+# has established it and passes it explicitly; nothing is stripped by default.
+DEFAULT_SIMULATOR_ROOTS: Final[tuple[str, ...]] = ()
 _COMPONENT: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_$]*(\[[0-9]+\])*")
 
 
