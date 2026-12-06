@@ -300,17 +300,32 @@ async def close_trace(dut):
         reset_path="tb.dut.rst_n",
         expected={"width": 4, "bits": "0001"},
     )
+    from src.hooks.monitor_resolver import MonitorContext
+
+    monitored = MonitorContext(
+        test_name="test_design.close_trace",
+        signal_hint="tb.dut.q",
+        signal_path="tb.dut.q",
+        clock_hint="tb.clk",
+        clock_path="tb.clk",
+        reset_path="tb.rst_n",
+        reset_active="0",
+        sample_phase=SamplingPhase.SETTLED,
+        edge_phase=SamplingPhase.BEFORE,
+    )
     runner_module = "cocotb.runner" if legacy else "cocotb_tools.runner"
     (tmp_path / "runner.py").write_text(f"""from pathlib import Path
 from {runner_module} import get_runner
 from src.hooks.cocotb_plugin.lifecycle import watch_runner
 from src.hooks.cocotb_resolver import EqualityContext
+from src.hooks.monitor_resolver import MonitorContext
 configuration = EqualityContext.model_validate_json({configured.model_dump_json()!r})
+monitoring = MonitorContext.model_validate_json({monitored.model_dump_json()!r})
 root = Path(__file__).parent
 runner = get_runner("icarus")
 runner.build(sources=[root / "dut.sv", root / "top.sv"], hdl_toplevel="tb", build_dir=root / "build")
 runs = []
-watched = watch_runner(runner.test, root=root / "captured", runs=runs, analyze=False, equality_contexts=(configuration,))
+watched = watch_runner(runner.test, root=root / "captured", runs=runs, analyze=False, equality_contexts=(configuration,), monitor_contexts=(monitoring,))
 try:
     watched(hdl_toplevel="tb", test_module="test_design", test_dir=root,
             extra_env={{"WAVEROOT_WAVEFORM": str(root / "dump.vcd")}})
@@ -364,6 +379,32 @@ assert len(runs) == 1 and runs[0].completed and runs[0].ready
     )
     assert monitor.check == sampled
     assert monitor.failure.waveform_path == captured.waveform_path
+    from src.hooks.monitor_resolver import MonitorAnchorResolver
+    from src.hooks.monitor_transport import load_monitor_context
+
+    monitor_path = next(path for path in paths if path != raw_path)
+    loaded, envelope = load_monitor_context(monitor_path)
+    assert loaded == monitored and envelope == monitor
+    monitor_anchor = MonitorAnchorResolver(loaded, envelope).resolve(
+        envelope.failure, provider
+    )
+    assert monitor_anchor.observation.time_ps == 25000
+    assert monitor_anchor.observation.phase is SamplingPhase.BEFORE
+    assert (monitor_anchor.observation.epoch, monitor_anchor.observation.cycle) == (0, 1)
+    assert monitor_anchor.actual == sampled.actual
+    assert monitor_anchor.kind is FailureKind.VALUE_MISMATCH
+    monitor_report = analyze_failure(
+        monitor_anchor,
+        provider,
+        [rtl],
+        root=tmp_path,
+        top="dut",
+        options=SliceOptions(
+            trace_scope="tb.dut", reset_path="tb.dut.rst_n", reset_active="0"
+        ),
+    )
+    assert monitor_report.status is AnalysisStatus.FAIL
+    assert monitor_report.failure == monitor_anchor and monitor_report.suspects
     assert sampled.sample_time_ps < sampled.edge_time_ps == 25000
     assert sampled.actual.bits == "0010"
     assert (
