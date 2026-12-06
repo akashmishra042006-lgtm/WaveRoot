@@ -231,8 +231,7 @@ def test_localization_measurement_runs_end_to_end(tmp_path: Path) -> None:
 def _explain(capture: str, rtl: Path, waveroot: dict[str, object]) -> tuple[int, dict[str, object]]:
     cmd = [sys.executable, "-m", "src.app.cli", "explain", "--anchor", capture, "--rtl", str(rtl),
            "--trace-scope", str(waveroot["trace_scope"]), "--top", "picorv32_axi", "--json"]
-    if waveroot.get("unnamed_root"):
-        cmd += ["--unnamed-root", str(waveroot["unnamed_root"])]
+    # No --unnamed-root: the context records the layout's mapping (spec §17.5 item 9).
     proc = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True, timeout=900)
     assert proc.stdout, proc.stderr[-2000:]
     return proc.returncode, json.loads(proc.stdout)
@@ -268,6 +267,8 @@ def test_waveroot_monitor_evidence_is_explained(bug: str, tmp_path: Path) -> Non
     assert failure["expected"] == json.loads(check.expected.model_dump_json())
     assert explained["evidence"]["kind"] == "monitor_equality"
     assert explained["causal"] is not None
+    if waveroot.get("unnamed_root"):  # CI's Verilator 5.020 layout
+        assert any("recorded in the capture's context" in n for n in explained["notes"]), explained["notes"]
 
 
 @pytest.mark.integration
