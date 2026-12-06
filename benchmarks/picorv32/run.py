@@ -18,7 +18,8 @@ benchmarks/picorv32/run.py --waveroot``) also captures WaveRoot evidence:
 2. After the simulator exits, the trace layout is detected, refusing an
    ambiguous one exactly as localize.py does.
 3. Each monitor envelope gets its ``monitor_context`` sidecar (spec §17.5) with
-   declared hints and paths.
+   declared hints and paths, plus the layout's unnamed-root mapping when it has
+   one, so ``explain --anchor`` replays it with no flag.
 
 The summary lists the captures, which ``waveroot explain --anchor`` explains.
 Without the flag nothing about the run changes.
@@ -137,7 +138,8 @@ def write_monitor_contexts(anchors: Path, trace: Path) -> dict[str, object]:
     if not monitors:
         return report
     scope = trace_scope(load_trace(trace, unnamed_root=UNNAMED_ROOT))
-    report.update(trace_scope=scope, unnamed_root=UNNAMED_ROOT if scope.startswith(f"{UNNAMED_ROOT}.") else None)
+    root = UNNAMED_ROOT if scope.startswith(f"{UNNAMED_ROOT}.") else None
+    report.update(trace_scope=scope, unnamed_root=root)
     for path in monitors:
         evidence = read_evidence(path)
         assert isinstance(evidence, MonitorFailureEvidence)
@@ -145,6 +147,7 @@ def write_monitor_contexts(anchors: Path, trace: Path) -> dict[str, object]:
             test_name=evidence.failure.test_name, signal_hint=SIGNAL_HINT, signal_path=f"{scope}.mem_axi_wdata",
             clock_hint=CLOCK_HINT, clock_path=f"{scope}.clk", reset_path=f"{scope}.resetn", reset_active="0",
             sample_phase=SamplingPhase.SETTLED, edge_phase=SamplingPhase.BEFORE,
+            unnamed_root=root,  # recorded, so replay needs no --unnamed-root (spec §17.5 item 9)
         )
         write_monitor_context(path, context)
         report["monitor_contexts"].append(str(path))  # type: ignore[union-attr]
