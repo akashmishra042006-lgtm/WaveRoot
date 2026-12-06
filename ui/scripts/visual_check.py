@@ -135,6 +135,22 @@ FIRST_SCREEN_JS = """(H) => {
 }"""
 
 
+GRAPH_JS = """() => {
+  const vp = document.querySelector('#graph .react-flow__viewport');
+  const zoom = new DOMMatrix(getComputedStyle(vp).transform).a;
+  const nodes = [...document.querySelectorAll('#graph .react-flow__node')];
+  const sizes = nodes.flatMap(n => [...n.querySelectorAll('strong, .node-detail')].map(e => parseFloat(getComputedStyle(e).fontSize) * zoom));
+  const pane = document.querySelector('#graph .react-flow').getBoundingClientRect();
+  const inside = nodes.filter(n => { const r = n.getBoundingClientRect(); return r.left >= pane.left - 1 && r.right <= pane.right + 1 && r.top >= pane.top - 1 && r.bottom <= pane.bottom + 1; }).length;
+  return {drawn: nodes.length, fully_in_pane: inside, zoom: Math.round(zoom * 1000) / 1000,
+          smallest_label_px: Math.round(Math.min(...sizes) * 10) / 10};
+}"""
+
+
+AXE_JS = """async () => (await axe.run(document, {runOnly: {type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']}}))
+  .violations.flatMap(v => v.nodes.map(n => `${v.id} (${v.impact}): ${n.target.join(' ')}`))"""
+
+
 def main(out: Path) -> int:
     out.mkdir(parents=True, exist_ok=True)
     server = serve()
@@ -157,7 +173,11 @@ def main(out: Path) -> int:
             if width <= 700:
                 page.get_by_role("tab", name="Suspects").click()
             if width > 700:
-                # Exercise the actual React Flow node, not its list equivalent.
+                # Exercise the actual React Flow node, not its list equivalent. The
+                # default causal-path view starts at suspect #1; clicking its input
+                # re-focuses the view there, which draws wptr.c2.settled (walking back).
+                assert page.locator('.react-flow__node[data-id="wptr.c2.settled"]').count() == 0
+                page.locator('.react-flow__node[data-id="wptr.c3.before"]').click()
                 page.locator('.react-flow__node[data-id="wptr.c2.settled"]').click()
                 assert page.get_by_test_id("cursor-time").inner_text() == "45000 ps"
                 assert "35-40" in page.get_by_test_id("source-location").inner_text()
@@ -203,23 +223,87 @@ def main(out: Path) -> int:
         # First screen (UI usability plan, phase 2): on the real FIFO report the
         # key evidence must be visible without scrolling. Required parts are the
         # levels the layout reaches; the rest is recorded, not required.
+        # "returning": the how-to strip dismissed; "first visit": it is shown
+        # (phase 4), so the waveform is recorded there but not required.
         first_screen: dict[str, object] = {}
         required = {
-            (1920, 1080): ("failure", "suspect1", "sourceLine", "waveformTop", "waveformTrack"),
-            (1440, 900): ("failure", "suspect1", "sourceLine", "waveformTop"),
+            ("returning", 1920, 1080): ("failure", "suspect1", "sourceLine", "waveformTop", "waveformTrack"),
+            ("returning", 1440, 900): ("failure", "suspect1", "sourceLine", "waveformTop"),
+            ("first visit", 1920, 1080): ("failure", "suspect1", "sourceLine", "waveformTop"),
+            ("first visit", 1440, 900): ("failure", "suspect1", "sourceLine"),
         }
-        for (w, h), must in required.items():
-            page = browser.new_page(viewport={"width": w, "height": h})
+        for (visit, w, h), must in required.items():
+            page = browser.new_page(viewport={"width": w, "height": h})  # fresh storage each time
             page.goto(url)
             page.get_by_test_id("sample-select").select_option("real-fifo-fail")
             page.get_by_test_id("run-title").wait_for()
+            if visit == "returning":
+                page.get_by_test_id("howto-dismiss").click()
             page.wait_for_timeout(300)
             seen = page.evaluate(FIRST_SCREEN_JS, h)
             missing = [k for k in must if not seen[k]]
             failed |= bool(missing)
-            first_screen[f"{w}x{h}"] = {"visible": seen, "required": list(must), "missing": missing, "ok": not missing}
+            first_screen[f"{visit} {w}x{h}"] = {"visible": seen, "required": list(must), "missing": missing, "ok": not missing}
             page.close()
         results["first_screen"] = first_screen
+
+        # Graph readability (UI usability plan, phase 3): on the real FIFO report
+        # the default causal-path view must fit in its pane, and no node label
+        # may render below 11 px in either view (font size x React Flow zoom).
+        graph: dict[str, object] = {}
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        page.goto(url)
+        page.get_by_test_id("sample-select").select_option("real-fifo-fail")
+        page.get_by_test_id("run-title").wait_for()
+        page.wait_for_timeout(500)
+        for view in ("path", "full"):
+            if view == "full":
+                page.get_by_test_id("graph-view-full").click()
+                page.wait_for_timeout(500)
+            m = page.evaluate(GRAPH_JS)
+            ok = m["smallest_label_px"] >= 11 and (view == "full" or m["fully_in_pane"] == m["drawn"])
+            failed |= not ok
+            graph[view] = {**m, "ok": ok}
+        page.close()
+        results["graph"] = graph
+
+        # Accessibility (UI usability plan, phase 5): axe-core's WCAG 2.1 A/AA
+        # rules on the states people actually see; any violation fails.
+        axe_src = (Path(__file__).resolve().parents[1] / "node_modules" / "axe-core" / "axe.min.js").read_text()
+
+        def axe(page: Any) -> list[str]:
+            page.add_script_tag(content=axe_src)
+            return list(page.evaluate(AXE_JS))
+
+        accessibility: dict[str, object] = {}
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        page.goto(url)
+        accessibility["start page"] = axe(page)
+        page.get_by_test_id("sample-select").select_option("real-fifo-fail")
+        page.get_by_test_id("run-title").wait_for()
+        page.wait_for_timeout(400)
+        accessibility["FIFO report"] = axe(page)
+        page.get_by_test_id("graph-view-full").click()
+        page.get_by_test_id("suspects-more").click()
+        page.locator("[data-testid=assertions-details] summary").click()
+        page.wait_for_timeout(300)
+        accessibility["FIFO report, everything expanded"] = axe(page)
+        for sample in ("real-alu-x", "real-fifo-pass", "real-timeout", "state-inconclusive"):
+            page.get_by_test_id("sample-select").select_option(sample)
+            page.wait_for_timeout(300)
+            accessibility[sample] = axe(page)
+        page.close()
+        page = browser.new_page(viewport={"width": 375, "height": 800})
+        page.goto(url)
+        page.get_by_test_id("sample-select").select_option("real-fifo-fail")
+        page.get_by_test_id("run-title").wait_for()
+        for tab in ("Suspects", "Graph", "Source", "Waveforms"):
+            page.get_by_role("tab", name=tab).click()
+            page.wait_for_timeout(200)
+            accessibility[f"phone, {tab} tab"] = axe(page)
+        page.close()
+        failed |= any(accessibility.values())
+        results["accessibility"] = accessibility
 
         # Performance on a bounded large viewport.
         big = out / "large_report.json"

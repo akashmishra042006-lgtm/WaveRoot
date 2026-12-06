@@ -698,3 +698,28 @@ button:hover {
 .failure-meta .also, .failure-meta .comparison-counts { margin: 0; padding: 0; }
 .failure-strip { padding-top: 0.7rem; padding-bottom: 0.7rem; }
 .service-compact { font-size: 0.9em; }
+.segmented { display: inline-flex; gap: 0; margin-right: 0.75rem; }
+.segmented button { border-radius: 0; }
+.segmented button:first-child { border-radius: 6px 0 0 6px; }
+.segmented button:last-child { border-radius: 0 6px 6px 0; margin-left: -1px; }
+.segmented button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+/* UI phase 3: every node label stays at 11 px or more at the minimum zoom (MIN_ZOOM = 11/12). */
+.node-detail { font-size: 12px; }
+/* UI phase 4: first-time guidance */
+.howto { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.9rem; background: var(--panel); border: 1px solid var(--accent); border-radius: 8px; padding: 0.35rem 0.75rem; margin-bottom: 0.75rem; font-size: 0.88em; }
+.howto ol { display: contents; list-style: none; }
+.howto li { counter-increment: howto; }
+.howto li::before { content: counter(howto) ". "; color: var(--accent); }
+.howto { counter-reset: howto; }
+.howto-note { color: var(--muted); }
+.howto button { margin-left: auto; }
+.run-yourself { margin-top: 0.6rem; }
+.run-yourself summary { cursor: pointer; }
+.run-yourself ol { margin: 0.4rem 0 0; padding-left: 1.3rem; }
+.run-yourself .command { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; margin: 0.2rem 0 0.5rem; }
+.run-yourself code { overflow-wrap: anywhere; }
+/* Phase 5: React Flow's attribution link meets WCAG AA contrast (it was 2.78:1). */
+.react-flow__attribution { background: #101a28 !important; }
+.react-flow__attribution a { color: #c8d6e5 !important; }
+/* Phase 5: the selected tab uses the dark text primary buttons use (white on cyan was 1.7:1). */
+.tabs [role="tab"][aria-selected="true"] { color: #071820; font-weight: 650; }

@@ -51,20 +51,52 @@ render at about 4 px); long source lines run off the source panel.
 - Not done: the remaining ~70 px at 1440x900, and a header that fits one row
   (the long run title wraps the actions to a second row).
 
-## Phase 3: a readable graph
-Default to the causal path from the selected suspect to the failing signal;
-"Show full graph" for everything. Minimum zoom keeps labels at least 11 px.
-Selecting a suspect highlights its path and moves source and waveform; the
-keyboard node list stays.
+## Phase 3: a readable graph (done)
+- Default "Causal path" view: the retained path from the selected node (or
+  suspect #1 when the failure itself is selected) to the failure, plus that
+  node's direct inputs; pruned edges are never followed. "Full graph" draws
+  everything; the keyboard node list always lists every node.
+- Minimum zoom 11/12, and node detail text raised from 10 to 12 px, so no
+  label renders below 11 px in either view.
+- Long paths are capped at 25 nodes nearest the selected node (plus the
+  failure), with the number left out stated; the full graph and the list keep
+  the rest. Re-fitting uses React Flow's fitView, without remounting.
+- Real FIFO report: 5 of 51 nodes drawn, all inside the pane, labels 15 px
+  (before: 51 nodes at 32% zoom, about 4 px). Full graph: labels 11 px; it pans
+  rather than shrinking (12-15 of 51 nodes in view).
+- Cost, measured: suspect selection on the 1,000-node benchmark is about 31 ms
+  median (worst sample 77-91 ms) instead of about 16 ms, because that report's
+  graph is now drawn at all (the old view refused it). The 100 ms target holds.
+- CI (`visual_check.py`): the path view must fit its pane and no label may be
+  below 11 px in either view. The layout check walks back along the path
+  (clicking an input re-focuses the view) before clicking the earlier node.
 
-## Phase 4: first-time guidance
-A dismissible "how to read this" strip; plain-language sample names; "mutant"
-and "correct" explained where they appear; a three-step "run it yourself" box
-on the hosted site.
+## Phase 4: first-time guidance (done)
+- A compact "How to read this" strip (first failure, ranked suspects as
+  evidence not proof, the evidence panels; what mutant and correct mean) with
+  the first report; "Got it" hides it for good (browser storage; if storage is
+  blocked it stays hidden for the session and nothing breaks).
+- Sample names say what each bug is (e.g. "FIFO mutant, real Verilator run:
+  the wrap bit is not toggled"); the run panel's variants read "mutant
+  (injected bug)" and "correct (original design)".
+- Hosted site: a collapsible "Run it yourself, in three steps" box with
+  copyable commands.
+- Cost: the strip takes two lines. First visit at 1440x900: failure, suspect
+  #1 and the source line stay on the first screen, the waveform panel does
+  not; after "Got it" the phase 2 layout is back. CI checks both visits.
 
-## Phase 5: accessibility and polish
-WCAG AA contrast for secondary text, an optional light theme following the
-system setting, visible focus on new controls, consistent number format.
+## Phase 5: accessibility and polish (accessibility done)
+- An axe-core (4.10.2, dev dependency only) WCAG 2.1 A/AA audit found three
+  real problems, all fixed: React Flow's attribution link at 2.78:1 contrast;
+  the phone layout's selected tab, white on cyan at 1.7:1; and two scrolling
+  regions (source code, waveform tracks) that keyboard users could not focus.
+- Zero violations now on the start page, the FIFO report (default and with
+  everything expanded), the ALU, pass, timeout and inconclusive reports, all
+  four phone tabs, and the hosted build.
+- CI: `visual_check.py` runs that audit on 11 states and fails on any
+  violation (checked by reintroducing the tab contrast bug: it fails).
+- Not done: an optional light theme, and thousands separators in times
+  ("55,000 ps"), which would touch many exact-text tests.
 
 ## How we know it is better
 CI layout assertions (one-screen target, minimum graph label size, no clipped
