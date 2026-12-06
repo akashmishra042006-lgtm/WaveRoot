@@ -6,6 +6,9 @@ import { describeValue, shortName, type Radix } from "../model/values";
 import type { Action, Selection } from "../state/selection";
 import { Panel } from "./common";
 import { Limits } from "./Evidence";
+import { useTokens } from "../theme";
+
+const GRAPH_TOKENS = ["edge-comb", "edge-seq", "edge-unknown", "graph-label-bg", "graph-grid"] as const;
 
 /** Above this many nodes the diagram is not drawn; the list is windowed. */
 export const GRAPH_DRAW_LIMIT = 400;
@@ -191,6 +194,7 @@ function Diagram({
   anchorId: string | null;
   suspectRank: Map<string, number>;
 }) {
+  const c = useTokens(GRAPH_TOKENS);
   const active = new Set<string>();
   if (sel.selectedNodeId) {
     active.add(sel.selectedNodeId);
@@ -231,7 +235,7 @@ function Diagram({
   const flowEdges = edges.map(e => {
     const sequential = e.edge_type === "sequential";
     const retained = e.branch === "retained";
-    const color = e.branch === "unknown" ? "#d5a0ff" : sequential ? "#f5ba63" : "#52d7ed";
+    const color = e.branch === "unknown" ? c["edge-unknown"] : sequential ? c["edge-seq"] : c["edge-comb"];
     const source = geometry.placed.get(e.source)?.node;
     const target = geometry.placed.get(e.target)?.node;
     const delta = source && target ? target.observation.cycle - source.observation.cycle : 0;
@@ -241,7 +245,7 @@ function Diagram({
     return {id:e.id, source:e.source, target:e.target, type:"smoothstep", label,
       className: `branch-${e.branch}`,
       style:{stroke:color, strokeWidth:active.has(e.source) && active.has(e.target) && retained ? 2.5 : 1.4, strokeDasharray:sequential ? "7 5" : undefined, opacity:e.branch === "pruned" ? 0.18 : 1},
-      labelStyle:{fill:color,fontSize:10}, labelBgStyle:{fill:"#101a28",fillOpacity:0.95},
+      labelStyle:{fill:color,fontSize:10}, labelBgStyle:{fill:c["graph-label-bg"],fillOpacity:0.95},
       markerEnd:{type:MarkerType.ArrowClosed,color},
       ariaLabel:`${e.edge_type}, ${e.branch}. ${e.reason}`,
     };
@@ -252,7 +256,7 @@ function Diagram({
     <ReactFlow nodes={nodes} edges={flowEdges} onNodeClick={(_,node)=>dispatch({type:"selectNode",id:node.id})}
       nodesDraggable={false} nodesConnectable={false} fitView fitViewOptions={{padding:0.18, minZoom:MIN_ZOOM, maxZoom:1.25}}
       minZoom={MIN_ZOOM} maxZoom={2.5} preventScrolling={false}>
-      <Background color="#26384a" gap={20}/><Controls showInteractive={false}/>
+      <Background color={c["graph-grid"]} gap={20}/><Controls showInteractive={false}/>
       <FitWhenDrawnNodesChange signature={[...geometry.placed.keys()].join("|")} />
     </ReactFlow>
   </div>;

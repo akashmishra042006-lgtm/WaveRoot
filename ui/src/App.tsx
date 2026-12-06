@@ -14,6 +14,7 @@ import { loadDocument, parseDocumentText, ValidationError } from "./model/valida
 import { RADIX_LABELS, type Radix } from "./model/values";
 import { BUNDLED_SOURCES, GROUP_LABELS, SAMPLES } from "./samples";
 import { initialSelection, reduce, type Action, type Selection } from "./state/selection";
+import { applyTheme, loadTheme, saveTheme, ThemeContext, type Theme } from "./theme";
 
 /** Blob.text() where available; FileReader otherwise (older browsers, jsdom). */
 function readText(file: Blob): Promise<string> {
@@ -104,6 +105,13 @@ export function App({ client, hosted = HOSTED_BUILD }: { client?: ApiClient; hos
   const [sources, setSources] = useState<SourceText[]>([]);
   const [notice, setNotice] = useState("");
   const [howtoDismissed, setHowtoDismissed] = useState(() => readFlag(HOWTO_KEY));
+  // Applied to <html> before the state changes, so canvas and graph colours
+  // read in the next render already see the chosen theme's tokens.
+  const [theme, setTheme] = useState<Theme>(() => { const t = loadTheme(); applyTheme(t); return t; });
+  const toggleTheme = useCallback(() => {
+    const next: Theme = theme === "light" ? "dark" : "light";
+    applyTheme(next); saveTheme(next); setTheme(next);
+  }, [theme]);
   const [tab, setTab] = useState<TabId>("suspects");
   const narrow = useMediaQuery("(max-width: 700px)");
   const fileInput = useRef<HTMLInputElement>(null);
@@ -187,6 +195,7 @@ export function App({ client, hosted = HOSTED_BUILD }: { client?: ApiClient; hos
     : ({} as Record<TabId, ReactNode>);
 
   return (
+    <ThemeContext.Provider value={theme}>
     <div className="app">
       <Header doc={doc}>
         <button type="button" onClick={() => fileInput.current?.click()}>Open report…</button>
@@ -226,6 +235,8 @@ export function App({ client, hosted = HOSTED_BUILD }: { client?: ApiClient; hos
             <button type="button" onClick={exportReport}>Export report</button>
           </>
         )}
+        <button type="button" onClick={toggleTheme} aria-pressed={theme === "light"} data-testid="theme-toggle"
+          title="Switch between the dark and light colour themes">Light theme</button>
       </Header>
 
       <main>
@@ -354,5 +365,6 @@ export function App({ client, hosted = HOSTED_BUILD }: { client?: ApiClient; hos
       <div className="sr-only" aria-live="polite">{notice}</div>
       {notice && <p className="toast" role="status">{notice}</p>}
     </div>
+    </ThemeContext.Provider>
   );
 }

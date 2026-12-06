@@ -302,6 +302,37 @@ def main(out: Path) -> int:
             page.wait_for_timeout(200)
             accessibility[f"phone, {tab} tab"] = axe(page)
         page.close()
+        # The same states in the light theme (header toggle; remembered per browser).
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        page.goto(url)
+        page.get_by_test_id("theme-toggle").click()
+        assert page.evaluate("document.documentElement.dataset.theme") == "light"
+        accessibility["light, start page"] = axe(page)
+        page.get_by_test_id("sample-select").select_option("real-fifo-fail")
+        page.get_by_test_id("run-title").wait_for()
+        page.wait_for_timeout(400)
+        page.screenshot(path=str(out / "light-fifo-1440.png"), full_page=True)
+        page.get_by_test_id("graph-view-full").click()
+        page.get_by_test_id("suspects-more").click()
+        page.locator("[data-testid=assertions-details] summary").click()
+        page.wait_for_timeout(300)
+        accessibility["light, FIFO report, everything expanded"] = axe(page)
+        for sample in ("real-alu-x", "real-timeout", "state-inconclusive"):
+            page.get_by_test_id("sample-select").select_option(sample)
+            page.wait_for_timeout(300)
+            accessibility[f"light, {sample}"] = axe(page)
+        page.close()
+        page = browser.new_page(viewport={"width": 375, "height": 800})
+        page.goto(url)
+        page.get_by_test_id("theme-toggle").click()
+        page.get_by_test_id("sample-select").select_option("real-fifo-fail")
+        page.get_by_test_id("run-title").wait_for()
+        for tab in ("Suspects", "Graph", "Source", "Waveforms"):
+            page.get_by_role("tab", name=tab).click()
+            page.wait_for_timeout(200)
+            accessibility[f"light, phone, {tab} tab"] = axe(page)
+        page.screenshot(path=str(out / "light-fifo-375-waveforms.png"), full_page=True)
+        page.close()
         failed |= any(accessibility.values())
         results["accessibility"] = accessibility
 
