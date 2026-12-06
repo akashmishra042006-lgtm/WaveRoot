@@ -167,7 +167,8 @@ uv run --with cocotb==1.9.2 python benchmarks/picorv32/run.py --bug bug_03_alu_s
   the monitor-evidence spec were done by two independent AI reviewers at Dev
   1's request. Dev 1 reconciled their five disagreements; the table is on #61.
   Neil (Dev 2) reviewed the rulings himself on December 6 and accepted all of
-  them. Akash's (Dev 3) confirmation is pending.
+  them. Akash (Dev 3) confirmed them the same day, after checking the stack
+  on Linux with Verilator 5.020.
 - *(Add the tag decision, reviewers and date here when finalizing.)*
 
 ---
