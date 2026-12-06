@@ -86,6 +86,13 @@ cycle it happens.
   at the core's memory port, whose process calls the empty task behind the
   `` `assert`` macro. **Track B (Dev 2): treat empty-task and `$display` calls
   as no-ops.** Reported as found, single run (README of the benchmark).
+- Rerun after #60 (December 6, 2026, `main` at `a0ee0b5`), kept beside the
+  baseline: bug 2 still rank 1, line-precise; bugs 1 and 3 still not ranked.
+  The slice now reaches into the core (suspects at lines 379-617) but not the
+  ALU compare. Raising `max_nodes` to 50,000 removes `SLICE_NODE_LIMIT` and
+  changes nothing else: the slice stops at clocked-process drivers with
+  blocking assignments (`reg_op2`, `latched_branch`, ...). **The blocker is
+  B-06 (#67), not the node limit.**
 
 ### P3-04 `explain` inputs from parts 1 and 2 (after they merge)
 `--anchor .waveroot/anchors/<test>.json` and `--log sim.log --wave dump.fst
