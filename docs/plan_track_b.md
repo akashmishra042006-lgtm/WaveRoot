@@ -36,7 +36,13 @@ costs coverage, never a wrong answer (spec §12). The subset:
   signals only) that names every signal the process reads counts as
   `always @*`.
 - Statements: blocks, `if` / `else` (including `unique` and `priority`),
-  `case`, `casez`, `casex`, assignments to signals of the design.
+  `case`, `casez`, `casex`, assignments to signals of the design. A call
+  statement that provably changes no signal is skipped and named in a driver
+  caveat (`IMPRECISE_DRIVER` in the report): a task with no arguments and an
+  empty body, such as PicoRV32's `empty_statement` that its `` `assert`` macro
+  expands to without `FORMAL`, and `$display` / `$write` / `$strobe` (and
+  their radix forms) whose arguments have no assignment, increment, or call
+  other than a read-only system function.
 - Expressions: signals, parameters, and enum values; operators; `?:`; packed
   vectors; constant and indexed part-selects; packed struct field reads;
   concatenations and concatenated targets; casts; `$signed`, `$unsigned`, and
@@ -53,8 +59,9 @@ interface ports; generate blocks, instance arrays, gate primitives, and
 checkers (every signal they may write gets a `scope` driver); asynchronous
 reset or several edge events; `iff`; `always_latch`; blocking assignments in a
 clocked process; nonblocking assignments in a combinational process;
-intra-assignment delays; incomplete event lists; user-defined function and
-task calls; other system calls (`$past`, `$random`, ...); loops, waits, and
+intra-assignment delays; incomplete event lists; user-defined function calls
+and every other task call; other system calls (`$past`, `$random`,
+`$finish`, ...); loops, waits, and
 every other statement; pattern conditions and `case ... inside`; local and
 automatic variables and other names that are not signals of the design.
 Undriven internal signals and unconnected input ports also end the slice.

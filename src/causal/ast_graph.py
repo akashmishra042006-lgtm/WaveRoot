@@ -27,7 +27,10 @@ recognized through the hierarchy.
 Scope of this version: ``assign``, ``always_comb``, ``always_ff`` /
 ``always @(posedge clk)``, ``if``, ``case`` / ``casez`` / ``casex``, ``?:``,
 packed vectors, part-selects, packed struct fields, and module instances with
-input and output ports. Constructs outside that scope are never dropped: they
+input and output ports. A call statement that provably changes no signal (a
+task with no arguments and an empty body, or a print task such as ``$display``
+with side-effect-free arguments) is skipped and named in a driver caveat.
+Constructs outside that scope are never dropped: they
 are recorded as diagnostics and as drivers or operands marked unsupported, so
 the slicer can report where its result is incomplete.
 """
@@ -360,6 +363,88 @@ _PURE_SYSTEM_CALLS = frozenset(
     }
 )
 
+# System tasks that only print. A call statement to one of them, with arguments
+# free of side effects, changes no signal, so it is skipped (see
+# ``_Lowerer._no_effect_call``) instead of making its process unsupported.
+_PRINT_TASKS = frozenset(
+    {
+        "$display",
+        "$displayb",
+        "$displayh",
+        "$displayo",
+        "$strobe",
+        "$strobeb",
+        "$strobeh",
+        "$strobeo",
+        "$write",
+        "$writeb",
+        "$writeh",
+        "$writeo",
+    }
+)
+
+# System functions a print argument may call: they read state and write none.
+_READ_ONLY_SYSTEM_CALLS = _PURE_SYSTEM_CALLS | {"$time", "$stime", "$realtime"}
+
+_INCREMENTS = (
+    ast.UnaryOperator.Preincrement,
+    ast.UnaryOperator.Predecrement,
+    ast.UnaryOperator.Postincrement,
+    ast.UnaryOperator.Postdecrement,
+)
+
+
+def _is_empty(statement: ast.Statement) -> bool:
+    """True for a statement that does nothing: empty blocks and empty statements only."""
+    if isinstance(statement, ast.EmptyStatement):
+        return True
+    if isinstance(statement, ast.BlockStatement):
+        return _is_empty(statement.body)
+    if isinstance(statement, ast.StatementList):
+        return all(_is_empty(child) for child in statement.list)
+    return False
+
+
+def _side_effect_free(expression: ast.Expression) -> bool:
+    """True when evaluating ``expression`` can write nothing: no assignment,
+    increment, or call other than a read-only system function."""
+    clean = True
+
+    def visit(node: object) -> None:
+        nonlocal clean
+        if isinstance(node, ast.AssignmentExpression):
+            clean = False
+        elif isinstance(node, ast.UnaryExpression) and node.op in _INCREMENTS:
+            clean = False
+        elif isinstance(node, ast.CallExpression) and not (
+            node.isSystemCall and node.subroutineName in _READ_ONLY_SYSTEM_CALLS
+        ):
+            clean = False
+
+    expression.visit(visit)
+    return clean
+
+
+def _skipped_calls_caveat(skipped: Sequence[tuple[str, str]]) -> str | None:
+    """One caveat naming each skipped no-effect call, its count, and its first location."""
+    if not skipped:
+        return None
+    firsts: dict[str, str] = {}
+    counts: dict[str, int] = {}
+    for what, where in skipped:
+        firsts.setdefault(what, where)
+        counts[what] = counts.get(what, 0) + 1
+    parts = [
+        f"{what} ({counts[what]} call{'s' if counts[what] != 1 else ''}, first at {firsts[what]})"
+        for what in firsts
+    ]
+    return "calls that change no signal were skipped: " + "; ".join(parts)
+
+
+def _join_caveats(*caveats: str | None) -> str | None:
+    present = [caveat for caveat in caveats if caveat]
+    return "; ".join(present) if present else None
+
 
 MAX_ARRAY_ELEMENTS: Final = 4096
 """Unpacked arrays with more elements than this stay one aggregate signal."""
@@ -518,6 +603,9 @@ class _Lowerer:
         # Only an allowlisted subset is modeled (see ``_refuse``); anything else makes
         # the whole driver unsupported, so the slice stops there instead of guessing.
         self._unmodeled: str | None = None
+        # Call statements of the process being lowered that cannot change any signal
+        # (see ``_no_effect_call``): (what was called, where), reported as a caveat.
+        self._skipped_calls: list[tuple[str, str]] = []
 
     # ---- top level ------------------------------------------------------
 
@@ -982,8 +1070,11 @@ class _Lowerer:
             unsupported = "always_latch (latches are outside the MVP)"
         assigns: list[GuardedAssign] = []
         self._unmodeled = None
+        self._skipped_calls = []
         self._lower_statement(statement, (), assigns)
         unmodeled = self._take_unmodeled()
+        caveat = _join_caveats(timing.caveat, _skipped_calls_caveat(self._skipped_calls))
+        self._skipped_calls = []
         if unsupported is None:
             unsupported = unmodeled
         if (
@@ -1012,9 +1103,7 @@ class _Lowerer:
                 "blocking assignment in a clocked process; intra-process ordering is not "
                 "reconstructed yet"
             )
-        self._add_drivers(
-            assigns, timing.edge_type, process, timing.clock, span, unsupported, timing.caveat
-        )
+        self._add_drivers(assigns, timing.edge_type, process, timing.clock, span, unsupported, caveat)
 
     def _classify_timing(self, timing: ast.TimingControl) -> _Timing:
         if isinstance(timing, ast.ImplicitEventControl):
@@ -1101,6 +1190,16 @@ class _Lowerer:
             self._lower_assignment(
                 statement.expr, guards, out, self._span(statement.sourceRange)
             )
+        elif isinstance(statement, ast.ExpressionStatement) and isinstance(
+            statement.expr, ast.CallExpression
+        ):
+            skipped = self._no_effect_call(statement.expr)
+            if skipped is None:
+                self._lower_conservatively(statement, guards, out)
+            else:
+                # A macro-built call (PicoRV32's `assert) is placed where the macro is used.
+                where = self._where(self._manager.getFullyExpandedLoc(statement.sourceRange.start))
+                self._skipped_calls.append((skipped, where))
         elif isinstance(statement, ast.ConditionalStatement):
             self._lower_conditional(statement, guards, out)
         elif isinstance(statement, ast.CaseStatement):
@@ -1933,9 +2032,10 @@ class _Lowerer:
         The subset is an allowlist: ``always_ff`` on one clock edge,
         ``always_comb`` / ``always @*`` (or a complete plain event list) with
         blocking assignments only, continuous assignments, ``if`` / ``case``
-        statements, and expressions over this module's signals, operators, and
-        the system functions in ``_PURE_SYSTEM_CALLS``. Anything else stops the
-        slice at the driver rather than being treated as understood.
+        statements, call statements that change no signal (``_no_effect_call``),
+        and expressions over this module's signals, operators, and the system
+        functions in ``_PURE_SYSTEM_CALLS``. Anything else stops the slice at
+        the driver rather than being treated as understood.
         """
         if self._unmodeled is None:
             self._unmodeled = reason
@@ -1944,6 +2044,40 @@ class _Lowerer:
         """The reason recorded for the process just lowered, and reset it."""
         reason, self._unmodeled = self._unmodeled, None
         return reason
+
+    def _no_effect_call(self, call: ast.CallExpression) -> str | None:
+        """What a call statement invokes, if it provably changes no signal; else None.
+
+        Two kinds qualify. A plain, statically bound task (not a class method,
+        not called through an object, not a DPI import) with no arguments and an
+        empty body, such as the ``empty_statement`` task that PicoRV32's
+        `` `assert`` macro expands to without FORMAL. And a print task (``$display``, ``$write``,
+        ``$strobe`` and their radix forms) whose arguments have no side effects.
+        Every other call, including any task that assigns or takes arguments,
+        still makes the process unsupported.
+        """
+        name = call.subroutineName
+        if call.isSystemCall:
+            if name in _PRINT_TASKS and all(_side_effect_free(arg) for arg in call.arguments):
+                return name
+            return None
+        subroutine = call.subroutine
+        if (
+            isinstance(subroutine, ast.SubroutineSymbol)
+            and subroutine.subroutineKind is ast.SubroutineKind.Task
+            # Only a plain, statically bound task: its declared body is what runs. A
+            # class method (virtual dispatch can run a nonempty override), a call
+            # through an object, a DPI import (its body is C code), and an extern,
+            # modport, or other flagged method are refused.
+            and int(subroutine.flags) == 0  # no MethodFlags (the stubs omit MethodFlags.None_)
+            and subroutine.thisVar is None
+            and call.thisClass is None
+            and not list(subroutine.arguments)
+            and not list(call.arguments)
+            and _is_empty(subroutine.body)
+        ):
+            return f"task {name} (empty body)"
+        return None
 
     def _check_call(self, expression: ast.CallExpression) -> None:
         name = expression.subroutineName
