@@ -16,12 +16,49 @@ wheels = [
 ]
 
 [[package]]
+name = "cocotb"
+version = "2.1.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "find-libpython" },
+    { name = "pytest" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/fa/78/10b7acfaeb41741286d34df039c8ff53850601ee4daa6cf58983887e65e3/cocotb-2.1.0.tar.gz", hash = "sha256:db9761f947dedf0f264dc1e7ef632e0f0b1d0eab26a4e6bbd4ca97ee46cb6da4", size = 372215, upload-time = "2026-08-30T19:02:17.2Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/24/9f/196749a35dee83249f26e960bb1470691e654bef06b89753d16a884b1acd/cocotb-2.1.0-cp312-cp312-macosx_10_13_x86_64.whl", hash = "sha256:155261f3338e13e78b361257607585f913ff14bb331de2899c760546eb5a88ff", size = 711764, upload-time = "2026-08-30T19:01:48.342Z" },
+    { url = "https://files.pythonhosted.org/packages/ca/f8/2022b9290370b6898e7b00098e6ac905aa2d2d87a4492d686e52efc96479/cocotb-2.1.0-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:107ad4584db407d279cdd87f10bb5f4bd4b646171883e2bcbf919c9cc49c8aa9", size = 688464, upload-time = "2026-08-30T19:01:49.679Z" },
+    { url = "https://files.pythonhosted.org/packages/45/d0/e53049bf4efbc97b213ae6cddb0c32b3559ea38badb69ea6a8c97e46ca07/cocotb-2.1.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:959eb79c76214162f726fdc52eea75dac0ddc907792343b00aeada40432d4920", size = 4840033, upload-time = "2026-08-30T19:01:51.174Z" },
+    { url = "https://files.pythonhosted.org/packages/4b/34/139b341b7867e129037b2631edb8702fd8b98ae3e1f21713982182b65b01/cocotb-2.1.0-cp312-cp312-win_amd64.whl", hash = "sha256:069364019aacd0e3a299185bf5145aacb599b0576a0b0f2d2c96d9f8bf73b842", size = 659066, upload-time = "2026-08-30T19:01:52.935Z" },
+    { url = "https://files.pythonhosted.org/packages/e8/a9/8b5b2cc94a9505013171e985dbf4f958d92d245041da9dcd721e21707d92/cocotb-2.1.0-cp313-cp313-macosx_10_13_x86_64.whl", hash = "sha256:5e5e0335d0a4e2dee1ab961fd0a0d766514fa6cec7ccc47690fd231816fd0a24", size = 711766, upload-time = "2026-08-30T19:01:54.239Z" },
+    { url = "https://files.pythonhosted.org/packages/b8/b6/d0419d185da37a4e5f4354fefd18df7637daeb54bf5b5cb4cd91736ae7e7/cocotb-2.1.0-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:5043a87f3483404c0e6971ae7690f8d631c5263c864ec7d104160ecda326dd95", size = 688464, upload-time = "2026-08-30T19:01:55.5Z" },
+    { url = "https://files.pythonhosted.org/packages/65/c8/ed93a1d9909ed0d3881c36e2d3cbbf1254e391133b1d6b1055d4477c4dd5/cocotb-2.1.0-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:7307d91f773c2b17191e5fe09dbe24e2b7b6e2927f9e225c3bc1d7f952530eff", size = 4839899, upload-time = "2026-08-30T19:01:57.223Z" },
+    { url = "https://files.pythonhosted.org/packages/f1/5e/70ce05b82ec5659434c914d6840e281a633a045eadb0193be7342ca97b49/cocotb-2.1.0-cp313-cp313-win_amd64.whl", hash = "sha256:c5447f4d3c23781b4b1d95e58a1c4f45f3f35166e2a630d8f6ebf6910c054588", size = 659072, upload-time = "2026-08-30T19:01:58.658Z" },
+    { url = "https://files.pythonhosted.org/packages/0f/a2/eca11049db7fd869bcfbf06a137a2060d65fc1035f2742e552d935675173/cocotb-2.1.0-cp314-cp314-macosx_10_15_x86_64.whl", hash = "sha256:d6cf7c82c0ae9a342784753ad960735a8b7f45a8fc09ddfa6ea3c23b178f23c8", size = 714385, upload-time = "2026-08-30T19:02:00.009Z" },
+    { url = "https://files.pythonhosted.org/packages/03/58/a6d6ffa981c79c7756e5562ebf34cd962c853b2c5280539a75fca4ffadb6/cocotb-2.1.0-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:a91e1ca46c8e34f28e746d4709ef2b8da93f0d54a9fc12586b02ea6aed720d33", size = 688449, upload-time = "2026-08-30T19:02:01.345Z" },
+    { url = "https://files.pythonhosted.org/packages/8c/2e/0ef2fd8c897806369415a8739b717c358eb97fe4581ec8aadea46d3c08ae/cocotb-2.1.0-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:499b4258c1d520d05721d56b7ed340694be7a89a6982cc21a6cf114ef409e664", size = 4839747, upload-time = "2026-08-30T19:02:02.641Z" },
+    { url = "https://files.pythonhosted.org/packages/27/64/a22a64ecd233fab467bf8f5456dd147ca8cf8bcbf8b93d3ef2b5c0f0be0c/cocotb-2.1.0-cp314-cp314-win_amd64.whl", hash = "sha256:6aae61a627987900220a9d174edd80d599314d0225ee4dd7a33b65798cdda5c1", size = 669971, upload-time = "2026-08-30T19:02:04.005Z" },
+    { url = "https://files.pythonhosted.org/packages/e9/5d/8e30b8b65966fc562536239a2bcc2441c4b4124fc7d8f4e50a18ed5e1926/cocotb-2.1.0-cp314-cp314t-macosx_10_15_x86_64.whl", hash = "sha256:69b81d4fa3201059f1431e61eff8571a6b6612b14500699cc27bfa1d4d3c83f8", size = 715017, upload-time = "2026-08-30T19:02:05.252Z" },
+    { url = "https://files.pythonhosted.org/packages/e7/9c/cd68994a36705d5a087bde37c8607bedee7a825746ffcda967ab9f04d96e/cocotb-2.1.0-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:157fff028a3aa0999451ff54b23a14ffabb4a00d1a23adbf17c3057b6fc2a10f", size = 689071, upload-time = "2026-08-30T19:02:06.711Z" },
+    { url = "https://files.pythonhosted.org/packages/75/82/ff6cd4b24ed7401120c78a6e0fa60f91741e8fe94e2ca6f0507f355c7f90/cocotb-2.1.0-cp314-cp314t-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:b4614edd8292826943c605cf71966c718f5b90ea2a4a2a16d1087a2cd05db416", size = 4850591, upload-time = "2026-08-30T19:02:08.117Z" },
+    { url = "https://files.pythonhosted.org/packages/7a/5c/a6c8f68e41b75722570ad1873ecec16f1379ac6c64f7538d21d72b339620/cocotb-2.1.0-cp314-cp314t-win_amd64.whl", hash = "sha256:f670e959a72cb362013c9f2dc581f3737c99bbe5822d54185a0c10354fca16ee", size = 670883, upload-time = "2026-08-30T19:02:09.888Z" },
+]
+
+[[package]]
 name = "colorama"
 version = "0.4.6"
 source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/d8/53/6f443c9a4a8358a93a6792e2acffb9d9d5cb0a5cfd8802644b7b1c9a02e4/colorama-0.4.6.tar.gz", hash = "sha256:08695f5cb7ed6e0531a20572697297273c47b8cae5a63ffc6d6ed5c201be6e44", size = 27697, upload-time = "2022-10-25T02:36:22.414Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/d1/d6/3965ed04c63042e047cb6a3e6ed1a63a35087b6a609aa3a15ed8ac56c221/colorama-0.4.6-py2.py3-none-any.whl", hash = "sha256:4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6", size = 25335, upload-time = "2022-10-25T02:36:20.889Z" },
+]
+
+[[package]]
+name = "find-libpython"
+version = "0.5.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/70/60/951b7ca316ab3ec928ed788de5fcb30b4a0292704e50b872c8edf24c11fe/find_libpython-0.5.1.tar.gz", hash = "sha256:12a0fb39ff8dcc64ad0fd554b1bd142ea4a8c4c18e5da6043a547ce7b25559fe", size = 9402, upload-time = "2026-02-11T03:18:04.844Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/34/1f/1d6079f4f0540aaa368aa20d89d98eda42f081c397a822c547340e32d1e3/find_libpython-0.5.1-py3-none-any.whl", hash = "sha256:723a8cfe6fed255a1f58b53c62ed556fb340ec0d456e9863ebc01a5cc047607d", size = 9201, upload-time = "2026-02-11T03:18:03.263Z" },
 ]
 
 [[package]]
@@ -502,6 +539,30 @@ wheels = [
 ]
 
 [[package]]
+name = "pywellen"
+version = "0.25.7"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/f2/94/53aed1a753bf537049b8fcfe1d93e699bbe6dd9876b4127b0169f3cc1520/pywellen-0.25.7.tar.gz", hash = "sha256:e64152443ab5ad04746e247bac321176e4e1e75312dd0bde02d390b443f94abc", size = 150037, upload-time = "2026-10-13T20:32:39.704Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/9f/86/8c0c9f0ddf8ccfacc0b186ac99dae96d48d4d13b936f0c8c868472ec8fa8/pywellen-0.25.7-cp312-cp312-macosx_10_12_x86_64.whl", hash = "sha256:a099f834ef7b93b181eeff4b46baf8c8b543885e150bfdf4e9cd1db96087f5df", size = 695176, upload-time = "2026-10-13T20:32:35.338Z" },
+    { url = "https://files.pythonhosted.org/packages/e8/96/98e956845ea0e20bf60bd9739c74ffd20d9593abaa2c132fda5d99987c10/pywellen-0.25.7-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:b2e6e5cab826bfbee04ba2989e19c7abbb08bbea391abea8367fbd885755c889", size = 680180, upload-time = "2026-10-13T20:32:28.065Z" },
+    { url = "https://files.pythonhosted.org/packages/c1/c4/181eab76dcfbfa7c59a337df84c2892f5ea245faf4ad1d38bff40b6c7738/pywellen-0.25.7-cp312-cp312-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:3296a1e9da1a079e5add6ee0b627c949cf7f4e35f4cff21223ff08dcb6c2ce8c", size = 6501543, upload-time = "2026-10-13T20:31:51.836Z" },
+    { url = "https://files.pythonhosted.org/packages/d9/ac/1ff4e4d51b39e5167576459681afae83557eeb22408f8e7beb1b4ac62d11/pywellen-0.25.7-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:967658f10ebc938952c7ac914af617bd74ceed3759cf787ba43b3537c89363d8", size = 7349676, upload-time = "2026-10-13T20:32:08.547Z" },
+    { url = "https://files.pythonhosted.org/packages/63/a3/9ddcd4ad8ba777771239f3e03e8f6761211ba964e3634af79ac9fc504658/pywellen-0.25.7-cp313-cp313-macosx_10_12_x86_64.whl", hash = "sha256:0b38b295502c5fdc524cb3af1afc1d35c1e3b78b89ab46d21cbeb88092f8bf13", size = 694538, upload-time = "2026-10-13T20:32:36.896Z" },
+    { url = "https://files.pythonhosted.org/packages/53/1c/e2a852d0c17802d83ab876cc7af531a127a190b8b6d77e8d5bfd20c4f12c/pywellen-0.25.7-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:092f33cf4374642cb110b243566d1a6caa8e2779857f57a39da3681057eb9c70", size = 679908, upload-time = "2026-10-13T20:32:29.457Z" },
+    { url = "https://files.pythonhosted.org/packages/95/15/1967014af3b677766d36218bf00422220b8180bc36ee8ea677b349479673/pywellen-0.25.7-cp313-cp313-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:e3d758ae4f812a5a247e5c4f42dd637974d5d24468f30a3df8812ad42173736a", size = 6492164, upload-time = "2026-10-13T20:31:54.377Z" },
+    { url = "https://files.pythonhosted.org/packages/9b/ff/8c34a84ebc775254882e816479828919ceef3e3c61b5e1a3d5fed27deabf/pywellen-0.25.7-cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:f03d03aec64a5f14ee6a5fe70b5c45d27e1274de20e97b3ed7987ac297d338a7", size = 7339326, upload-time = "2026-10-13T20:32:10.922Z" },
+    { url = "https://files.pythonhosted.org/packages/5c/90/a95bd50aa926ee192596045ffb4e5c5a3d80fb2120eafff190b8f4e11f8c/pywellen-0.25.7-cp314-cp314-macosx_10_12_x86_64.whl", hash = "sha256:1eed1f8e8f3222ca0f1cdc45bffd2eb0ca243d6b963b7db79c8f8ef2986e5c56", size = 695257, upload-time = "2026-10-13T20:32:38.369Z" },
+    { url = "https://files.pythonhosted.org/packages/88/f4/5399cdfaaf076085010e25a011ed33db2f4f3cd9b04ba21f0c85d2517837/pywellen-0.25.7-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:8c552cacf7d00c2aef89b32a65b32766cd0157ea5ab55a0422cfe312287d3569", size = 680298, upload-time = "2026-10-13T20:32:30.87Z" },
+    { url = "https://files.pythonhosted.org/packages/80/87/0bb67c206cb4a720b8741176188f4448464d44b204dd837adb643e138905/pywellen-0.25.7-cp314-cp314-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:7ba548f41e0a54ff71e716b7a49442917fb6f2bc9e3bdeb6f1edeec4bf36d2b8", size = 6490059, upload-time = "2026-10-13T20:31:56.373Z" },
+    { url = "https://files.pythonhosted.org/packages/2c/c8/cbef32e5a4edd5d6b7ea3ddbe067eb1a1ec3146c64e87e2a3e49e7a67b46/pywellen-0.25.7-cp314-cp314-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:7a1ee1295e1d9c5397d169f3eeaf163d94bc296cdc2669d0bf681af250ff0a20", size = 7322742, upload-time = "2026-10-13T20:32:13.042Z" },
+    { url = "https://files.pythonhosted.org/packages/4f/e2/8f653331d8f1b7ce84d6ce31c570f93fa023692823f81122a7875fb75ddf/pywellen-0.25.7-cp314-cp314t-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:700ba6fadf4e55a3cc08df2a5c828fa8b62d87ec1a829610736fb16c3f808a58", size = 6494658, upload-time = "2026-10-13T20:31:58.294Z" },
+    { url = "https://files.pythonhosted.org/packages/7c/5a/077821d50ef1515f7003cbdf0bf8828d96efd0cb2d9331c3cbcde4980283/pywellen-0.25.7-cp314-cp314t-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:f91f3d70cc3cc526673c00c133576c4945dc9d6cbf8d929cfb64de62f36f9638", size = 7355604, upload-time = "2026-10-13T20:32:14.946Z" },
+    { url = "https://files.pythonhosted.org/packages/2f/9b/dd612a827aa34fb30e57ca6d5ae320bf1ea011e804112df26b2f8e49187b/pywellen-0.25.7-cp315-cp315-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:c563ead7900ec007c699732b44b588013d130da166e2816716b90517f5631ca1", size = 7322270, upload-time = "2026-10-13T20:32:17.004Z" },
+    { url = "https://files.pythonhosted.org/packages/17/cb/306e0d3959c5276434f449e51691457d8c307025110043262ad0057158ec/pywellen-0.25.7-cp315-cp315t-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:e5f07127531decfc778f50483b65cd013a44d15e4328c74f9b7043140167e2f2", size = 7358205, upload-time = "2026-10-13T20:32:19.221Z" },
+]
+
+[[package]]
 name = "pyyaml"
 version = "6.0.4"
 source = { registry = "https://pypi.org/simple" }
@@ -614,6 +675,17 @@ dependencies = [
     { name = "pyyaml" },
 ]
 
+[package.optional-dependencies]
+cocotb = [
+    { name = "cocotb" },
+    { name = "pytest" },
+]
+cocotb-test = [
+    { name = "cocotb" },
+    { name = "pytest" },
+    { name = "pywellen" },
+]
+
 [package.dev-dependencies]
 dev = [
     { name = "hypothesis" },
@@ -624,10 +696,16 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "cocotb", marker = "extra == 'cocotb'", specifier = ">=1.9,<3" },
+    { name = "cocotb", marker = "extra == 'cocotb-test'", specifier = ">=2.1,<3" },
     { name = "pydantic", specifier = ">=2,<3" },
     { name = "pyslang", specifier = ">=12,<13" },
+    { name = "pytest", marker = "extra == 'cocotb'", specifier = ">=8,<10" },
+    { name = "pytest", marker = "extra == 'cocotb-test'", specifier = ">=8,<10" },
+    { name = "pywellen", marker = "extra == 'cocotb-test'", specifier = ">=0.25,<1" },
     { name = "pyyaml", specifier = ">=6,<7" },
 ]
+provides-extras = ["cocotb", "cocotb-test"]
 
 [package.metadata.requires-dev]
 dev = [
