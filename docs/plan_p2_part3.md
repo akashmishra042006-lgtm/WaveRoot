@@ -224,6 +224,15 @@ with no testbench edits; report each bug's rank with denominators and errored
 runs kept. Then the cold five-minute onboarding test by someone who did not
 build it.
 
+End-to-end part done: `benchmarks/picorv32/e2e.py` and `tests/test_p2_e2e.py`
+(integration; asserts behaviour, never ranks). Single run, December 6, 2026,
+reported as found: detected 3/3, captured 3/3, resolved 2/3, analyzed 2/3,
+top-1 0/3, top-3 0/3, run errors 0/3. Bugs 1 and 3 are resolved at
+`mem_axi_wdata` and analyzed but not ranked (B-06, #67). Bug 2's protocol
+failure has no context (spec 17.3) and is refused as invalid input, so the
+Phase 2 path cannot reach the bug the golden-based measurement ranks first.
+Onboarding check still open (needs a person who did not build it).
+
 ### P3-06 Rich output (optional, shared PR)
 Only after P3-01's text output is agreed; must keep `--color never`, `NO_COLOR`
 and identical `--json`.

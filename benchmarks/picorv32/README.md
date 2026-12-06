@@ -120,3 +120,38 @@ clocked-process drivers it does not model (`reg_op2`, `latched_branch`,
 `latched_store`, `reg_out`, `mem_do_*`, `mem_wordsize`, `trap`): blocking
 assignments in clocked processes, Track B ticket B-06 (#67). The node limit is
 therefore not the blocker; B-06 is.
+
+## Phase 2 end to end (`e2e.py`, P3-05)
+
+```bash
+uv run --with cocotb==1.9.2 python benchmarks/picorv32/e2e.py --out DIR
+```
+
+Every bug goes through the Phase 2 path with no golden: `run.py --waveroot`
+runs the unchanged testbench and captures its failures with the cocotb hook,
+each capture is explained with `waveroot explain --anchor` (patched RTL, the
+trace scope the run detected), and only then the grader is read. Every bug is
+a row and every count is over all bugs, errored runs included.
+`tests/test_p2_e2e.py` runs it in CI and asserts the pipeline's behaviour,
+never the ranks.
+
+Single run, December 6, 2026, on `main` at `cdd52a1` (Verilator 5.020, cocotb
+1.9.2), reported as found:
+
+| Bug | Captures | `explain --anchor` | Mutated line |
+| --- | --- | --- | --- |
+| `bug_01_branch_bgeu_signed` | 1, monitor evidence with context | resolved to `mem_axi_wdata` @ 6,820,000 ps; 10 suspects, truncated | not ranked |
+| `bug_02_axi_wvalid_held` | 2, plain (protocol check) | refused: no context (exit 2) | not analyzed |
+| `bug_03_alu_slt_unsigned` | 1, monitor evidence with context | resolved to `mem_axi_wdata` @ 5,370,000 ps; 10 suspects, truncated | not ranked |
+
+Counts: detected 3/3, captured 3/3, resolved 2/3, analyzed 2/3, top-1 0/3,
+top-3 0/3, run errors 0/3.
+
+- Bugs 1 and 3 are not ranked for the same reason as in the golden-based
+  measurement above: the slice stops at clocked-process drivers with blocking
+  assignments (B-06, #67) before the ALU compare.
+- Bug 2, rank 1 in the golden-based measurement, is not reachable on this
+  path: the testbench's protocol monitor raises a plain failure, and spec 17.3
+  excludes protocol-history checks from monitor evidence, so there is no
+  context to resolve it with. `explain --anchor` refuses it as invalid input
+  rather than guessing. A log or protocol anchor resolver would be needed.
