@@ -167,10 +167,9 @@ Coverage:
   cycle 1), and Track B's `analyze_failure` returns a FAIL report with
   suspects.
 
-**Not done:** `waveroot explain --anchor` (Track C) does not call the resolver
-yet. When it does, it must link the evidence path and digest from its report
-(§17.3 obligation 4). PicoRV32 does not emit envelopes, so no PicoRV32 or
-five-minute onboarding claim is made.
+`waveroot explain --anchor` now calls this resolver (see
+`docs/plan_p2_part3.md`, P3-04). PicoRV32 does not emit envelopes, so no
+PicoRV32 or five-minute onboarding claim is made.
 
 Real Icarus tests under cocotb 1.9 and 2.1 now exercise parent-written context
 replay after snapshotting, and record an earlier monitor sample and later edge.
@@ -232,10 +231,12 @@ file. No unique trace means evidence is retained and analysis is skipped.
 
 ## Integration seam and limits
 
-Dispatch invokes `waveroot explain --anchor <json> [--rtl <path>]` as an argv
-list, without a shell. Dev 3 owns that command and Dev 2 owns anchor resolution.
-They are absent on this base; a CLI error is visible and never reported as
-successful diagnosis. No clock, phase, reset epoch, expected width, or edge is
+Dispatch invokes `waveroot explain --anchor <json> [--rtl <path>]
+[--trace-scope <scope>] [--top <module>]` as an argv list, without a shell.
+Pass the trace scope and top with `waveroot_watch(..., trace_scope=, top=)`,
+`watch_runner`, or `--waveroot-trace-scope`/`--waveroot-top`. Without them,
+`explain` resolves the failure but runs no causal analysis. A CLI error is
+visible and is never reported as a successful diagnosis. No clock, phase, reset epoch, expected width, or edge is
 inferred by this plugin. In particular, raw capture cannot resolve pre-NBA vs
 post-NBA semantics. The resolver must supply and validate that context.
 
