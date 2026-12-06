@@ -682,7 +682,7 @@ name was `TOP`. A reset change at a clock edge remains ambiguous under schema
 1, even when a testbench commonly drives that way. Retain an inconclusive
 result rather than infer simulator phases from waveform record order.
 
-### 17.3 Monitor equality evidence proposal (decided December 3 by stand-in review; see §17.5)
+### 17.3 Monitor equality evidence proposal (decided December 3 by stand-in review; confirmed by Dev 2 December 6; see §17.5)
 
 The PicoRV32 monitor exposes three distinct times: it reads bus values, records
 a later rising handshake edge, and eventually raises a Python failure. Its
@@ -794,7 +794,7 @@ calls; they do not prove that the caller awaited the correct trigger. A full
 monitor resolver and CLI adoption remain required before claiming automatic
 monitor-to-analysis coverage.
 
-### 17.5 Monitor resolver and transport decision (December 3; stand-in review)
+### 17.5 Monitor resolver and transport decision (December 3; stand-in review; Dev 2 confirmed December 6)
 
 Dev 2's and Dev 3's §17.3 reviews were done by two independent AI reviewers at
 Dev 1's request, not by Akash or Neil. Each seat ruled separately; Dev 1
@@ -805,6 +805,12 @@ accepted §17.3 as decided provided the stand-in review is disclosed. Dev 1 took
 the second option, since both seats have now reviewed, and records the
 disclosure here. Akash and Neil may reopen any ruling. Until then, these
 rulings bind the implementation.
+
+**Confirmation.** On December 6, Neil (Dev 2) reviewed these rulings himself
+and accepted all ten without reopening any. That includes the three points
+where the Dev 2 seat lost: items 2 and 9, and the status above (comment on
+#61). Akash's (Dev 3) own confirmation is pending; until he gives it, the Dev 3
+seat rests on the stand-in review.
 
 1. **API.** `MonitorAnchorResolver(context, evidence)` conforms to the existing
    `AnchorResolver.resolve(event, wave)`. It refuses unless `event` equals
