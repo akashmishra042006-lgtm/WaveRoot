@@ -29,6 +29,7 @@ from src.contracts import (
     WaveformProvider,
 )
 from src.hooks.cocotb_plugin.capture import in_simulator
+from src.hooks.cocotb_resolver import _check_root
 from src.waveform import observation_at_edge
 
 
@@ -89,6 +90,9 @@ class MonitorContext(ContractModel):
     reset_active: Literal["0", "1"]
     sample_phase: SamplingPhase
     edge_phase: SamplingPhase
+    # Track A's explicit unnamed-root name, recorded with the paths it qualifies
+    # (spec §17.5 item 9); replay loads the trace with it. Never implicit.
+    unnamed_root: Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_$]*$")] | None = None
 
     @model_validator(mode="after")
     def _check_context(self) -> Self:
@@ -96,6 +100,7 @@ class MonitorContext(ContractModel):
             raise ValueError("the checked signal must differ from the clock and reset")
         if self.clock_path == self.reset_path:
             raise ValueError("clock and reset paths must differ")
+        _check_root(self.unnamed_root, self.signal_path, self.clock_path, self.reset_path)
         return self
 
 
