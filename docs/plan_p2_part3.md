@@ -211,6 +211,13 @@ Track B through the existing bounded causal step (`src/app/bounded.py`). Exit 2
 when no runtime failure is found or the log shows a compile/elaboration error
 (never analyze a stale waveform), exit 3 when the waveform and RTL disagree.
 
+Done for `--anchor` (Dev 1's resolver, #63/#66/#71): Track B now runs in a
+child process through `src/app/bounded.py`, killed on `--causal-timeout`
+(default 120 s, as for `analyze`) or Ctrl-C. A timeout keeps the failure,
+unlocalized, with `CAUSAL_TIMEOUT` (exit 1); a cancel reports no verdict
+(`error`/`CANCELLED`, exit 2). The child reloads the capture's waveform with
+the same unnamed-root mapping. Tests: `tests/track_c/test_explain_anchor_bounded.py`.
+
 ### P3-05 End-to-end test and onboarding check (after parts 1 and 2)
 `tests/test_p2_e2e.py`: all three PicoRV32 bugs through `pytest --waveroot`
 with no testbench edits; report each bug's rank with denominators and errored

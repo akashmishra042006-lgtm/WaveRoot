@@ -15,6 +15,12 @@ Results map onto spec §8.4:
 | A source this command cannot resolve | ``unsupported`` |
 | A resolver refusal | ``inconclusive``, with the refusal code |
 | A resolved failure | ``fail``, followed by Track B's report when the RTL sources and trace scope are given |
+| Track B over its time limit | ``fail``, unlocalized, with ``CAUSAL_TIMEOUT`` (the verdict is unaffected) |
+| A cancel (Ctrl-C) | ``error`` with ``CANCELLED``; no verdict is reported |
+
+Track B runs in a child process (``src.app.bounded``) that is killed on the
+time limit or a cancel, as for ``waveroot analyze --causal-timeout``. The child
+reloads the capture's waveform with the same unnamed-root mapping.
 
 The evidence path and SHA-256 always accompany the result, so the report
 stays linked to the evidence it came from (spec §17.3 obligation 4).
@@ -25,13 +31,19 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import threading
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+
+from src.app.adapters import AdapterError, AdapterKind, CausalContext
+from src.app.runner import RunRecord, RunStatus
 
 from src.contracts import (
     AnalysisStatus,
     AnchorResolver,
     AnchorSource,
+    CausalReport,
     ContractError,
     FailureAnchor,
     MonitorFailureEvidence,
@@ -40,6 +52,7 @@ from src.contracts import (
 )
 
 RTL_SUFFIXES = (".sv", ".v")
+DESIGN_ERROR = "the design could not be analyzed: "
 
 
 class AnchorInputError(Exception):
@@ -100,6 +113,10 @@ class AnalysisInputs:
     top: str | None = None
     # Track A's explicit name for an unnamed root scope (e.g. older Verilator's).
     unnamed_root: str | None = None
+    # Wall-clock limit for Track B in a killable child process; None runs it in-process, unbounded.
+    causal_timeout_s: float | None = None
+    # Set by the caller (Ctrl-C) to stop the analysis; nothing it computed is used.
+    cancel: threading.Event | None = None
 
 
 def _sha(path: Path) -> str | None:
@@ -154,11 +171,14 @@ def _read_evidence(
 
 
 def _load_wave(event: RawFailureEvent, unnamed_root: str | None = None) -> WaveformProvider:
-    from src.waveform.fst import load_trace
-
     if not event.waveform_path:
         raise AnchorInputError("the capture names no current-run waveform")
-    wave = Path(event.waveform_path)
+    return _load_wave_path(Path(event.waveform_path), unnamed_root)
+
+
+def _load_wave_path(wave: Path, unnamed_root: str | None) -> WaveformProvider:
+    from src.waveform.fst import load_trace
+
     if not wave.is_file():
         raise AnchorInputError(f"waveform {wave} does not exist")
     try:
@@ -172,6 +192,45 @@ def _load_wave(event: RawFailureEvent, unnamed_root: str | None = None) -> Wavef
                 "in the capture's context, or pass --unnamed-root (e.g. TOP)"
             )
         raise AnchorInputError(f"cannot load waveform {wave}: {error}{hint}") from None
+
+
+class AnchorCausal:
+    """Track B over a captured failure's own waveform, as a ``CausalAdapter``.
+
+    Picklable (paths and strings only), so ``analyze_bounded`` can run it in a
+    child process; the child reloads the trace with the same unnamed-root
+    mapping the resolver used. The run record is not consulted.
+    """
+
+    name = "track_b_causal"
+    kind: AdapterKind = "analysis"
+
+    def __init__(self, waveform_path: str, unnamed_root: str | None, trace_scope: str, top: str | None) -> None:
+        self.waveform_path = waveform_path
+        self.unnamed_root = unnamed_root
+        self.trace_scope = trace_scope
+        self.top = top
+
+    def analyze(
+        self, failure: FailureAnchor, run: RunRecord, sources: Sequence[Path], context: CausalContext,
+    ) -> CausalReport:
+        from src.causal import DesignError, SliceOptions, analyze_failure
+
+        try:
+            wave = _load_wave_path(Path(self.waveform_path), self.unnamed_root)
+        except AnchorInputError as error:
+            raise AdapterError(str(error)) from None
+        try:
+            return analyze_failure(
+                failure, wave, list(sources), root=context.root, top=self.top,
+                options=SliceOptions(
+                    trace_scope=self.trace_scope,
+                    reset_path=context.reset_path,
+                    reset_active=context.reset_active,
+                ),
+            )
+        except DesignError as error:
+            raise AdapterError(f"{DESIGN_ERROR}{error}") from None
 
 
 def _refusal(error: ContractError) -> tuple[AnalysisStatus, str, str]:
@@ -278,36 +337,44 @@ def resolve_anchor(path: Path, inputs: AnalysisInputs) -> AnchorOutcome:
                 "Causal analysis not run: pass --rtl and --trace-scope to localize the failure.",
             ),
         )
-    from src.causal import DesignError, SliceOptions, analyze_failure
+    from src.app.bounded import CausalCancelled, CausalTimeout, analyze_bounded
 
     files, root = rtl_sources(inputs.rtl)
+    adapter = AnchorCausal(event.waveform_path, unnamed_root, inputs.trace_scope, inputs.top)
+    run = RunRecord(RunStatus.OK, None, "captured failure (explain --anchor)", trace=Path(event.waveform_path))
+    causal_context = CausalContext(
+        case_id=event.test_name,
+        root=inputs.rtl_root.resolve() if inputs.rtl_root else root,
+        top=inputs.top,
+        dut_instance=None,
+        reset_path=reset_path,
+        reset_active=reset_active,
+    )
     try:
-        report = analyze_failure(
-            failure,
-            wave,
-            list(files),
-            root=inputs.rtl_root.resolve() if inputs.rtl_root else root,
-            top=inputs.top,
-            options=SliceOptions(
-                trace_scope=inputs.trace_scope,
-                reset_path=reset_path,
-                reset_active=reset_active,
-            ),
-        )
-    except DesignError as error:
-        return AnchorOutcome(
-            AnalysisStatus.FAIL,
-            evidence,
-            failure,
-            None,
-            (("CAUSAL_DESIGN_ERROR", str(error)),),
-            notes,
-        )
+        if inputs.cancel is not None and inputs.cancel.is_set():
+            raise CausalCancelled("cancelled before causal analysis")
+        if inputs.causal_timeout_s is None:
+            report = adapter.analyze(failure, run, files, causal_context)
+        else:
+            report = analyze_bounded(
+                adapter, failure, run, files, causal_context,
+                timeout_s=inputs.causal_timeout_s, cancel=inputs.cancel,
+            )
+    except CausalCancelled as error:
+        return AnchorOutcome(AnalysisStatus.ERROR, evidence, None, None, (("CANCELLED", str(error)),))
+    except CausalTimeout as error:
+        message = f"{error}; the failure is unlocalized and the verdict is unaffected"
+        return AnchorOutcome(AnalysisStatus.FAIL, evidence, failure, None, (("CAUSAL_TIMEOUT", message),), notes)
+    except AdapterError as error:
+        text = str(error)
+        code = "CAUSAL_DESIGN_ERROR" if text.startswith(DESIGN_ERROR) else "CAUSAL_FAILED"
+        return AnchorOutcome(AnalysisStatus.FAIL, evidence, failure, None, ((code, text.removeprefix(DESIGN_ERROR)),), notes)
     return AnchorOutcome(report.status, evidence, failure, report, (), notes)
 
 
 __all__ = [
     "AnalysisInputs",
+    "AnchorCausal",
     "AnchorInputError",
     "AnchorOutcome",
     "Evidence",

@@ -16,6 +16,8 @@ exits 1 and CI keeps treating it as a failure.
 
 from __future__ import annotations
 
+import dataclasses
+
 import hashlib
 import json
 import os
@@ -435,7 +437,7 @@ def run(
         if anchor is not None:
             inputs = analysis or AnalysisInputs()
             if rtl_root is not None:
-                inputs = AnalysisInputs(inputs.rtl, rtl_root, inputs.trace_scope, inputs.top, inputs.unnamed_root)
+                inputs = dataclasses.replace(inputs, rtl_root=rtl_root)
             result = load_anchor(anchor, inputs)
         else:
             assert record is not None
