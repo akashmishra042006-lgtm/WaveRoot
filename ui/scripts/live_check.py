@@ -94,9 +94,9 @@ def main() -> int:
             expect(page.get_by_test_id("run-title")).to_be_visible(timeout=240000)
             expect(page.get_by_test_id("run-state")).to_contain_text("finished")
             expect(page.get_by_test_id("failure-signal")).to_have_text("TOP.tb.dut.full")
-            expect(page.get_by_test_id("failure-time")).to_contain_text("55000")
+            expect(page.get_by_test_id("failure-time")).to_have_text("55,000 ps")
             expect(page.get_by_test_id("real-badge")).to_be_visible()
-            print("live run: fail at TOP.tb.dut.full, 55000 ps")
+            print("live run: fail at TOP.tb.dut.full, 55,000 ps")
 
             # Track B's real report: ranked suspects, and the source behind the
             # first one served by the API and hash-verified in the browser.

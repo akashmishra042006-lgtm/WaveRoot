@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import mockFifo from "../../../tests/fixtures/mock_fifo_failure.json";
 import { loadDocument, parseTime, ValidationError } from "../model/validate";
-import { formatValue, toHex } from "../model/values";
+import { formatTime, formatValue, toHex } from "../model/values";
 import { segments, timeToX, valueAt, xToTime } from "../model/waveform";
 import { initialSelection, reduce } from "../state/selection";
 
@@ -30,6 +30,15 @@ describe("timestamps", () => {
   it("accepts canonical decimals exactly, including above 2^53", () => {
     expect(parseTime("9007199254740993", "t")).toBe(9007199254740993n);
     expect(parseTime(55000, "t")).toBe(55000n);
+  });
+
+  it("formats exact picoseconds with thousands separators, never through a float", () => {
+    expect(formatTime(0n)).toBe("0 ps");
+    expect(formatTime(999n)).toBe("999 ps");
+    expect(formatTime(1000n)).toBe("1,000 ps");
+    expect(formatTime(55000n)).toBe("55,000 ps");
+    expect(formatTime(85350000n)).toBe("85,350,000 ps");
+    expect(formatTime(9007199254740993n)).toBe("9,007,199,254,740,993 ps"); // above 2^53, exact
   });
 
   it.each([["007"], ["-1"], ["1e3"], ["1.0"], [1.5], [2 ** 60], [true], ["9".repeat(40)]])("rejects %s", (v) => {

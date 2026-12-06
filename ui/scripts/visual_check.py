@@ -179,10 +179,10 @@ def main(out: Path) -> int:
                 assert page.locator('.react-flow__node[data-id="wptr.c2.settled"]').count() == 0
                 page.locator('.react-flow__node[data-id="wptr.c3.before"]').click()
                 page.locator('.react-flow__node[data-id="wptr.c2.settled"]').click()
-                assert page.get_by_test_id("cursor-time").inner_text() == "45000 ps"
+                assert page.get_by_test_id("cursor-time").inner_text() == "45,000 ps"
                 assert "35-40" in page.get_by_test_id("source-location").inner_text()
                 assert "selected" in page.locator('canvas[data-signal="tb.dut.wptr"]').get_attribute("class")
-                assert page.get_by_test_id("failure-marker-time").inner_text() == "55000 ps"
+                assert page.get_by_test_id("failure-marker-time").inner_text() == "55,000 ps"
             page.get_by_test_id("suspect-s1").click()
             page.wait_for_timeout(150)
             if width > 700:
