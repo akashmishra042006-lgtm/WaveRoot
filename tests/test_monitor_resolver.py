@@ -405,3 +405,12 @@ def test_runner_rejects_duplicate_monitor_contexts(tmp_path: Path) -> None:
             runs=[],
             monitor_contexts=(context(), context()),
         )
+
+
+def test_context_unnamed_root_must_qualify_every_declared_path() -> None:
+    assert context().unnamed_root is None  # never applied implicitly
+    mapped = context(signal_path="TOP.top.q", clock_path="TOP.top.clk", reset_path="TOP.top.rst_n",
+                     unnamed_root="TOP")
+    assert mapped.unnamed_root == "TOP"
+    with pytest.raises(ValidationError, match="must start with 'TOP.'"):
+        context(unnamed_root="TOP")
