@@ -122,21 +122,25 @@ to `picorv32_axi.mem_axi_wdata`, epoch 0, cycle 532, expected `…0000`, actual
 `test_waveroot_monitor_evidence_is_explained` (bugs 1 and 3) and
 `test_waveroot_monitor_evidence_only_for_data_checks`.
 
-**Localization finding (Track B, reported as found).** With these anchors,
-the mutated lines (1260, 1262) are not among the suspects. This is true even
-with #60 merged locally, with `max_nodes=50000`, `max_suspects=None`, and 3, 8
-or unbounded cycles back. Two things stop the slice:
+**Localization finding (Track B; corrected by Neil on #67).** With these
+anchors, the mutated lines (1260, 1262) are not among the suspects. This holds
+even with #60 merged and generous limits (`max_nodes=50000`,
+`max_suspects=None`, and 3, 8 or unbounded cycles back).
 
-1. The ALU is generate block `genblk3` (`picorv32.v:1238`). Track B does not
-   traverse it (`UNSUPPORTED_SCOPE`), so `alu_lts`, `alu_ltu` and the mutated
-   lines are never reached.
-2. Several core registers are driven by blocking assignments in clocked
-   processes. These include `reg_op2`, `mem_do_wdata` and `mem_wordsize`
-   (`UNSUPPORTED_DRIVER: intra-process ordering is not reconstructed yet`).
+The lines are **not** inside generate block `genblk3`, which spans lines
+1229–1247. They are in the `always @*` at line 1249 that computes `alu_out_0`,
+and Track B already models that block. The `UNSUPPORTED_SCOPE genblk3`
+diagnostic is a design-wide caveat that is repeated in every report
+(`_GLOBAL_CAVEATS`); it is not a stop the slice reached.
 
-Ranking bugs 1 and 3 therefore needs Track B support for generate blocks, and
-probably for that blocking-assignment ordering. #60 alone is not enough. The
-monitor path itself (capture → resolve → anchor → report) is complete.
+The slice actually stops at registers driven by blocking assignments in
+clocked processes (B-06: `UNSUPPORTED_DRIVER … intra-process ordering is not
+reconstructed yet`). Every path from the memory port back to `alu_out_0`
+crosses one of them: `alu_out_q`, `reg_out`, `reg_op1`/`reg_op2`,
+`latched_branch`, `reg_pc`, and others. Ranking bugs 1 and 3 needs B-06
+(issue #67). Constant-condition generate traversal would later extend the
+slice into `alu_lts`/`alu_ltu`, but isn't required. The monitor path itself
+(capture → resolve → anchor → report) is complete.
 
 ### P3-02 PicoRV32 harness (done)
 `benchmarks/picorv32/` (see its README): `picorv32.v` vendored unchanged at
