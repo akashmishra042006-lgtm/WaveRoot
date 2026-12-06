@@ -191,7 +191,7 @@ export function RunPanel({ client, pollMs = 300, onResult, compact = false }: Pr
           <label className="select"><span>Variant</span>
             <select value={variant} disabled={active || submitting} data-testid="run-variant"
               onChange={(e) => setVariant(e.target.value as "correct" | "mutant")}>
-              <option value="mutant">mutant</option><option value="correct">correct</option>
+              <option value="mutant">mutant (injected bug)</option><option value="correct">correct (original design)</option>
             </select>
           </label>
           <label className="select"><span>Schedule</span>

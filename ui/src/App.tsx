@@ -4,6 +4,7 @@ import { ApiClient, apiBaseFromLocation } from "./api/client";
 import { Graph } from "./components/Graph";
 import { RunPanel } from "./components/RunPanel";
 import { HOSTED_BUILD, REPO_URL } from "./hosted";
+import { CopyButton } from "./components/common";
 import { FailureStrip, Header, OutcomePanel, Unlocalized } from "./components/Summary";
 import { Waveform } from "./components/Waveform";
 import { useMediaQuery } from "./components/common";
@@ -61,6 +62,39 @@ const TABS = [
 ] as const;
 type TabId = (typeof TABS)[number]["id"];
 
+const HOWTO_KEY = "waveroot.howto.dismissed";
+
+/** Browser storage may be unavailable (private windows, blocked site data). */
+function readFlag(key: string): boolean {
+  try { return window.localStorage.getItem(key) === "1"; } catch { return false; }
+}
+function writeFlag(key: string): void {
+  try { window.localStorage.setItem(key, "1"); } catch { /* the strip just reappears next time */ }
+}
+
+function HowToRead({ onDismiss }: { onDismiss: () => void }) {
+  return (
+    <section className="howto" aria-label="How to read this report" data-testid="howto">
+      <strong>How to read this:</strong>
+      <ol>
+        <li><b>First failure</b>: where and exactly when the run first disagreed with the expected values.</li>
+        <li><b>Ranked suspects</b>: lines that could have caused it, most likely first (evidence, not proof).</li>
+        <li><b>Source, waveform, graph</b>: the evidence for the selected suspect.</li>
+      </ol>
+      <span className="howto-note"><i>Mutant</i>: a design with an injected bug; <i>correct</i>: the original.</span>
+      <button type="button" onClick={onDismiss} data-testid="howto-dismiss">Got it</button>
+    </section>
+  );
+}
+
+const RUN_STEPS: readonly { title: string; command: string }[] = [
+  { title: "Get the code", command: "git clone https://github.com/akashmishra042006-lgtm/WaveRoot.git && cd WaveRoot" },
+  { title: "Install the simulators and dependencies (Ubuntu; macOS: brew install verilator icarus-verilog)",
+    command: "sudo apt-get install -y verilator iverilog && uv sync --locked && npm --prefix ui ci" },
+  { title: "Start the service, then open the link it prints (UI: npm --prefix ui run dev in a second terminal)",
+    command: "uv run waveroot serve --dev" },
+];
+
 export function App({ client, hosted = HOSTED_BUILD }: { client?: ApiClient; hosted?: boolean } = {}) {
   const api = useMemo(
     () => client ?? new ApiClient(apiBaseFromLocation(typeof window === "undefined" ? "" : window.location.search)),
@@ -69,6 +103,7 @@ export function App({ client, hosted = HOSTED_BUILD }: { client?: ApiClient; hos
   const [state, dispatch] = useReducer(appReducer, { doc: null, sel: initialSelection(null), view: { kind: "empty" } });
   const [sources, setSources] = useState<SourceText[]>([]);
   const [notice, setNotice] = useState("");
+  const [howtoDismissed, setHowtoDismissed] = useState(() => readFlag(HOWTO_KEY));
   const [tab, setTab] = useState<TabId>("suspects");
   const narrow = useMediaQuery("(max-width: 700px)");
   const fileInput = useRef<HTMLInputElement>(null);
@@ -214,6 +249,17 @@ export function App({ client, hosted = HOSTED_BUILD }: { client?: ApiClient; hos
                 Open the FIFO example
               </button>{" "}
               <button type="button" onClick={() => fileInput.current?.click()}>Open your own report.json…</button>
+              <details className="run-yourself" data-testid="run-yourself">
+                <summary>Run it yourself, in three steps</summary>
+                <ol>
+                  {RUN_STEPS.map((step) => (
+                    <li key={step.command}>
+                      {step.title}
+                      <div className="command"><code>{step.command}</code> <CopyButton text={step.command} label="command" onResult={setNotice} /></div>
+                    </li>
+                  ))}
+                </ol>
+              </details>
             </section>
           )
         ) : (
@@ -246,6 +292,9 @@ export function App({ client, hosted = HOSTED_BUILD }: { client?: ApiClient; hos
               <p className="fixture-note" data-testid="fixture-note">
                 Sample data: {doc.fixtureNote}
               </p>
+            )}
+            {!howtoDismissed && (
+              <HowToRead onDismiss={() => { writeFlag(HOWTO_KEY); setHowtoDismissed(true); }} />
             )}
             <FailureStrip doc={doc} radix={sel.radix} dispatch={dispatch} />
             <OutcomePanel doc={doc} />

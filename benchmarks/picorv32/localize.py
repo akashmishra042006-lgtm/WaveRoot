@@ -15,10 +15,20 @@ per bug). For each bug:
 This is a measurement, not the Phase 2 path: Phase 2 replaces the golden with
 anchors from the cocotb hook (part 1) and simulator logs (part 2).
 
-cocotb's Verilator main writes an unnamed root scope (``$scope module  $end``),
-which Track A rejects by default. The script asks Track A to map it explicitly
-(``unnamed_root="TOP"``, #53) and reports the mapping Track A records; the
-trace file itself is not edited.
+The core's trace scope depends on the Verilator version, and the script
+accepts exactly two known layouts:
+
+- **Older Verilator** (5.020, as in CI) writes an unnamed root scope
+  (``$scope module  $end``), which Track A rejects by default. The script asks
+  Track A to map it explicitly (``unnamed_root="TOP"``, #53), so the core is
+  ``TOP.picorv32_axi``.
+- **Newer Verilator** (5.054) writes no root wrapper. The ports sit under
+  ``$rootio`` and the core is the top-level scope ``picorv32_axi``.
+
+The script checks which layout each trace uses, refuses a trace that matches
+neither or both, and requires every bug trace to use the clean trace's scope.
+It reports the layout and Track A's recorded mapping. The trace file itself is
+never edited.
 """
 
 from __future__ import annotations
@@ -48,12 +58,12 @@ from src.waveform import VcdWaveformProvider, parse_vcd  # noqa: E402
 from src.waveform.options import WaveformOptions, run_comparison  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
-SCOPE = "TOP.picorv32_axi"
-CLOCK, RESET = f"{SCOPE}.clk", f"{SCOPE}.resetn"
+UNNAMED_ROOT = "TOP"  # what Track A calls cocotb/Verilator's unnamed root scope
+# The two trace layouts this measurement knows (see the module docstring).
+LAYOUTS = {"TOP.picorv32_axi": "unnamed root mapped to TOP", "picorv32_axi": "named top, no root wrapper"}
 # The core's outputs: everything it drives onto the AXI bus, and trap.
 OUTPUTS = ("mem_axi_awvalid", "mem_axi_awaddr", "mem_axi_wvalid", "mem_axi_wdata", "mem_axi_wstrb",
            "mem_axi_bready", "mem_axi_arvalid", "mem_axi_araddr", "mem_axi_rready", "trap")
-UNNAMED_ROOT = "TOP"  # what Track A calls cocotb/Verilator's unnamed root scope
 
 
 def vcd_path(run_dir: Path) -> Path:
@@ -69,23 +79,40 @@ def load(vcd: Path) -> tuple[VcdWaveformProvider, str | None]:
     return VcdWaveformProvider(parsed), parsed.unnamed_root_mapping
 
 
-def golden_from(provider: VcdWaveformProvider) -> GoldenTrace:
+def trace_scope(provider: VcdWaveformProvider) -> str:
+    """The core's scope in this trace: exactly one known layout must match."""
+    from src.contracts import SignalNotFoundError
+
+    found = []
+    for scope in LAYOUTS:
+        try:
+            provider.get_signal_decl(f"{scope}.clk")
+        except SignalNotFoundError:
+            continue
+        found.append(scope)
+    if len(found) != 1:
+        raise SystemExit(f"trace matches {len(found)} known PicoRV32 layouts {found}; expected exactly one of {list(LAYOUTS)}")
+    return found[0]
+
+
+def golden_from(provider: VcdWaveformProvider, scope: str) -> GoldenTrace:
     """Settled values of OUTPUTS after every rising edge of each reset epoch,
     epochs and cycles counted the way Track A counts them (reset sampled
     before the edge, active low)."""
-    widths = {name: provider.get_signal_decl(f"{SCOPE}.{name}").width for name in OUTPUTS}
+    clock, reset = f"{scope}.clk", f"{scope}.resetn"
+    widths = {name: provider.get_signal_decl(f"{scope}.{name}").width for name in OUTPUTS}
     header = GoldenHeader(
-        type="metadata", schema_version=1, mode=ComparisonMode.CYCLE, clock=CLOCK, reset=RESET,
+        type="metadata", schema_version=1, mode=ComparisonMode.CYCLE, clock=clock, reset=reset,
         reset_active="0", sampling=SamplingPhase.SETTLED,
-        signals=tuple(GoldenSignal(name=n, path=f"{SCOPE}.{n}", width=w) for n, w in widths.items()),
+        signals=tuple(GoldenSignal(name=n, path=f"{scope}.{n}", width=w) for n, w in widths.items()),
     )
     records: list[GoldenRecord] = []
     epoch, cycle, seen_active, in_epoch = -1, 0, False, False
     coverage = provider.get_coverage()
     # The final timestep is never compared (spec 9), so the window ends there.
-    for t in provider.get_clock_edges(CLOCK, coverage.start_ps, coverage.end_ps):
-        reset = provider.get_value_at(RESET, t, phase=SamplingPhase.BEFORE).bits
-        if reset == "0":
+    for t in provider.get_clock_edges(clock, coverage.start_ps, coverage.end_ps):
+        level = provider.get_value_at(reset, t, phase=SamplingPhase.BEFORE).bits
+        if level == "0":
             seen_active, in_epoch = True, False
             continue
         if not seen_active:
@@ -94,16 +121,20 @@ def golden_from(provider: VcdWaveformProvider) -> GoldenTrace:
             cycle += 1
         else:
             in_epoch, epoch, cycle = True, epoch + 1, 0
-        values = {n: provider.get_value_at(f"{SCOPE}.{n}", t, phase=SamplingPhase.SETTLED).bits for n in OUTPUTS}
+        values = {n: provider.get_value_at(f"{scope}.{n}", t, phase=SamplingPhase.SETTLED).bits for n in OUTPUTS}
         records.append(GoldenRecord(type="expected", epoch=epoch, cycle_index=cycle, values=values))
     return GoldenTrace(header=header, records=tuple(records))
 
 
-def measure(runs: Path, bug: str, golden_path: Path) -> dict[str, object]:
+def measure(runs: Path, bug: str, golden_path: Path, scope: str) -> dict[str, object]:
     run_dir = runs / bug
     rtl = run_dir / "src" / "rtl" / "picorv32.v"
     vcd = vcd_path(run_dir)
     row: dict[str, object] = {"bug": bug}
+    provider, mapping = load(vcd)
+    if trace_scope(provider) != scope:
+        row["note"] = f"trace layout differs from the clean run's ({scope}); not compared"
+        return row
     comparison = run_comparison(WaveformOptions(trace=vcd, golden=golden_path, unnamed_root=UNNAMED_ROOT))
     row["comparison_diagnostics"] = sorted({d.code for d in comparison.diagnostics})
     row["comparison"] = comparison.status.value
@@ -113,12 +144,11 @@ def measure(runs: Path, bug: str, golden_path: Path) -> dict[str, object]:
         return row
     o = failure.observation
     row["anchor"] = f"{failure.signal_path} epoch {o.epoch} cycle {o.cycle} {o.phase.value} @ {o.time_ps} ps"
-    provider, mapping = load(vcd)
     row["unnamed_root_mapping"] = mapping
     started = time.monotonic()
     report = analyze_failure(
         failure, provider, [rtl], root=rtl.parent.parent, top="picorv32_axi",
-        options=SliceOptions(trace_scope=SCOPE, reset_path=RESET, reset_active="0", case_id=f"picorv32.{bug}"),
+        options=SliceOptions(trace_scope=scope, reset_path=f"{scope}.resetn", reset_active="0", case_id=f"picorv32.{bug}"),
     )
     row["causal_seconds"] = round(time.monotonic() - started, 2)
     row["suspects"] = len(report.suspects)
@@ -151,11 +181,18 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     bugs = sorted(p.stem for p in (HERE / "patches").glob("*.patch"))
     clean, mapping = load(vcd_path(args.runs / "clean"))
-    golden = golden_from(clean)
+    scope = trace_scope(clean)
+    golden = golden_from(clean, scope)
     golden_path = args.runs / "golden_axi.jsonl"
     golden_path.write_text(golden.to_jsonl())
-    rows = [measure(args.runs, bug, golden_path) for bug in bugs]
-    summary = {"golden_records": len(golden.records), "clean_unnamed_root_mapping": mapping, "rows": rows}
+    rows = [measure(args.runs, bug, golden_path, scope) for bug in bugs]
+    summary = {
+        "golden_records": len(golden.records),
+        "trace_scope": scope,
+        "trace_layout": LAYOUTS[scope],
+        "clean_unnamed_root_mapping": mapping,
+        "rows": rows,
+    }
     print(json.dumps(summary, indent=2))
     return 0
 
