@@ -32,6 +32,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - name: Agent instructions in sync (AGENTS.md mirrors CLAUDE.md)
+        run: cmp CLAUDE.md AGENTS.md
       - uses: astral-sh/setup-uv@v6
       - name: Install locked dependencies
         run: uv sync --locked
