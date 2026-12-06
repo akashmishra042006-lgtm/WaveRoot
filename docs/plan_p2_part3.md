@@ -39,6 +39,116 @@ the steps nearest the failure), the top three suspects, the suspect's RTL lines
 labelled "not validated", truncation notes and diagnostics. `--json` prints the
 same plus the `CausalReport` unchanged. Tests: `tests/track_c/test_explain.py`.
 
+### P3-04 `waveroot explain --anchor` (done; implemented by Dev 1 on Dev 3's behalf)
+`waveroot explain --anchor CAPTURE [--rtl PATH ...] [--trace-scope SCOPE]
+[--top MODULE] [--rtl-root DIR] [--json]` explains one cocotb capture from
+`.waveroot/runs/<id>/anchors/`. `src/app/anchor.py` does the work:
+1. It reads the capture, which is a raw event or a monitor envelope.
+2. It requires that capture's own context sidecar (spec §17.4, §17.5) and never
+   reads configuration from the working directory.
+3. It loads the snapshotted waveform with Track A's `load_trace`, which handles
+   both VCD and FST.
+4. It resolves the failure with `CocotbAnchorResolver` or `MonitorAnchorResolver`.
+5. When `--rtl` and `--trace-scope` are given, it runs Track B's
+   `analyze_failure`, with reset taken from the context.
+
+A directory passed to `--rtl` contributes its own `.sv`/`.v` files, not
+recursively. Name the files when the directory also holds testbench sources.
+Sources are relative to `--rtl-root`, or by default to that directory or the
+files' common parent (decision 13).
+
+Statuses follow spec 8.4:
+
+| Case | Status | Exit |
+| --- | --- | --- |
+| Unreadable capture, missing or stale context, missing waveform | `invalid_input` | 2 |
+| Any source other than `cocotb_hook` | `unsupported` | 3 |
+| Resolver refusal | `inconclusive` | 3 |
+| Resolved failure | `fail` | 1 |
+
+A resolver refusal reports a diagnostic code: `MONITOR_<REFUSAL>`,
+`EQUALITY_NOT_RESOLVED`, or Track A's own code such as `RESET_AT_EDGE`. A
+resolved failure includes the causal report when analysis ran.
+
+The text and JSON output always include an `evidence` block: the capture's
+path and SHA-256, its kind and resolver, its waveform, the context sidecar's
+path and SHA-256, and, for a monitor check, its id and expectation origin.
+This keeps the report linked to its evidence (§17.3 obligation 4). Tests:
+`tests/track_c/test_explain_anchor.py` (synthetic). The real Icarus test runs
+the CLI with Track B on monitor and equality captures under cocotb 1.9.2 and
+2.1.0.
+
+
+Follow-up (December 6, Akash's suggestion on #63): both context sidecars may
+record `unnamed_root` (spec §17.5 item 9). `explain --anchor` loads the trace
+with the recorded mapping and reports it in the notes. `--unnamed-root` is
+then only for captures that recorded none, and a different value is refused
+(exit 2). A trace that fails to load because its root scope is unnamed gets
+an error saying how to map it.
+### P3-05 PicoRV32 monitor evidence (done; Dev 1, spec §17.5 item 10)
+
+```
+uv run --with cocotb==1.9.2 python benchmarks/picorv32/run.py --bug NAME --waveroot
+```
+
+This is opt-in. Without `--waveroot` the run, the testbench's behaviour and the
+failure records are unchanged.
+
+The testbench's store check now produces evidence for one case only: a
+full-word store (`wstrb == 0b1111`) to the expected address with wrong data.
+- **Sample:** `mem_axi_wdata` at the W beat's falling edge, settled after
+  `ReadOnly`.
+- **Edge:** the beat's own rising edge, recorded when it happens.
+- **Failure:** raised as `MonitorEqualityFailure`. The check id is
+  `<program>.store[k].wdata`, and the expectation comes from the reference
+  interpreter.
+
+Partial writes, address errors, extra or missing stores, and protocol errors
+stay plain failures.
+
+`run.py` wraps the runner with `watch_runner`. After the simulator exits, it
+detects the trace layout (as `localize.py` does) and writes each envelope's
+`monitor_context` sidecar, with the signal and clock hints declared rather than
+copied from the evidence.
+
+`waveroot explain --anchor` gained `--unnamed-root NAME`. It passes Track A's
+explicit mapping through, which CI's Verilator 5.020 layout needs.
+
+Results:
+
+| Run | Capture |
+| --- | --- |
+| Bugs 1 and 3 | One monitor envelope each |
+| Bug 2 (duplicate W, excluded by §17.3) | Plain captures only |
+| Clean core | Nothing |
+
+For bug 3, the sample is taken at 5,365,000 ps and the edge is at 5,370,000
+ps, with the Python failure at 5,380,000 ps. `explain --anchor` resolves this
+to `picorv32_axi.mem_axi_wdata`, epoch 0, cycle 532, expected `…0000`, actual
+`…0001`, and Track B produces a report. Tests:
+`test_waveroot_monitor_evidence_is_explained` (bugs 1 and 3) and
+`test_waveroot_monitor_evidence_only_for_data_checks`.
+
+**Localization finding (Track B; corrected by Neil on #67).** With these
+anchors, the mutated lines (1260, 1262) are not among the suspects. This holds
+even with #60 merged and generous limits (`max_nodes=50000`,
+`max_suspects=None`, and 3, 8 or unbounded cycles back).
+
+The lines are **not** inside generate block `genblk3`, which spans lines
+1229–1247. They are in the `always @*` at line 1249 that computes `alu_out_0`,
+and Track B already models that block. The `UNSUPPORTED_SCOPE genblk3`
+diagnostic is a design-wide caveat that is repeated in every report
+(`_GLOBAL_CAVEATS`); it is not a stop the slice reached.
+
+The slice actually stops at registers driven by blocking assignments in
+clocked processes (B-06: `UNSUPPORTED_DRIVER … intra-process ordering is not
+reconstructed yet`). Every path from the memory port back to `alu_out_0`
+crosses one of them: `alu_out_q`, `reg_out`, `reg_op1`/`reg_op2`,
+`latched_branch`, `reg_pc`, and others. Ranking bugs 1 and 3 needs B-06
+(issue #67). Constant-condition generate traversal would later extend the
+slice into `alu_lts`/`alu_ltu`, but isn't required. The monitor path itself
+(capture → resolve → anchor → report) is complete.
+
 ### P3-02 PicoRV32 harness (done)
 `benchmarks/picorv32/` (see its README): `picorv32.v` vendored unchanged at
 upstream `ef203c2` with its ISC notice and SHA-256 (`UPSTREAM.md`); a cocotb
