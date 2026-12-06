@@ -166,7 +166,8 @@ uv run --with cocotb==1.9.2 python benchmarks/picorv32/run.py --bug bug_03_alu_s
 - **§17.3 / §17.5 rulings by stand-in review.** The Dev 2 and Dev 3 reviews of
   the monitor-evidence spec were done by two independent AI reviewers at Dev
   1's request. Dev 1 reconciled their five disagreements; the table is on #61.
-  Akash and Neil may reopen any ruling before release.
+  Neil (Dev 2) reviewed the rulings himself on December 6 and accepted all of
+  them. Akash's (Dev 3) confirmation is pending.
 - *(Add the tag decision, reviewers and date here when finalizing.)*
 
 ---
