@@ -18,10 +18,10 @@ name an RTL location. Each step raises ``AnchorResolutionError`` (a
 4. Time is never snapped, rounded, or derived from a period. ``sim_time_ps``
    must be a rising edge of ``clock_path`` in the trace; the site's own clock,
    when the trace declares it, must have a rising edge there too.
-5. Epoch and cycle are counted from the trace as the comparison engine counts
-   them (spec 6.1 and 7): rising edges of ``clock_path``, reset sampled
-   ``before`` each edge, and no unknown clock transition or reset change at an
-   edge once reset has been observed active.
+5. Epoch and cycle come from Track A's shared ``observation_at_edge`` (spec
+   17.1 item 3), the same numbering the comparison engine uses (spec 6.1 and
+   7). Its ``TimelineError`` refusals (``NOT_CLOCK_EDGE``, ``RESET_AT_EDGE``,
+   ``TRACE_GAP``, ...) propagate unchanged, with their diagnostic codes.
 6. The trace must reproduce the failure (spec 5.1): the signal's value at the
    edge, in the configured phase, is not the required value.
 
@@ -42,7 +42,6 @@ from src.contracts import (
     FailureAnchor,
     FailureKind,
     LogicValue,
-    Observation,
     RawFailureEvent,
     SamplingPhase,
     SignalNotFoundError,
@@ -51,6 +50,7 @@ from src.contracts import (
 from src.hooks.log_parser.config import LogParserConfig
 from src.hooks.log_parser.hierarchy import DEFAULT_SIMULATOR_ROOTS, scope_matches, split_path
 from src.hooks.log_parser.parser import match_record
+from src.waveform.timeline import TimelineError, observation_at_edge
 
 
 class AnchorResolutionError(ContractError):
@@ -176,8 +176,8 @@ class LogAnchorResolver:
             )
         try:
             return self._anchor(site, time, wave)
-        except AnchorResolutionError:
-            raise
+        except (AnchorResolutionError, TimelineError):
+            raise  # TimelineError keeps Track A's diagnostic code (as in spec 17.5 item 8)
         except ContractError as error:
             raise AnchorResolutionError(f"{where} at {time} ps: {error}") from error
 
@@ -193,7 +193,15 @@ class LogAnchorResolver:
                 f"{time} ps lies outside the trace coverage "
                 f"[{coverage.start_ps}, {coverage.end_ps}] ps"
             )
-        _require_rising_edge(wave, config.clock_path, time, "the configured clock")
+        # Track A's shared timeline: exact recorded edge, epoch and cycle (spec 17.1 item 3).
+        observation = observation_at_edge(
+            wave,
+            clock_path=config.clock_path,
+            reset_path=config.reset_path,
+            reset_active=config.reset_active,
+            time_ps=time,
+            phase=config.phase,
+        )
         checked = [f"{config.clock_path} rises at {time} ps"]
         if site.clock is None:
             checked.append("the assertion's own clock was not read from the source")
@@ -207,7 +215,6 @@ class LogAnchorResolver:
                 else:
                     _require_rising_edge(wave, own, time, "the assertion clock")
                     checked.append(f"{own} rises at {time} ps")
-        epoch, cycle = _epoch_and_cycle(wave, config, time)
 
         signal_path = self._trace_path(check.signal.path)
         decl = wave.get_signal_decl(signal_path)
@@ -239,7 +246,7 @@ class LogAnchorResolver:
             mode=ComparisonMode.CYCLE,
             signal_path=signal_path,
             clock_path=config.clock_path,
-            observation=Observation(epoch=epoch, cycle=cycle, phase=config.phase, time_ps=time),
+            observation=observation,
             transaction_index=None,
             expected=expected,
             actual=actual,
@@ -287,73 +294,3 @@ def _require_rising_edge(wave: WaveformProvider, clock: str, time: int, what: st
             f"{what} {clock} has no rising edge at {time} ps; a failure time is never moved "
             "to a nearby edge"
         )
-
-
-def _epoch_and_cycle(wave: WaveformProvider, config: ResolverConfig, time: int) -> tuple[int, int]:
-    """Epoch and cycle of the rising edge at ``time``, counted as spec 6.1 and 7 define."""
-    clock, reset, active = config.clock_path, config.reset_path, config.reset_active
-    width = wave.get_signal_decl(reset).width
-    if width != 1:
-        raise AnchorResolutionError(f"reset {reset} is {width} bits wide; it must be one bit")
-    start = wave.get_coverage().start_ps
-    window = wave.get_window_slice([clock], start, time + 1)
-    if window.unavailable:
-        raise AnchorResolutionError(
-            f"the trace has a dump gap before {time} ps, so clock edges may be missing"
-        )
-    samples = window.signals[0]
-    previous = samples.initial.bits if samples.initial is not None else "x"
-    unknown: list[int] = []
-    for sample in samples.samples:
-        if previous in ("x", "z") or sample.value.bits in ("x", "z"):
-            unknown.append(sample.time_ps)
-        previous = sample.value.bits
-
-    edges = wave.get_clock_edges(clock, start, time + 1)
-    active_from: int | None = None
-    in_epoch = False
-    epoch, cycle = -1, 0
-    for edge in edges:
-        if active_from is not None and any(active_from < moment < edge for moment in unknown):
-            raise AnchorResolutionError(
-                f"clock {clock} goes to or from x/z after reset was observed, before {edge} ps; "
-                "an edge may have been missed (spec 6.1)"
-            )
-        before = wave.get_value_at(reset, edge, phase=SamplingPhase.BEFORE).bits
-        if before == active:
-            if active_from is None:
-                active_from = edge
-            _require_stable_reset(wave, reset, edge, before)
-            in_epoch = False
-            continue
-        if before not in ("0", "1"):
-            if active_from is not None:
-                raise AnchorResolutionError(
-                    f"reset {reset} is {before!r} before the clock edge at {edge} ps (spec 7)"
-                )
-            continue
-        if active_from is None:
-            continue
-        _require_stable_reset(wave, reset, edge, before)
-        if in_epoch:
-            cycle += 1
-        else:
-            in_epoch, epoch, cycle = True, epoch + 1, 0
-    if not edges or edges[-1] != time:
-        raise AnchorResolutionError(f"{clock} has no rising edge at {time} ps")
-    if active_from is None:
-        raise AnchorResolutionError(
-            f"reset {reset} is never observed active ({active!r}) up to {time} ps; schema-1 "
-            "cycles are numbered from a reset (spec 7)"
-        )
-    if not in_epoch:
-        raise AnchorResolutionError(f"reset {reset} is active at the failing edge at {time} ps")
-    return epoch, cycle
-
-
-def _require_stable_reset(wave: WaveformProvider, reset: str, edge: int, before: str) -> None:
-    """Spec 7: a reset change at the edge timestamp makes the cycle count inconclusive."""
-    settled = wave.get_value_at(reset, edge, phase=SamplingPhase.SETTLED).bits
-    if settled != before:
-        raise AnchorResolutionError(f"reset {reset} changes at the clock edge at {edge} ps (spec 7)")
-    wave.get_clock_edges(reset, edge, edge + 1)  # raises IndeterminateClockError for a glitch

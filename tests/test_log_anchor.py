@@ -26,6 +26,7 @@ from src.contracts import (
     AnchorSource,
     BitRange,
     ComparisonMode,
+    ContractError,
     FailureKind,
     LogicValue,
     MockSignal,
@@ -61,6 +62,7 @@ from src.hooks.log_parser import (
     scope_matches,
 )
 from src.waveform import VcdWaveformProvider, parse_vcd
+from src.waveform.timeline import TimelineError
 
 FIXTURES = Path(__file__).parent / "fixtures"
 REAL = FIXTURES / "log_anchor" / "real"
@@ -766,8 +768,9 @@ def test_failure_time_is_never_snapped() -> None:
     with pytest.raises(AnchorResolutionError, match="outside the trace coverage"):
         resolver.resolve(scaled, wave)
     for moved in (65001, 64999, 60000):  # near the edge, and a falling edge
-        with pytest.raises(AnchorResolutionError, match="never moved"):
+        with pytest.raises(TimelineError, match="never snapped") as raised:
             resolver.resolve(scaled.model_copy(update={"sim_time_ps": moved}), wave)
+        assert raised.value.diagnostic.code == "NOT_CLOCK_EDGE"
     with pytest.raises(AnchorResolutionError, match="has no time"):
         resolver.resolve(scaled.model_copy(update={"sim_time_ps": None}), wave)
 
@@ -867,15 +870,15 @@ UNKNOWN_CLOCK = sorted(clock(skip=(30_000,)) + [(32_000, "x"), (33_000, "0")])
         # The trace shows ok = 1 at the failing edge.
         ([(0, "0"), (20_000, "1")], [(0, "1")], 65_000, None, "does not reproduce"),
         # Reset rises exactly at the 25 ns edge.
-        ([(0, "0"), (25_000, "1")], [(0, "1"), (60_000, "0")], 65_000, None, "changes at the clock edge"),
+        ([(0, "0"), (25_000, "1")], [(0, "1"), (60_000, "0")], 65_000, None, "RESET_AT_EDGE"),
         # Reset is never active.
-        ([(0, "1")], [(0, "1"), (60_000, "0")], 65_000, None, "never observed active"),
+        ([(0, "1")], [(0, "1"), (60_000, "0")], 65_000, None, "NO_RESET_OBSERVED"),
         # Reset is active at the failing edge.
-        ([(0, "0")], [(0, "0")], 15_000, None, "active at the failing edge"),
+        ([(0, "0")], [(0, "0")], 15_000, None, "RESET_ACTIVE"),
         # Reset goes x after it was observed.
-        ([(0, "0"), (20_000, "1"), (40_000, "x")], [(0, "1"), (60_000, "0")], 65_000, None, "'x' before"),
+        ([(0, "0"), (20_000, "1"), (40_000, "x")], [(0, "1"), (60_000, "0")], 65_000, None, "RESET_UNKNOWN"),
         # The clock goes x between 30 and 35 ns, after reset was observed.
-        ([(0, "0"), (20_000, "1")], [(0, "1"), (60_000, "0")], 65_000, UNKNOWN_CLOCK, "x/z after reset"),
+        ([(0, "0"), (20_000, "1")], [(0, "1"), (60_000, "0")], 65_000, UNKNOWN_CLOCK, "CLOCK_UNKNOWN_TRANSITION"),
     ],
 )
 def test_epoch_rules_refuse_inconclusive_traces(
@@ -886,10 +889,17 @@ def test_epoch_rules_refuse_inconclusive_traces(
     clk: list[tuple[int, str]] | None,
     reason: str,
 ) -> None:
-    """Synthetic traces for spec 6.1 and 7."""
+    """Synthetic traces for spec 6.1 and 7. Epoch rules come from Track A's shared
+    timeline, whose TimelineError codes propagate unchanged."""
     wave = ok_trace(reset, ok, clk=clk)
-    with pytest.raises(AnchorResolutionError, match=reason):
+    with pytest.raises(ContractError) as raised:
         ok_resolver(tmp_path).resolve(ok_event(time), wave)
+    assert reason in refusal(raised.value)
+
+
+def refusal(error: BaseException) -> str:
+    """A TimelineError's diagnostic code, or any other error's message."""
+    return error.diagnostic.code if isinstance(error, TimelineError) else str(error)
 
 
 def test_dump_gap_before_the_failure_is_refused(tmp_path: Path) -> None:
@@ -900,5 +910,6 @@ def test_dump_gap_before_the_failure_is_refused(tmp_path: Path) -> None:
         clk=sorted(clock() + [(32_000, "0")]),
         gaps=(TimeInterval(start_ps=31_000, end_ps=32_000),),
     )
-    with pytest.raises(AnchorResolutionError, match="dump gap"):
+    with pytest.raises(TimelineError) as raised:
         ok_resolver(tmp_path).resolve(ok_event(65_000), wave)
+    assert raised.value.diagnostic.code == "TRACE_GAP"
