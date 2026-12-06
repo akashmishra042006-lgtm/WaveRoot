@@ -2048,9 +2048,10 @@ class _Lowerer:
     def _no_effect_call(self, call: ast.CallExpression) -> str | None:
         """What a call statement invokes, if it provably changes no signal; else None.
 
-        Two kinds qualify. A user task with no arguments and an empty body, such
-        as the ``empty_statement`` task that PicoRV32's `` `assert`` macro expands
-        to without FORMAL. And a print task (``$display``, ``$write``,
+        Two kinds qualify. A plain, statically bound task (not a class method,
+        not called through an object, not a DPI import) with no arguments and an
+        empty body, such as the ``empty_statement`` task that PicoRV32's
+        `` `assert`` macro expands to without FORMAL. And a print task (``$display``, ``$write``,
         ``$strobe`` and their radix forms) whose arguments have no side effects.
         Every other call, including any task that assigns or takes arguments,
         still makes the process unsupported.
@@ -2064,6 +2065,13 @@ class _Lowerer:
         if (
             isinstance(subroutine, ast.SubroutineSymbol)
             and subroutine.subroutineKind is ast.SubroutineKind.Task
+            # Only a plain, statically bound task: its declared body is what runs. A
+            # class method (virtual dispatch can run a nonempty override), a call
+            # through an object, a DPI import (its body is C code), and an extern,
+            # modport, or other flagged method are refused.
+            and int(subroutine.flags) == 0  # no MethodFlags (the stubs omit MethodFlags.None_)
+            and subroutine.thisVar is None
+            and call.thisClass is None
             and not list(subroutine.arguments)
             and not list(call.arguments)
             and _is_empty(subroutine.body)

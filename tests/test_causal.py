@@ -3527,6 +3527,16 @@ def test_macro_built_no_effect_call_is_located_where_the_macro_is_used(tmp_path:
         ("  function automatic logic f();\n    return 1'b0;\n  endfunction\n", '$display("%0d", f());'),
         ("", '$display("%0d", $random);'),
         ("", "$finish;"),
+        # #60 review: an empty virtual task can dispatch to a nonempty override.
+        (
+            "  class C;\n    virtual task empty_task(); endtask\n  endclass\n"
+            "  class D extends C;\n    task empty_task(); #10; endtask\n  endclass\n"
+            "  C obj;\n  D d;\n  initial begin d = new(); obj = d; end\n",
+            "obj.empty_task();",
+        ),
+        ("  class C;\n    static task s_empty(); endtask\n  endclass\n", "C::s_empty();"),
+        ("  class C;\n    task m_empty(); endtask\n  endclass\n  C obj;\n", "obj.m_empty();"),
+        ('  import "DPI-C" task dpi_task();\n', "dpi_task();"),
     ],
     ids=[
         "task-writes",
@@ -3536,6 +3546,10 @@ def test_macro_built_no_effect_call_is_located_where_the_macro_is_used(tmp_path:
         "function-argument",
         "random-argument",
         "finish",
+        "virtual-dispatch",
+        "static-class-task",
+        "object-method",
+        "dpi-import",
     ],
 )
 def test_call_statements_that_may_change_state_still_stop_the_slice(
