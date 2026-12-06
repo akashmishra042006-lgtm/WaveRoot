@@ -878,7 +878,13 @@ hold them, so the stand-in review is recorded here only as history.
    envelopes only. Equality sidecars stay raw-event only. The loader refuses
    absent, stale, mismatched or unknown-kind or unknown-version context, and
    never discovers configuration from the working directory. *(reconciled:
-   Dev 2 proposed deferring transport.)*
+   Dev 2 proposed deferring transport.)* Both `MonitorContext` and
+   `EqualityContext` may record `unnamed_root`, Track A's explicit name for a
+   trace's unnamed root scope (§17.2), alongside the paths it qualifies. When
+   it is set, every declared trace path must start with that root, and replay
+   loads the trace with the same mapping, so no flag and no working-directory
+   config is needed. It is never applied implicitly. *(Added December 6 at Dev
+   3's suggestion on #63.)*
 10. **Out of scope.** `waveroot explain --anchor` adoption, including linking
     the evidence path and digest from the report (§17.3 obligation 4), stays
     with Track C. PicoRV32 is not adopted. A later benchmark change may adopt

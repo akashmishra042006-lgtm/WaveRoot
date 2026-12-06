@@ -41,6 +41,12 @@ class ValueEncoding(StrEnum):
     BOOLEAN = "boolean"
 
 
+def _check_root(root: str | None, *paths: str) -> None:
+    """Paths declared under an unnamed-root mapping must name that root."""
+    if root is not None and not all(p.startswith(f"{root}.") for p in paths):
+        raise ValueError(f"with unnamed_root {root!r}, every declared trace path must start with {root + '.'!r}")
+
+
 class EqualityContext(ContractModel):
     """Caller-declared single-signal equality, bound to an exact test name.
 
@@ -60,9 +66,15 @@ class EqualityContext(ContractModel):
     expected: LogicValue
     expected_encoding: ValueEncoding
     actual_encoding: ValueEncoding
+    # Track A's explicit name for the trace's unnamed root scope (for example
+    # "TOP" for cocotb + Verilator), recorded with the paths it qualifies so a
+    # replay loads the trace the same way without a flag or working-directory
+    # config. Never applied implicitly.
+    unnamed_root: Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_$]*$")] | None = None
 
     @model_validator(mode="after")
     def _known_expected(self) -> Self:
+        _check_root(self.unnamed_root, self.signal_path, self.clock_path, self.reset_path)
         if not self.expected.is_fully_known:
             raise ValueError("schema-1 equality expectations must be fully known")
         if (

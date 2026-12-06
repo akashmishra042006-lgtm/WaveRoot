@@ -470,3 +470,15 @@ assert len(runs) == 1 and runs[0].completed and runs[0].ready
     )
     with pytest.raises(CocotbResolutionError, match="declared phase"):
         CocotbAnchorResolver(before).resolve(captured, provider)
+
+
+def test_unnamed_root_mapping_must_qualify_every_declared_path() -> None:
+    mapped = context(
+        signal_path="TOP.top.q", clock_path="TOP.top.clk", reset_path="TOP.top.rst_n", unnamed_root="TOP"
+    )
+    assert mapped.unnamed_root == "TOP"
+    assert context().unnamed_root is None  # never applied implicitly
+    with pytest.raises(ValidationError, match="must start with 'TOP.'"):
+        context(unnamed_root="TOP")
+    with pytest.raises(ValidationError):
+        context(signal_path="TOP.q", clock_path="TOP.clk", reset_path="TOP.rst_n", unnamed_root="TOP.x")
