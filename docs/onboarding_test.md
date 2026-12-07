@@ -17,9 +17,10 @@ until the docs are ready (see "Before you run it").
    analyze`). Nothing on `main` tells a user how to capture a cocotb failure or
    run `waveroot explain --anchor`; that lives in design notes
    (`docs/plan_p2_part1.md`) and `benchmarks/picorv32/run.py`'s docstring. Task
-   3 below would fail for that reason alone, and we already know it. Add a short
-   Phase 2 "Usage" section to the README first, so the test measures something
-   we don't know yet.
+   3 below would fail for that reason alone, and we already know it. #79 adds
+   that section ("Explain a failing cocotb test") and a runnable example; merge
+   it before running this test, so the test measures something we don't know
+   yet.
 2. **Install the prerequisites on the tester's machine before the clock
    starts.** Installing simulators is not what we're timing.
    - `uv`, `git`, Verilator (5.020 or newer), Icarus Verilog, and GTKWave's
