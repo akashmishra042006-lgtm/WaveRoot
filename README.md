@@ -128,6 +128,27 @@ Follow [examples/cocotb_counter/](examples/cocotb_counter/):
        --rtl rtl/ --trace-scope tb.dut --top dut [--json]
    ```
 
+**Without cocotb: explain a simulator log.** A Verilator or Icarus Verilog
+assertion failure can be explained straight from the log and the same run's
+trace. Declare everything the log does not say; WaveRoot never guesses it:
+```sh
+uv run waveroot explain --log sim.log --wave dump.vcd --simulator verilator \
+    --rtl rtl/fifo_chk.sv --include-dir rtl --define CASE_SVA_LABEL --top tb \
+    --trace-scope tb --clock tb.clk --reset tb.rst_n --reset-active 0 --time-unit 1ps
+```
+- **`--time-unit`** is the unit of the bare tick counts the simulator prints (its
+  global time precision). It must equal the trace's `$timescale`, or the
+  failure is refused. A `.waveroot.yml` given with `--config` can set it, and add
+  log rules.
+- **`--define` and `--include-dir`** must match the simulation's build, so the
+  assertion the log names is found in the RTL.
+- **Run Verilator with `+verilator+error+limit+N`.** By default it stops at the
+  first failed assertion, before the failing edge reaches the trace, and the
+  result is inconclusive.
+- `--event N` explains the Nth failure in the log (default: the first). A failed
+  build, a log without a run-time failure, or an error line no rule recognizes
+  is unusable input (exit 2).
+
 **Exit codes:**
 
 | Code | Meaning |

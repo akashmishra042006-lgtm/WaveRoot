@@ -368,13 +368,40 @@ def resolve_anchor(path: Path, inputs: AnalysisInputs) -> AnchorOutcome:
                 "Causal analysis not run: pass --rtl and --trace-scope to localize the failure.",
             ),
         )
+    return analyze_resolved(
+        failure, evidence, notes, inputs,
+        waveform_path=event.waveform_path, unnamed_root=unnamed_root, case_id=event.test_name,
+        reset_path=reset_path, reset_active=reset_active, origin="captured failure (explain --anchor)",
+    )
+
+
+def analyze_resolved(
+    failure: FailureAnchor,
+    evidence: Evidence,
+    notes: tuple[str, ...],
+    inputs: AnalysisInputs,
+    *,
+    waveform_path: str,
+    unnamed_root: str | None,
+    case_id: str,
+    reset_path: str,
+    reset_active: str,
+    origin: str,
+) -> AnchorOutcome:
+    """Track B over a resolved failure, bounded by ``inputs.causal_timeout_s`` and ``inputs.cancel``.
+
+    Requires ``inputs.rtl`` and ``inputs.trace_scope``. A timeout or a Track B
+    error keeps the resolved failure (the verdict is unaffected); a cancel
+    reports no verdict.
+    """
     from src.app.bounded import CausalCancelled, CausalTimeout, analyze_bounded
 
+    assert inputs.trace_scope is not None
     files, root = rtl_sources(inputs.rtl)
-    adapter = AnchorCausal(event.waveform_path, unnamed_root, inputs.trace_scope, inputs.top)
-    run = RunRecord(RunStatus.OK, None, "captured failure (explain --anchor)", trace=Path(event.waveform_path))
+    adapter = AnchorCausal(waveform_path, unnamed_root, inputs.trace_scope, inputs.top)
+    run = RunRecord(RunStatus.OK, None, origin, trace=Path(waveform_path))
     causal_context = CausalContext(
-        case_id=event.test_name,
+        case_id=case_id,
         root=inputs.rtl_root.resolve() if inputs.rtl_root else root,
         top=inputs.top,
         dut_instance=None,
@@ -409,6 +436,7 @@ __all__ = [
     "AnchorInputError",
     "AnchorOutcome",
     "Evidence",
+    "analyze_resolved",
     "resolve_anchor",
     "rtl_sources",
 ]
