@@ -1,9 +1,8 @@
 # WaveRoot 0.2.0 — release notes (DRAFT, not released)
 
 > **Draft.** These notes describe `main` at 0524108 on December 7, 2026.
-> Everything below is merged except what is marked *pending*: `explain --log`
-> (P3-04, Track C, in progress). The
-> release waits for `explain --log` (Dev 1, December 7). Before tagging:
+> Everything below is merged except `explain --log` (#86, *pending merge*).
+> The release waits for it (Dev 1, December 7). Before tagging:
 > 1. Merge the pending work (or drop its sections).
 > 2. Re-run every command under "Reproducing the evidence" on that `main`,
 >    and replace each number with what it prints.
@@ -61,7 +60,35 @@ compares, and read the explanation printed after the run.
     to do (let the simulation run past the failure) instead of only "outside
     trace coverage".
 
-### Simulator logs: parser and resolver (#51, #81); `explain --log` *pending*
+### Explain a simulator log: `waveroot explain --log` (#86; parser and resolver #51, #81)
+
+```sh
+uv run waveroot explain --log sim.log --wave dump.vcd --simulator verilator \
+    --rtl rtl/dut.sv --top tb --trace-scope tb \
+    --clock tb.clk --reset tb.rst_n --reset-active 0 --time-unit 1ps [--json]
+```
+
+- **No cocotb needed:** it starts from a Verilator or Icarus assertion failure
+  in the simulator's own log, plus the same run's trace.
+- **Nothing is guessed:** the clock, reset, reset polarity and trace scope
+  are required (exit 2 names what is missing). The tick unit must match the
+  trace's `$timescale`, and the sampling phase is checked against the
+  assertion.
+- **Evidence:** the log's path and SHA-256 are in the report, with which
+  failure event of how many was explained, and at which log line.
+- **A default Verilator run** stops at the first failed assertion before the
+  failing edge reaches the trace. That result is inconclusive (exit 3), with a
+  hint to rerun with `+verilator+error+limit+N`.
+- **Checked independently by Dev 1** on a design the tests never used, with
+  Verilator 5.054 on macOS (#86's own tests use 5.032 captures):
+  - a counter that steps by two, failing `assert property (... !over)`;
+  - exit 1 at the first failing edge (45,000 ps);
+  - **top suspect: the bug line** (`q <= q + 4'd2`).
+
+  The default (aborting) run of the same binary gave exit 3 with the rerun
+  hint.
+
+How the log path works:
 
 - **Log parser:** Verilator and Icarus run-time failures (`Assertion failed`,
   `$error`, `$fatal`, convergence failures) become failure events. Compile
@@ -73,10 +100,6 @@ compares, and read the explanation printed after the run.
 - **Log anchor resolver:** turns a site whose expression is one signal with
   one required value into an exact failure anchor, checked against the trace.
   Otherwise it refuses with the reason.
-- **Not yet a command:** these are library pieces. `waveroot explain --log`
-  (P3-04) is Track C's next step. A default Verilator run stops on the failed
-  assertion before the failing edge reaches the waveform; runs need
-  `+verilator+error+limit+<n>` (plan P2-B-06).
 
 ### PicoRV32 benchmark (#49, #52, #59, #65, #66)
 
@@ -227,8 +250,10 @@ gives **21 passed, 2 skipped**.
 - **A failure at the trace's last instant can't be explained.** The trace's
   final timestamp is never read, so the run must go past the failure (#80
   says so when it happens).
-- **Simulator logs:** parsed and resolved as a library (#51); there is no
-  `explain --log` command yet (*pending*, P3-04).
+- **Simulator logs:** only a check on one signal against one required value
+  can be explained (`s`, `!s`, `s == C`, or the consequent of `|->`/`|=>`).
+  Icarus 12's captures are refused today, because its checks there are not
+  single-signal, so only Verilator localizes.
 - **Platforms:** Windows is supported only through WSL2 (unchanged).
 
 ## Reproducing the evidence
