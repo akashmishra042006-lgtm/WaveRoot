@@ -262,7 +262,9 @@ Deviations from this ticket as first written:
   run as `run.py` does. A plugin option is a possible follow-up.
 
 Still open: the cold five-minute onboarding test, by someone who did not build
-it.
+it. The steps, rules, task cards and answer key are in
+[onboarding_test.md](onboarding_test.md). Add a Phase 2 section to the README
+first, since the README covers Phase 1 only.
 
 ### P3-06 Rich output (optional, shared PR)
 Only after P3-01's text output is agreed; must keep `--color never`, `NO_COLOR`
