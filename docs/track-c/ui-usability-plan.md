@@ -95,8 +95,14 @@ render at about 4 px); long source lines run off the source panel.
   four phone tabs, and the hosted build.
 - CI: `visual_check.py` runs that audit on 11 states and fails on any
   violation (checked by reintroducing the tab contrast bug: it fails).
-- Not done: an optional light theme, and thousands separators in times
-  ("55,000 ps"), which would touch many exact-text tests.
+- Done after phase 5: thousands separators in every exact time ("55,000
+  ps"), grouped on the bigint's own digits (never a float or the browser
+  locale), and an optional light theme. The header's "Light theme" toggle
+  (`aria-pressed`) sets `data-theme` on `<html>`; every colour, including the
+  waveform canvas and graph edges, is a CSS token with dark and light values.
+  Dark stays the default; the choice is remembered per browser
+  (`waveroot.theme`, wrapped in try/catch). The axe gate now also covers nine
+  light-theme states (20 in all, zero violations).
 
 ## How we know it is better
 CI layout assertions (one-screen target, minimum graph label size, no clipped

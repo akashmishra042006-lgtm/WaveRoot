@@ -1,10 +1,13 @@
 import { memo, useEffect, useCallback, useMemo, useRef, type Dispatch, type KeyboardEvent, type MouseEvent } from "react";
 import type { Loaded, SignalWindow, WaveformWindow } from "../model/types";
+import { useTokens } from "../theme";
 import { formatTime, formatValue, shortName, type Radix } from "../model/values";
 import { eventTimes, tenCycleWindow, segments, timeToX, valueAt, valueBefore, xToTime, type TimeWindow } from "../model/waveform";
 import type { Action, Selection } from "../state/selection";
 import { Panel, useWidth, Value } from "./common";
 
+const WAVE_TOKENS = ["wave-line", "wave-dense-fill", "wave-bus-fill", "wave-unknown", "wave-unknown-fill",
+  "wave-unavail", "wave-unavail-fill", "wave-text"] as const;
 const ROW_H = 30;
 const MIN_TRACK = 560; // narrower panels scroll horizontally inside the panel
 const SNAP_PX = 6;
@@ -226,6 +229,7 @@ const Track = memo(function Track({
     return { level, dense, bus, unknown, unavailable, labels };
   }, [wave, signal, win, width, minTicks, radix]);
 
+  const c = useTokens(WAVE_TOKENS);
   const canvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const el = canvas.current;
@@ -243,20 +247,20 @@ const Track = memo(function Track({
       if (fill) {ctx.fillStyle = fill; ctx.fill(shape);}
       ctx.stroke(shape);
     };
-    draw(shapes.unavailable, "#63738a", "#202b3b");
+    draw(shapes.unavailable, c["wave-unavail"], c["wave-unavail-fill"]);
     if (shapes.unavailable) {
-      ctx.save(); ctx.clip(new Path2D(shapes.unavailable)); ctx.strokeStyle = "#63738a";
+      ctx.save(); ctx.clip(new Path2D(shapes.unavailable)); ctx.strokeStyle = c["wave-unavail"];
       ctx.beginPath();
       for (let x = -ROW_H; x < width; x += 8) {ctx.moveTo(x, ROW_H); ctx.lineTo(x + ROW_H, 0);}
       ctx.stroke(); ctx.restore();
     }
-    draw(shapes.dense, "#52d7ed", "#174b5d");
-    draw(shapes.level, "#52d7ed");
-    draw(shapes.bus, "#52d7ed", "#103441");
-    draw(shapes.unknown, "#d5a0ff", "#352345");
-    ctx.font = "11px ui-monospace, monospace"; ctx.fillStyle = "#c8e9ee";
+    draw(shapes.dense, c["wave-line"], c["wave-dense-fill"]);
+    draw(shapes.level, c["wave-line"]);
+    draw(shapes.bus, c["wave-line"], c["wave-bus-fill"]);
+    draw(shapes.unknown, c["wave-unknown"], c["wave-unknown-fill"]);
+    ctx.font = "11px ui-monospace, monospace"; ctx.fillStyle = c["wave-text"];
     for (const label of shapes.labels) ctx.fillText(label.text, label.x, ROW_H/2+4);
-  }, [shapes, width]);
+  }, [shapes, width, c]);
   return <canvas ref={canvas} style={{width, height:ROW_H}} className={`track${selected ? " selected" : ""}`}
     onClick={e=>onPick(signal.signal_path,e)} data-signal={signal.signal_path}
     aria-label={`${signal.signal_path} waveform; values available in the signal list`} />;
