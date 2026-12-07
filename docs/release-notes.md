@@ -2,7 +2,8 @@
 
 > **Draft.** These notes describe `main` at 0524108 on December 7, 2026.
 > Everything below is merged except what is marked *pending*: `explain --log`
-> (P3-04, Track C) and B-06 (#67, now taken by Dev 1). Before tagging:
+> (P3-04, Track C, in progress) and B-06 step 1 (#85, waiting to merge). The
+> release waits for `explain --log` (Dev 1, December 7). Before tagging:
 > 1. Merge the pending work (or drop its sections).
 > 2. Re-run every command under "Reproducing the evidence" on that `main`,
 >    and replace each number with what it prints.
@@ -111,6 +112,15 @@ compares, and read the explanation printed after the run.
   - thousands separators and an optional light theme (#78).
 - **Track B (#60):** a call statement that changes no signal (PicoRV32's empty
   `` `assert`` task) no longer stops the slice.
+- **Track B, B-06 step 1 (#85, *pending merge*):** a clocked process that
+  contains a blocking assignment is no longer refused as a whole.
+  - Targets written only by nonblocking assignments are traced.
+  - A read that may follow a blocking write to the same signal in that
+    process is treated as unknown and not followed (`INTERMEDIATE_VALUE`).
+  - Targets written by a blocking assignment stay refused, since other
+    processes see them in simulator order.
+
+  In PicoRV32 this cuts refused drivers from 54 to 5.
 - **CI (#74):** fails when `AGENTS.md` drifts from `CLAUDE.md`.
 - **Contracts (#47, #56):** additive failure-ingestion contracts and the
   monitor evidence envelope. Schema-1 models are unchanged.
@@ -157,8 +167,25 @@ From `tests/test_p2_e2e.py` (#77) on merged `main`:
 | Clean core | Nothing captured | — |
 
 Top-3 on the Phase 2 path: 0/3. Bug 2's golden rank is the same on Verilator
-5.020 (CI) and 5.054. Bugs 1 and 3 stay unranked on both paths, even with #60
-merged and much higher limits. The slice stops at blocking
+5.020 (CI) and 5.054. The table is measured without #85. Before #85, bugs 1
+and 3 stayed unranked on both paths, even with #60 merged and much higher
+limits.
+
+**With #85 (B-06 step 1)**, the slice reaches both mutated lines for the first
+time. These ranks are from the full suspect list (`max_suspects=None`,
+default node limit) on the Phase 2 captures:
+
+| Bug | Mutated line | Rank | Distance from the failing store |
+| --- | --- | ---: | --- |
+| Bug 1 | 1260 | 116 | 5 storage boundaries |
+| Bug 3 | 1262 | 153 | 4 storage boundaries, 16 hops |
+
+Both stay outside the default top 10. The ranking puts the fewest storage
+boundaries first, so the memory state machine next to the failing store
+outranks the ALU. Ranking is not tuned in this release: tuning it on these
+three bugs would make them no longer an independent check (see Limits).
+#85 leaves the four Phase 1 benchmarks' ranks unchanged (12/12 ranked, top-2
+12/12: FIFO 1, AXI skid 1, MAC 2, ALU 2). The slice stops at blocking
 assignments in clocked processes (B-06, issue #67) before it reaches the ALU
 compare logic. Generate-block traversal is a later step.
 
@@ -171,9 +198,14 @@ gives **21 passed, 2 skipped**.
 
 ## Limits
 
-- **Track B coverage:** blocking assignments in clocked processes end the
-  slice (B-06, issue #67; *in progress*), and generate blocks are not
-  traversed yet.
+- **Track B coverage and ranking on PicoRV32:**
+  - Reads of a blocking-written value inside a clocked process are left
+    unknown (B-06 remaining: versioned values per statement).
+  - Signals written by blocking assignments in clocked processes, and
+    generate blocks (B-05), still end the slice.
+  - The mutated lines of bugs 1 and 3 are reached but rank 116 and 153.
+  - Improving the ranking needs new bugs, written by someone who hasn't seen
+    the ranking, held back to check it. This is planned after 0.2.0.
 - **Monitor evidence** covers one predicate only: one unmodified HDL vector
   against an externally supplied expected value. It excludes:
   - partial or byte-masked writes;
@@ -221,6 +253,11 @@ uv run --extra cocotb python examples/cocotb_counter/run.py   # README example; 
   Neil (Dev 2) reviewed the rulings himself on December 6 and accepted all of
   them. Akash (Dev 3) confirmed them the same day, after checking the stack
   on Linux with Verilator 5.020.
+- **The release waits for `explain --log`** (P3-04), which Akash (Dev 3) is
+  building. December 7, 2026.
+- **Dev 1 takes B-06 (#67) from Track B;** step 1 is #85. December 7, 2026.
+- **PicoRV32 ranking is not tuned for 0.2.0.** It will be checked on new bugs
+  held back from tuning. December 7, 2026.
 - *(Add the tag decision, reviewers and date here when finalizing.)*
 
 ---
