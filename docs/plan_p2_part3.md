@@ -218,11 +218,53 @@ unlocalized, with `CAUSAL_TIMEOUT` (exit 1); a cancel reports no verdict
 (`error`/`CANCELLED`, exit 2). The child reloads the capture's waveform with
 the same unnamed-root mapping. Tests: `tests/track_c/test_explain_anchor_bounded.py`.
 
-### P3-05 End-to-end test and onboarding check (after parts 1 and 2)
-`tests/test_p2_e2e.py`: all three PicoRV32 bugs through `pytest --waveroot`
-with no testbench edits; report each bug's rank with denominators and errored
-runs kept. Then the cold five-minute onboarding test by someone who did not
-build it.
+### P3-05 End-to-end test and onboarding check (test done; onboarding pending)
+
+`tests/test_p2_e2e.py` (integration) runs the clean core and every injected bug
+through the Phase 2 path as a user runs it:
+
+1. `run.py --waveroot` (the same `watch_runner` that the pytest plugin and
+   `waveroot_watch` use);
+2. `waveroot explain --anchor` on every capture, with `--rtl`,
+   `--trace-scope` and `--top` declared;
+3. Track B's ranked suspects, graded against each bug's grader.
+
+It measures the same runs on the Phase 1 golden path (`localize.py`) too. Every
+run and every capture keeps a row; refusals and errors are rows, not drops.
+Ranks are reported, not asserted. The JSON report is printed with `-s`, and
+written to `$WAVEROOT_E2E_REPORT` when set.
+
+First result (December 6, 2026; macOS, Verilator 5.054, cocotb 1.9.2; single
+run, reported as found):
+
+| Run | Phase 2: capture → `explain --anchor` → Track B | Phase 1: golden path |
+| --- | --- | --- |
+| Clean core | No captures | n/a |
+| Bug 1 | Resolved: `mem_axi_wdata`, epoch 0, cycle 677, `before`, 6,820,000 ps. Mutated line not in the top 10 (truncated) | Not in the top 10 |
+| Bug 2 | 2 captures, both refused (exit 2, no context). This is a protocol-history check, excluded by §17.3 | **Rank 1** of 10 |
+| Bug 3 | Resolved: `mem_axi_wdata`, epoch 0, cycle 532, `before`, 5,370,000 ps. Mutated line not in the top 10 (truncated) | Not in the top 10 |
+
+The Phase 2 path ranks 0 of 3 today; the golden path ranks 1 of 3.
+- **Bugs 1 and 3** are blocked by Track B: blocking assignments in clocked
+  processes (B-06, issue #67) stop the slice before the ALU compare logic.
+- **Bug 2** is blocked by design. Its failure is a duplicate W beat, which
+  single-vector monitor evidence does not cover.
+
+Deviations from this ticket as first written:
+- **Testbench edits.** Monitor evidence uses the PicoRV32 testbench's opt-in
+  `WAVEROOT_MONITOR` hook (§17.5 item 10). A cocotb failure with no declared
+  signal cannot be anchored without guessing, so "no testbench edits" is not
+  achievable for these failures.
+- **`pytest --waveroot` alone cannot explain monitor failures.** The plugin
+  patches `Runner.test` but has no option to supply `monitor_contexts`, so its
+  dispatched `explain` refuses them (no context). Runner scripts use
+  `waveroot_watch(..., monitor_contexts=...)`, or write the sidecars after the
+  run as `run.py` does. A plugin option is a possible follow-up.
+
+Still open: the cold five-minute onboarding test, by someone who did not build
+it. The steps, rules, task cards and answer key are in
+[onboarding_test.md](onboarding_test.md). Add a Phase 2 section to the README
+first, since the README covers Phase 1 only.
 
 ### P3-06 Rich output (optional, shared PR)
 Only after P3-01's text output is agreed; must keep `--color never`, `NO_COLOR`
