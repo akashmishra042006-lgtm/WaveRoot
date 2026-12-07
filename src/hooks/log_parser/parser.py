@@ -183,7 +183,11 @@ _NOTES: Final = re.compile(
     r"|\s+Time: \S+\s+Scope: "
     rf"|{_FILE_LINE}: \$(?:finish|stop)(?:\(\d+\))? called at "
     r"|VCD info: "
-    r"|- (?:V e r i l a t i o n|S i m u l a t i o n|Verilator: ))"
+    r"|- (?:V e r i l a t i o n|S i m u l a t i o n|Verilator: )"
+    # cocotb's and GPI's own logger records ("  5375.00ns ERROR    cocotb.dut  ...",
+    # "     -.--ns ERROR    gpi  ..."): testbench output, which the cocotb hook
+    # captures, not a simulator failure record.
+    r"|(?:-\.--|\d+(?:\.\d+)?)(?:fs|ps|ns|us|ms|s) +(?:TRACE|DEBUG|INFO|WARNING|ERROR|CRITICAL) +(?:cocotb|gpi)\b)"
 )
 
 _ERRORISH: Final = re.compile(
