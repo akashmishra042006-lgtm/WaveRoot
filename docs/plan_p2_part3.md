@@ -218,6 +218,21 @@ unlocalized, with `CAUSAL_TIMEOUT` (exit 1); a cancel reports no verdict
 (`error`/`CANCELLED`, exit 2). The child reloads the capture's waveform with
 the same unnamed-root mapping. Tests: `tests/track_c/test_explain_anchor_bounded.py`.
 
+Done for `--log` (`src/app/log_anchor.py`): `scan_log` (built-in rules, plus an
+explicit `--config` `.waveroot.yml`), then Dev 2's `LogAnchorResolver` against
+an `AssertionIndex` of `--rtl` built with `--define`/`--include-dir`, then the
+same bounded Track B step (`anchor.analyze_resolved`, shared with `--anchor`).
+`--wave`, `--simulator`, `--rtl`, `--trace-scope`, `--clock`, `--reset` and
+`--reset-active` are required; `--phase` defaults to `before` and is checked by
+the resolver; the trace's `$timescale` is read from the trace and the resolver
+refuses a `--time-unit` that differs. Exit 2 for a failed build, unclassified
+error lines (unless `--allow-unclassified`), no run-time failure, or RTL that
+does not elaborate; exit 3 for a resolver or Track A refusal, with a
+`+verilator+error+limit+N` hint when a default Verilator run aborted before the
+failing edge reached the trace. Tests (real Verilator 5.032 / Icarus 12
+captures): `tests/track_c/test_explain_log.py`. Every Icarus capture with a trace is refused
+(its checks are not single-signal), so only Verilator localizes today.
+
 ### P3-05 End-to-end test and onboarding check (test done; onboarding pending)
 
 `tests/test_p2_e2e.py` (integration) runs the clean core and every injected bug

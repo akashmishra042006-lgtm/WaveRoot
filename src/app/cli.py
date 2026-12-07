@@ -41,10 +41,11 @@ from src.app.adapters import (
 from src.app.anchor import AnalysisInputs
 from src.app.api import DEFAULT_DEV_ORIGINS, ApiConfig, ApiServer
 from src.app.explain import DEFAULT_STEPS
+from src.app.log_anchor import LogInputs
 from src.app.explain import run as run_explain
 from src.app.runner import Limits, Runner
 from src.app.service import EXIT_CODES, AnalysisOutcome, AnalysisService, load_report
-from src.contracts import AnalysisStatus
+from src.contracts import AnalysisStatus, SamplingPhase
 from src.waveform.cache import DEFAULT_CACHE_DIR
 from src.waveform.options import (
     DEFAULT_FST_TIMEOUT_S,
@@ -130,19 +131,52 @@ def _parser() -> argparse.ArgumentParser:
     explain.add_argument("--anchor", type=Path, default=None, metavar="CAPTURE",
                          help="a captured cocotb failure (.waveroot/runs/<id>/anchors/*.json) to resolve against its "
                               "waveform using its context sidecar, then analyze")
+    explain.add_argument("--log", type=Path, default=None, metavar="SIM_LOG",
+                         help="a Verilator or Icarus Verilog log to resolve against --wave and --rtl, then analyze; "
+                              "needs --wave, --simulator, --rtl, --trace-scope, --clock, --reset and --reset-active")
     explain.add_argument("--rtl", type=Path, action="append", default=[], metavar="PATH",
-                         help="with --anchor: RTL file, or directory of .sv/.v files, for causal analysis (repeatable)")
+                         help="with --anchor or --log: RTL file, or directory of .sv/.v files (repeatable)")
     explain.add_argument("--trace-scope", default=None, metavar="SCOPE",
-                         help="with --anchor: trace path of the analyzed module instance, e.g. tb.dut (never guessed)")
+                         help="with --anchor or --log: trace path of the analyzed module instance, e.g. tb.dut "
+                              "(never guessed)")
     explain.add_argument("--top", default=None, metavar="MODULE",
-                         help="with --anchor: top module to analyze when the RTL holds more than one")
+                         help="with --anchor or --log: top module to analyze when the RTL holds more than one")
     explain.add_argument("--unnamed-root", default=None, metavar="NAME",
-                         help="with --anchor: name for the trace's unnamed root scope (Track A's explicit mapping, "
-                              "e.g. TOP for older Verilator); not needed when the capture's context "
-                              "records it, and refused if it differs; never applied implicitly")
+                         help="with --anchor or --log: name for the trace's unnamed root scope (Track A's explicit "
+                              "mapping, e.g. TOP for older Verilator); for --anchor not needed when the capture's "
+                              "context records it, and refused if it differs; never applied implicitly")
+    log_group = explain.add_argument_group("simulator log (--log); declared, never guessed")
+    log_group.add_argument("--wave", type=Path, default=None, metavar="TRACE",
+                           help="the same run's .vcd or .fst trace")
+    log_group.add_argument("--simulator", choices=("verilator", "icarus"), default=None,
+                           help="the simulator that wrote the log")
+    log_group.add_argument("--clock", default=None, metavar="PATH", help="trace path of the sampling clock")
+    log_group.add_argument("--reset", default=None, metavar="PATH", help="trace path of the reset")
+    log_group.add_argument("--reset-active", choices=("0", "1"), default=None, help="the reset's active level")
+    log_group.add_argument("--phase", choices=tuple(p.value for p in SamplingPhase), default="before",
+                           help="sampling phase at the edge (default before, as for SystemVerilog assertions); "
+                                "the resolver checks it against the assertion and refuses a mismatch")
+    log_group.add_argument("--time-unit", default=None, metavar="UNIT",
+                           help="unit of the bare tick counts the simulator prints, e.g. 1ps (its global time "
+                                "precision); overrides --config; must equal the trace's $timescale")
+    log_group.add_argument("--config", type=Path, default=None, metavar="WAVEROOT_YML",
+                           help="a .waveroot.yml with log_parser rules and time_unit (never looked up implicitly)")
+    log_group.add_argument("--test-name", default=None, metavar="NAME",
+                           help="name of the failing test (default: the log's file name)")
+    log_group.add_argument("--include-dir", type=Path, action="append", default=[], metavar="DIR",
+                           help="include directory for elaborating the RTL (repeatable)")
+    log_group.add_argument("--define", action="append", default=[], metavar="NAME[=VALUE]",
+                           help="preprocessor define the simulation was built with (repeatable)")
+    log_group.add_argument("--simulator-root", action="append", default=[], metavar="NAME",
+                           help="a leading scope component the simulator adds, e.g. TOP (spec 17.2; repeatable)")
+    log_group.add_argument("--event", type=_positive_int, default=1, metavar="N",
+                           help="which failure in the log to explain, in log order (default 1, the first)")
+    log_group.add_argument("--allow-unclassified", action="store_true",
+                           help="explain the failure even when other error-looking lines match no rule "
+                                "(they are counted in the notes, not analyzed)")
     explain.add_argument("--causal-timeout", dest="causal_timeout_s", type=_seconds, default=None,
                          metavar="SECONDS",
-                         help=f"with --anchor: wall-clock limit for causal analysis, which runs in a child process "
+                         help=f"with --anchor or --log: wall-clock limit for causal analysis, which runs in a child process "
                               f"stopped on this limit or on Ctrl-C (default {EXPLAIN_CAUSAL_TIMEOUT_S:g}); a timeout "
                               "leaves the failure reported, unlocalized")
     explain.add_argument("--rtl-root", type=Path, default=None, metavar="DIR",
@@ -227,10 +261,39 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "explain":
         anchor_only = bool(args.rtl or args.trace_scope or args.top or args.unnamed_root
                            or args.causal_timeout_s is not None)
-        if anchor_only and args.anchor is None:
+        if anchor_only and args.anchor is None and args.log is None:
             print("waveroot explain: --rtl, --trace-scope, --top, --unnamed-root and --causal-timeout "
-                  "apply only with --anchor", file=sys.stderr)
+                  "apply only with --anchor or --log", file=sys.stderr)
             return EXIT_CODES[AnalysisStatus.INVALID_INPUT]
+        log_flags = {
+            "--wave": args.wave, "--simulator": args.simulator, "--clock": args.clock, "--reset": args.reset,
+            "--reset-active": args.reset_active, "--time-unit": args.time_unit, "--config": args.config,
+            "--test-name": args.test_name, "--include-dir": args.include_dir, "--define": args.define,
+            "--simulator-root": args.simulator_root, "--event": None if args.event == 1 else args.event,
+            "--allow-unclassified": args.allow_unclassified or None,
+            "--phase": None if args.phase == "before" else args.phase,
+        }
+        given = [flag for flag, value in log_flags.items() if value not in (None, [])]
+        if args.log is None and given:
+            print(f"waveroot explain: {', '.join(given)} apply only with --log", file=sys.stderr)
+            return EXIT_CODES[AnalysisStatus.INVALID_INPUT]
+        log: LogInputs | None = None
+        if args.log is not None:
+            required = {"--wave": args.wave, "--simulator": args.simulator, "--rtl": args.rtl,
+                        "--trace-scope": args.trace_scope, "--clock": args.clock, "--reset": args.reset,
+                        "--reset-active": args.reset_active}
+            missing = [flag for flag, value in required.items() if value in (None, [])]
+            if missing:
+                print(f"waveroot explain: --log needs {', '.join(missing)} (never guessed)", file=sys.stderr)
+                return EXIT_CODES[AnalysisStatus.INVALID_INPUT]
+            log = LogInputs(
+                log=args.log, wave=args.wave, simulator=args.simulator, clock_path=args.clock,
+                reset_path=args.reset, reset_active=args.reset_active, phase=SamplingPhase(args.phase),
+                test_name=args.test_name, time_unit=args.time_unit, config=args.config,
+                include_dirs=tuple(args.include_dir), defines=tuple(args.define),
+                simulator_roots=tuple(args.simulator_root), event_number=args.event,
+                allow_unclassified=args.allow_unclassified,
+            )
         cancel = threading.Event()
         analysis = AnalysisInputs(
             tuple(args.rtl), None, args.trace_scope, args.top, args.unnamed_root,
@@ -241,11 +304,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         def on_explain_interrupt(signum: int, frame: FrameType | None) -> None:
             cancel.set()
 
-        previous = signal.signal(signal.SIGINT, on_explain_interrupt) if args.anchor is not None else None
+        bounded = args.anchor is not None or args.log is not None
+        previous = signal.signal(signal.SIGINT, on_explain_interrupt) if bounded else None
         try:
             return run_explain(args.record, rtl_root=args.rtl_root, steps=args.steps, as_json=args.json,
                                color=args.color, stdout=sys.stdout, stderr=sys.stderr,
-                               anchor=args.anchor, analysis=analysis)
+                               anchor=args.anchor, analysis=analysis, log=log)
         finally:
             if previous is not None:
                 signal.signal(signal.SIGINT, previous)

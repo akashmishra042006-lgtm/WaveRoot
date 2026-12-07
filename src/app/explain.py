@@ -27,7 +27,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TextIO
 
-from src.app.anchor import AnalysisInputs, AnchorInputError, Evidence, resolve_anchor
+from src.app.anchor import AnalysisInputs, AnchorInputError, AnchorOutcome, Evidence, resolve_anchor
+from src.app.log_anchor import LogInputs
 from src.app.service import EXIT_CODES, RECORD_NAME, load_report
 from src.contracts import (
     AnalysisStatus,
@@ -346,7 +347,7 @@ def render_text(ex: Explanation, *, color: bool) -> str:
     if r.evidence is not None:
         e = r.evidence
         out += ["", s.bold("Evidence")]
-        out.append(f"  capture   {e.path}")
+        out.append(f"  {'log      ' if e.kind == 'sim_log' else 'capture  '} {e.path}")
         out.append(f"  sha256    {e.sha256}")
         out.append(f"  kind      {e.kind}, resolved by {e.resolver}")
         if e.check_id is not None:
@@ -354,7 +355,8 @@ def render_text(ex: Explanation, *, color: bool) -> str:
             out.append(f"  oracle    {e.expectation_origin}")
         out.append(f"  waveform  {e.waveform_path or 'none'}")
         if e.context_path is not None:
-            out.append(f"  context   {e.context_path} (sha256 {e.context_sha256})")
+            label = "config   " if e.kind == "sim_log" else "context  "
+            out.append(f"  {label} {e.context_path} (sha256 {e.context_sha256})")
     if r.diagnostics:
         out += ["", s.bold("Diagnostics")]
         out += [f"  {code}: {message}" for code, message in r.diagnostics]
@@ -410,13 +412,17 @@ def load_anchor(path: Path, inputs: AnalysisInputs) -> Result:
         outcome = resolve_anchor(path, inputs)
     except AnchorInputError as exc:
         raise ExplainError(str(exc)) from None
+    return _from_outcome(outcome, f"{outcome.evidence.test_name} (anchor)")
+
+
+def _from_outcome(outcome: AnchorOutcome, title: str) -> Result:
     report = outcome.report if isinstance(outcome.report, CausalReport) else None
     diagnostics = outcome.diagnostics
     if report is not None:
         diagnostics += tuple((d.code, d.message) for d in report.diagnostics)
     return Result(
         outcome.status,
-        f"{outcome.evidence.test_name} (anchor)",
+        title,
         None,
         outcome.failure,
         report,
@@ -426,19 +432,35 @@ def load_anchor(path: Path, inputs: AnalysisInputs) -> Result:
     )
 
 
+def load_log(log: LogInputs, inputs: AnalysisInputs) -> Result:
+    """Resolve a simulator log's failure (``--log``) and analyze it."""
+    from src.app.log_anchor import resolve_log
+
+    try:
+        outcome = resolve_log(log, inputs)
+    except AnchorInputError as exc:
+        raise ExplainError(str(exc)) from None
+    return _from_outcome(outcome, f"{outcome.evidence.test_name} (log)")
+
+
 def run(
     record: Path | None, *, rtl_root: Path | None, steps: int, as_json: bool, color: str,
     stdout: TextIO, stderr: TextIO, cwd: Path | None = None,
     anchor: Path | None = None, analysis: AnalysisInputs | None = None,
+    log: LogInputs | None = None,
 ) -> int:
     try:
-        if (record is None) == (anchor is None):
-            raise ExplainError("give either a saved RECORD or --anchor CAPTURE, not both")
-        if anchor is not None:
+        if sum(x is not None for x in (record, anchor, log)) != 1:
+            raise ExplainError("give exactly one of a saved RECORD, --anchor CAPTURE, or --log LOG")
+        if anchor is not None or log is not None:
             inputs = analysis or AnalysisInputs()
             if rtl_root is not None:
                 inputs = dataclasses.replace(inputs, rtl_root=rtl_root)
-            result = load_anchor(anchor, inputs)
+            if anchor is not None:
+                result = load_anchor(anchor, inputs)
+            else:
+                assert log is not None
+                result = load_log(log, inputs)
         else:
             assert record is not None
             result = load(record)
@@ -462,4 +484,4 @@ def run(
     return ex.exit_code
 
 
-__all__: Sequence[str] = ("ExplainError", "explain", "load", "load_anchor", "render_text", "run", "to_json")
+__all__: Sequence[str] = ("ExplainError", "explain", "load", "load_anchor", "load_log", "render_text", "run", "to_json")
