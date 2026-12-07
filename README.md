@@ -6,7 +6,8 @@ back to SystemVerilog source locations.
 
 ## Current status
 
-All three tracks are implemented on `main`:
+All three tracks are implemented on `main`, and Phase 2 adds explaining
+failures from cocotb testbenches (see "Explain a failing cocotb test" below):
 
 - **Track A** (`src/waveform/`): VCD/FST parsing, time queries, and golden-model
   comparison.
@@ -63,6 +64,99 @@ npm --prefix ui ci && npm --prefix ui run dev
 
 To reproduce the release numbers, see "Reproducing the evidence" in
 [docs/release-notes.md](docs/release-notes.md).
+
+## Explain a failing cocotb test (Phase 2)
+
+WaveRoot can start from a failure your cocotb testbench already reports, with
+no golden model. It:
+1. captures the failure;
+2. after the simulator exits, finds the exact signal, cycle and clock edge in
+   that run's waveform;
+3. runs the same causal analysis as `analyze`, ranking candidate source lines.
+
+```sh
+uv sync --locked --extra cocotb       # cocotb plus pytest; the simulators are separate
+uv run --extra cocotb python examples/cocotb_counter/run.py
+```
+
+That example (Icarus, about 10 s) runs a counter that counts by two where its
+test expects one. The output ends with:
+
+```
+WaveRoot  test_counter.counts_by_one (anchor)  FAIL
+  signal    tb.dut.q
+  when      epoch 0 cycle 0, after the clock edge settles, 20000 ps
+  expected  0x1 (4'b0001)
+  actual    0x2 (4'b0010)
+Top suspects
+  #1  counter.sv:4
+      `q <= q + 4'd2` executed at the cycle 0 clock edge (20000 ps) ...
+```
+
+### On your own testbench
+
+Follow [examples/cocotb_counter/](examples/cocotb_counter/):
+
+1. **Wrap your runner** with `waveroot_watch`:
+   ```python
+   from src.hooks.cocotb_plugin import waveroot_watch
+   test = waveroot_watch(runner.test, rtl="rtl/", trace_scope="tb.dut", top="dut",
+                         equality_contexts=(...), monitor_contexts=(...))
+   test(hdl_toplevel="tb", test_module="test_dut", waves=True)
+   ```
+   - **`trace_scope`** is the trace path of the analyzed instance, and **`top`**
+     is its module. WaveRoot never guesses them. Without `rtl` and
+     `trace_scope`, the failure is located but not analyzed.
+   - **The waveform:** WaveRoot needs exactly one fresh `.vcd`/`.fst` in the test
+     or build directory, or the path in `extra_env={"WAVEROOT_WAVEFORM": ...}`.
+2. **Declare what each failing check compares.** Captures without a
+   declaration are kept, but not explained (exit 2):
+   - **A plain `assert` on one signal:** an `EqualityContext`, giving the test
+     name, the signal, the DUT's own clock and reset ports, the reset polarity,
+     the phase the test reads in, the expected value, and how both values are
+     written.
+   - **A monitor or scoreboard check:** sample with
+     `src.hooks.monitor_capture.sample_monitor_value`, record the clock edge you
+     compare at with `record_monitor_equality_edge`, and raise
+     `MonitorEqualityFailure(check)`. Declare it with a `MonitorContext`.
+     `benchmarks/picorv32/` does this; try it with
+     `uv run --with cocotb==1.9.2 python benchmarks/picorv32/run.py --bug bug_03_alu_slt_unsigned --waveroot`.
+3. **Read the result.** WaveRoot prints its explanation after the run. To
+   explain a capture again later:
+   ```sh
+   uv run waveroot explain --anchor .waveroot/runs/<id>/anchors/<test>.json \
+       --rtl rtl/ --trace-scope tb.dut --top dut [--json]
+   ```
+
+**Exit codes:**
+
+| Code | Meaning |
+| --- | --- |
+| 1 | The failure was found in the waveform (with suspects, if analyzed) |
+| 2 | Unusable input, such as no declaration or no waveform |
+| 3 | Inconclusive; the reason code is printed |
+
+**Things that make a result inconclusive** (WaveRoot refuses rather than
+guessing):
+- **The failure is the trace's last instant.** The trace's final timestamp
+  may be incomplete, so it is never read. If the failing test runs last, add a
+  short test after it (see the example's `finish_trace`).
+- **Reset changes on a clock edge.** Drive reset on the falling edge.
+- **Clock or reset paths outside the analyzed instance.** Declare the DUT's own
+  ports (`tb.dut.clk`, not `tb.clk`); otherwise Track B stops at the failing
+  signal.
+
+**Current limits:**
+- **One signal against one expected value.** Multi-signal and protocol-history
+  checks are not supported (spec §17).
+- **cocotb versions:** 1.9 and 2.1 are tested. Verilator below 5.036 needs
+  cocotb 1.9. On Apple silicon, cocotb 1.9.2 must be built from source; see
+  `benchmarks/picorv32/README.md`.
+- **`pytest --waveroot` captures only.** It has no way to supply
+  declarations yet, so its captures can't be explained. Use `waveroot_watch`.
+- **Localization on large designs is limited by Track B's coverage.** On
+  PicoRV32, the failures resolve but the injected lines are not ranked yet
+  (issue #67).
 
 ## Team ownership
 
