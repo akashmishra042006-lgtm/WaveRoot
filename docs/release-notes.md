@@ -1,11 +1,11 @@
 # WaveRoot 0.2.0 — release notes (DRAFT, not released)
 
-> **Draft.** These notes describe Phase 2 as it stands on December 3, 2026.
-> Items marked *pending* are in open PRs and are not on `main` yet. Before
-> tagging:
-> 1. Merge the pending PRs (or drop their sections).
-> 2. Re-run every command under "Reproducing the evidence" on the merged
->    `main`, and replace each number with what it prints.
+> **Draft.** These notes describe `main` at 0524108 on December 7, 2026.
+> Everything below is merged except what is marked *pending*: `explain --log`
+> (P3-04, Track C) and B-06 (#67, now taken by Dev 1). Before tagging:
+> 1. Merge the pending work (or drop its sections).
+> 2. Re-run every command under "Reproducing the evidence" on that `main`,
+>    and replace each number with what it prints.
 > 3. Remove this box.
 >
 > Nothing below has been adjusted after it was observed.
@@ -17,14 +17,18 @@ failure a testbench already reports** instead: a cocotb assertion, a monitor
 check or a simulator log line. WaveRoot ties that failure to the exact signal,
 cycle and time in the waveform, then runs the same causal analysis on it.
 
-### Explain a captured failure: `waveroot explain --anchor` (*pending: #50 → #54 → #58 → #61 → #62 → #63*)
+### Explain a captured failure: `waveroot explain --anchor` (#50, #54, #58, #61–#63, merged in #71)
 
 ```sh
 uv sync --locked --extra cocotb
-uv run pytest --waveroot --waveroot-rtl rtl/ --waveroot-trace-scope tb.dut   # pytest runners
+uv run --extra cocotb python examples/cocotb_counter/run.py   # a runnable example (#79)
 uv run waveroot explain --anchor .waveroot/runs/<id>/anchors/<test>.json \
     --rtl rtl/dut.sv --trace-scope tb.dut [--top dut] [--json]
 ```
+
+The README's "Explain a failing cocotb test" section (#79) walks through it:
+wrap the cocotb runner with `waveroot_watch`, declare what each failing check
+compares, and read the explanation printed after the run.
 
 - **Capture (#50):** the cocotb hook records failed tests, including the exact
   simulator time of the failure, without changing the testbench. Analysis runs
@@ -50,8 +54,30 @@ uv run waveroot explain --anchor .waveroot/runs/<id>/anchors/<test>.json \
     unusable input.
   - **Evidence link:** the output always names the capture file and its
     SHA-256, so a report can be traced back to its evidence.
+  - **Bounded analysis (#75):** Track B runs in a child process that
+    `--causal-timeout` (default 120 s) or Ctrl-C stops cleanly.
+  - **A failure at the trace's last instant (#80):** the refusal now says what
+    to do (let the simulation run past the failure) instead of only "outside
+    trace coverage".
 
-### PicoRV32 benchmark (#49, #52, #59; monitor evidence *pending: #65, #66*)
+### Simulator logs: parser and resolver (#51, #81); `explain --log` *pending*
+
+- **Log parser:** Verilator and Icarus run-time failures (`Assertion failed`,
+  `$error`, `$fatal`, convergence failures) become failure events. Compile
+  diagnostics never do, and a failed build is refused, so a stale waveform is
+  never analyzed. cocotb's and GPI's own log records are not mistaken for
+  errors (#81). An optional `.waveroot.yml` adds custom rules.
+- **Assertion lookup (pyslang):** finds the assertion or `$error` site a log
+  line names, including macro expansions and include files.
+- **Log anchor resolver:** turns a site whose expression is one signal with
+  one required value into an exact failure anchor, checked against the trace.
+  Otherwise it refuses with the reason.
+- **Not yet a command:** these are library pieces. `waveroot explain --log`
+  (P3-04) is Track C's next step. A default Verilator run stops on the failed
+  assertion before the failing edge reaches the waveform; runs need
+  `+verilator+error+limit+<n>` (plan P2-B-06).
+
+### PicoRV32 benchmark (#49, #52, #59, #65, #66)
 
 - **A larger design (#49):** a real RISC-V core (`picorv32_axi`, vendored
   unchanged) with a cocotb 1.9 testbench, an AXI4-Lite memory model, a protocol
@@ -62,19 +88,30 @@ uv run waveroot explain --anchor .waveroot/runs/<id>/anchors/<test>.json \
   - handshake time is kept separate from assertion time;
   - older Verilator's unnamed root scope is mapped explicitly
     (`unnamed_root="TOP"`) instead of the trace being edited.
-- **macOS and newer Verilator (*pending: #65*):** builds on macOS (Homebrew
+- **macOS and newer Verilator (#65):** builds on macOS (Homebrew
   lz4), and `localize.py` recognizes both the Verilator 5.020 and 5.054 trace
   layouts.
-- **Monitor evidence (*pending: #66*):** `run.py --waveroot` turns a wrong
+- **Monitor evidence (#66):** `run.py --waveroot` turns a wrong
   full-word store into monitor evidence that `explain --anchor` resolves.
+
+- **Apple silicon (#69):** how to build cocotb 1.9.2, which has no arm64
+  wheel, for the benchmark.
+- **End-to-end test (#77):** `tests/test_p2_e2e.py` runs the clean core and
+  every bug through capture, `explain --anchor` and Track B, next to the
+  Phase 1 golden path. Ranks are reported, not asserted. It also adds the cold
+  onboarding test steps (`docs/onboarding_test.md`), not run yet.
 
 ### Other changes on `main`
 
-- **UI (#44, #46, #57):**
+- **UI (#44, #46, #57, #78):**
   - a `waveroot` command in the UI;
   - a public read-only viewer for Vercel;
   - clearer suspect cards;
-  - the failure's evidence on the first screen.
+  - the failure's evidence on the first screen;
+  - thousands separators and an optional light theme (#78).
+- **Track B (#60):** a call statement that changes no signal (PicoRV32's empty
+  `` `assert`` task) no longer stops the slice.
+- **CI (#74):** fails when `AGENTS.md` drifts from `CLAUDE.md`.
 - **Contracts (#47, #56):** additive failure-ingestion contracts and the
   monitor evidence envelope. Schema-1 models are unchanged.
 - **Licensing and dependencies (#45, #48):** MIT license; PyYAML for the
@@ -83,8 +120,10 @@ uv run waveroot explain --anchor .waveroot/runs/<id>/anchors/<test>.json \
 ## Results
 
 Measured on macOS (Apple silicon, Verilator 5.054, Icarus 13.0, cocotb 1.9.2
-and 2.1.0) on December 3, 2026, with the pending PRs merged locally. *Re-run on
-merged `main` before tagging.*
+and 2.1.0). The small-DUT results are from December 3, 2026, with the then
+pending PRs merged locally. The PicoRV32 results and the test suite were
+re-run on merged `main` (0524108) on December 7, 2026. Akash (Dev 3) got the
+same PicoRV32 results on Linux with Verilator 5.020 (#77).
 
 ### Capture to explanation, real simulators
 
@@ -103,34 +142,38 @@ merged `main` before tagging.*
 
   For bug 3, the sample is at 5,365,000 ps, the edge at 5,370,000 ps and the
   Python failure at 5,380,000 ps. `explain --anchor` resolves it to
-  `picorv32_axi.mem_axi_wdata`, epoch 0, cycle 532.
+  `picorv32_axi.mem_axi_wdata`, epoch 0, cycle 532. Bug 1 resolves to the same
+  signal at cycle 677 (6,820,000 ps).
 
 ### PicoRV32 localization
 
-| Bug | Rank of the mutated line |
-| --- | --- |
-| Bug 2 | 1, line-precise. Same on Verilator 5.020 (CI) and 5.054 |
-| Bug 1 | Not ranked |
-| Bug 3 | Not ranked |
+From `tests/test_p2_e2e.py` (#77) on merged `main`:
 
-Bugs 1 and 3 stay unranked through both the golden path and the monitor path,
-even with #60 merged and much higher limits. The slice stops at blocking
+| Bug | Phase 2 path (capture → `explain --anchor`) | Phase 1 golden path |
+| --- | --- | --- |
+| Bug 1 (`bgeu` signed) | Resolved; mutated line not ranked | Not ranked |
+| Bug 2 (AXI `wvalid` held) | Both captures refused (exit 2): no declaration for a protocol check | **Rank 1**, line-precise |
+| Bug 3 (`slt` unsigned) | Resolved; mutated line not ranked | Not ranked |
+| Clean core | Nothing captured | — |
+
+Top-3 on the Phase 2 path: 0/3. Bug 2's golden rank is the same on Verilator
+5.020 (CI) and 5.054. Bugs 1 and 3 stay unranked on both paths, even with #60
+merged and much higher limits. The slice stops at blocking
 assignments in clocked processes (B-06, issue #67) before it reaches the ALU
 compare logic. Generate-block traversal is a later step.
 
 ### Test suite
 
-With the full pending stack merged into `main`, the unit and integration suite
-gives **1104 passed**. Its only failure was the FST test while GTKWave's
-converters were missing from `PATH`; it passes once they are installed. The
-PicoRV32 suite on macOS (with #65 and #66) gives 20 passed and 2 skipped.
+On merged `main` (0524108), December 7, 2026: `mypy src/` is clean, and the
+unit suite gives **1153 passed, 6 skipped**. The PicoRV32 suite plus the
+end-to-end test (`tests/track_c/test_picorv32.py`, `tests/test_p2_e2e.py`)
+gives **21 passed, 2 skipped**.
 
 ## Limits
 
 - **Track B coverage:** blocking assignments in clocked processes end the
-  slice (B-06, issue #67), and generate blocks are not traversed yet. The
-  empty `` `assert`` task is handled by #60 (*pending*; its review finding
-  was fixed in 399032b).
+  slice (B-06, issue #67; *in progress*), and generate blocks are not
+  traversed yet.
 - **Monitor evidence** covers one predicate only: one unmodified HDL vector
   against an externally supplied expected value. It excludes:
   - partial or byte-masked writes;
@@ -145,8 +188,15 @@ PicoRV32 suite on macOS (with #65 and #66) gives 20 passed and 2 skipped.
   but runs no analysis.
 - **Supported versions:** cocotb 1.9 and 2.1, through classic runners and
   pytest. Other versions should be tested before the range is widened.
-- **Simulator logs:** the log parser and log anchor resolver (#51) are still in
-  draft.
+  Verilator below 5.036 needs cocotb 1.9.
+- **`pytest --waveroot` only captures.** It cannot supply declarations yet,
+  so its captures are refused (exit 2) by `explain --anchor`. Use
+  `waveroot_watch`.
+- **A failure at the trace's last instant can't be explained.** The trace's
+  final timestamp is never read, so the run must go past the failure (#80
+  says so when it happens).
+- **Simulator logs:** parsed and resolved as a library (#51); there is no
+  `explain --log` command yet (*pending*, P3-04).
 - **Platforms:** Windows is supported only through WSL2 (unchanged).
 
 ## Reproducing the evidence
@@ -157,8 +207,10 @@ uv run mypy src/
 WAVEROOT_COCOTB19_PYTHON=<python with cocotb==1.9.2, pytest, pydantic> \
   uv run --extra cocotb-test pytest -m "integration or not integration"
 # PicoRV32 (Verilator; on macOS needs Homebrew lz4 and GTKWave's fst2vcd on PATH)
-uv run pytest tests/track_c/test_picorv32.py -m "integration or not integration" -v
+uv run pytest tests/track_c/test_picorv32.py tests/test_p2_e2e.py -m "integration or not integration" -v
+WAVEROOT_E2E_REPORT=e2e.json uv run pytest tests/test_p2_e2e.py -m integration -s   # the PicoRV32 table
 uv run --with cocotb==1.9.2 python benchmarks/picorv32/run.py --bug bug_03_alu_slt_unsigned --waveroot
+uv run --extra cocotb python examples/cocotb_counter/run.py   # README example; top suspect counter.sv:4
 ```
 
 ## Release decisions (Dev 1)
