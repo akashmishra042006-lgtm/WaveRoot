@@ -791,12 +791,26 @@ class _Lowerer:
         for assign in assigns:
             by_target.setdefault(assign.target, []).append(assign)
         written = set(by_target)
+        # B-06: in a clocked process, a blocking write takes effect at once, so only the
+        # signals it writes and the reads placed after it differ from the traced values.
+        blocking = {assign.target for assign in assigns if assign.blocking}
         for target, group in by_target.items():
             caveats = [caveat] if caveat else []
             intermediate: tuple[str, ...] = ()
+            refused = unsupported
             procedural = process not in (ProcessKind.CONTINUOUS, ProcessKind.PORT)
             if edge_type is EdgeType.COMBINATIONAL and procedural:
                 found = _intermediate_reads(assigns, group, written)
+                caveats.extend(found.values())
+                intermediate = tuple(found)
+            elif edge_type is EdgeType.SEQUENTIAL and blocking:
+                if refused is None and target in blocking:
+                    refused = (
+                        "blocking assignment in a clocked process; its value is visible to "
+                        "other processes at the same edge in simulator order, which is not "
+                        "reconstructed yet"
+                    )
+                found = _clocked_intermediate_reads(assigns, group, blocking)
                 caveats.extend(found.values())
                 intermediate = tuple(found)
             self._drivers.setdefault(target, []).append(
@@ -807,7 +821,7 @@ class _Lowerer:
                     clock=clock,
                     assigns=tuple(group),
                     span=span,
-                    unsupported=unsupported,
+                    unsupported=refused,
                     caveats=tuple(caveats),
                     intermediate=intermediate,
                 )
@@ -1094,15 +1108,6 @@ class _Lowerer:
                     "waiting on it, so its outputs can hold a value computed from an earlier "
                     "value of that signal"
                 )
-        if (
-            unsupported is None
-            and timing.edge_type is EdgeType.SEQUENTIAL
-            and any(assign.blocking for assign in assigns)
-        ):
-            unsupported = (
-                "blocking assignment in a clocked process; intra-process ordering is not "
-                "reconstructed yet"
-            )
         self._add_drivers(assigns, timing.edge_type, process, timing.clock, span, unsupported, caveat)
 
     def _classify_timing(self, timing: ast.TimingControl) -> _Timing:
@@ -2200,6 +2205,51 @@ def _intermediate_reads(
                     f"{signal} is read by `{assign.text}` before its last blocking "
                     "assignment in the same process; the value read is an intermediate "
                     "that the trace does not record",
+                )
+    return found
+
+
+def _clocked_intermediate_reads(
+    ordered: Sequence[GuardedAssign], group: Sequence[GuardedAssign], blocking: set[str]
+) -> dict[str, str]:
+    """B-06: reads in a clocked process that may see a blocking write made earlier in it.
+
+    A clocked process reads every signal's value from before the edge, which
+    the trace records, except a signal the same process has already written
+    with a blocking assignment: that read sees the new, unrecorded value. A
+    read counts as possibly after such a write when any blocking write to the
+    signal comes earlier in execution order, whichever branch it is on.
+    Positions follow ``_intermediate_reads``: an assignment reads at its own
+    position, and a guard at the first assignment that carries it.
+    """
+    first_write: dict[str, int] = {}
+    for position, assign in enumerate(ordered):
+        if assign.blocking:
+            first_write.setdefault(assign.target, position)
+    positions = {id(assign): position for position, assign in enumerate(ordered)}
+    evaluated: dict[int, int] = {}
+    for position, assign in enumerate(ordered):
+        for guard in assign.guards:
+            evaluated.setdefault(guard.decision, position)
+    found: dict[str, str] = {}
+    for assign in group:
+        reads: list[tuple[str, int]] = [
+            (signal, positions[id(assign)])
+            for operand in (assign.rhs, *assign.index_operands)
+            for signal in ir.signals_of(operand)
+        ]
+        for guard in assign.guards:
+            for operand in ir.guard_operands(guard):
+                reads.extend(
+                    (signal, evaluated[guard.decision]) for signal in ir.signals_of(operand)
+                )
+        for signal, position in reads:
+            if signal in blocking and first_write[signal] < position:
+                found.setdefault(
+                    signal,
+                    f"{signal} is read by `{assign.text}` after a blocking assignment to it "
+                    "in the same clocked process; the value read is an intermediate that "
+                    "the trace does not record",
                 )
     return found
 

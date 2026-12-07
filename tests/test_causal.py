@@ -3732,3 +3732,86 @@ def test_analyze_failure_refuses_sources_outside_the_root(
         analyze_failure(
             fifo_failure, fifo_provider, [tmp_path / "missing.sv"], root=tmp_path, options=options
         )
+
+
+# --------------------------------------------------------------------------
+# B-06 (issue #67): blocking assignments in clocked processes
+# --------------------------------------------------------------------------
+
+B06_HEADER = (
+    "module m (input logic clk, s, input logic [3:0] a, b,\n"
+    "          output logic [3:0] y, w);\n"
+    "  logic t;\n"
+)
+
+
+def test_b06_read_after_a_blocking_write_in_a_clocked_process_is_intermediate(
+    tmp_path: Path,
+) -> None:
+    """``if (t)`` reads the ``t = s`` just written, not the traced pre-edge t (0)."""
+    design = build(
+        tmp_path,
+        B06_HEADER + "  always @(posedge clk) begin\n"
+        "    t = s;\n"
+        "    if (t) y <= a;\n"
+        "    else y <= b;\n"
+        "    w <= a;\n"
+        "  end\n"
+        "endmodule\n",
+    )
+    (y_driver,) = design.drivers["y"]
+    assert y_driver.unsupported is None and y_driver.intermediate == ("t",)
+    # A nonblocking target that reads no blocking-written value is modeled exactly.
+    (w_driver,) = design.drivers["w"]
+    assert w_driver.unsupported is None and w_driver.intermediate == ()
+    # The blocking target itself stays refused: other processes may see it mid-edge.
+    (t_driver,) = design.drivers["t"]
+    assert t_driver.unsupported is not None
+    assert "blocking assignment in a clocked process" in t_driver.unsupported
+
+    provider = static_provider({**PICK_VALUES, "s": "1", "t": "0", "w": "1010"})
+    report = slice_failure(PICK_FAILURE, provider, design, OPTIONS)
+    y = ("y", 2, SETTLED)
+    assert branches(edges_of(report, ("a", 2, BEFORE), y)) == {BranchStatus.UNKNOWN}
+    assert branches(edges_of(report, ("b", 2, BEFORE), y)) == {BranchStatus.UNKNOWN}
+    assert not [e for e in report.edges if e.target == node_of(report, *y).id
+                and e.source.startswith("t.")]  # fmt: skip
+    assert report.truncated and "INTERMEDIATE_VALUE" in codes(report)
+    assert "UNSUPPORTED_DRIVER" not in codes(report)
+
+
+def test_b06_read_before_the_blocking_write_sees_the_traced_value(tmp_path: Path) -> None:
+    """Control: ``if (t)`` precedes ``t = s``, so it reads the pre-edge t the trace holds."""
+    design = build(
+        tmp_path,
+        B06_HEADER + "  always @(posedge clk) begin\n"
+        "    if (t) y <= a;\n"
+        "    else y <= b;\n"
+        "    t = s;\n"
+        "  end\n"
+        "endmodule\n",
+    )
+    (y_driver,) = design.drivers["y"]
+    assert y_driver.unsupported is None and y_driver.intermediate == ()
+    report = slice_failure(
+        PICK_FAILURE, static_provider({**PICK_VALUES, "s": "0", "t": "1"}), design, OPTIONS
+    )
+    y = ("y", 2, SETTLED)
+    assert branches(edges_of(report, ("a", 2, BEFORE), y)) == {BranchStatus.RETAINED}
+    assert branches(edges_of(report, ("b", 2, BEFORE), y)) == {BranchStatus.PRUNED}
+    assert has_node(report, "t") and "INTERMEDIATE_VALUE" not in codes(report)
+
+
+def test_b06_write_on_an_earlier_branch_still_counts(tmp_path: Path) -> None:
+    """A blocking write on any earlier path may have executed, so the later read is unknown."""
+    design = build(
+        tmp_path,
+        B06_HEADER + "  always @(posedge clk) begin\n"
+        "    if (s) t = 1'b1;\n"
+        "    if (t) y <= a;\n"
+        "    else y <= b;\n"
+        "  end\n"
+        "endmodule\n",
+    )
+    (y_driver,) = design.drivers["y"]
+    assert y_driver.unsupported is None and y_driver.intermediate == ("t",)
