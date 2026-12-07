@@ -11,9 +11,18 @@ export function loadTheme(): Theme {
 export function saveTheme(theme: Theme): void {
   try { window.localStorage.setItem(THEME_KEY, theme); } catch { /* the choice lasts this visit only */ }
 }
-/** The stylesheet's light tokens apply under ``<html data-theme="light">``. */
+/** The stylesheet's light tokens apply under ``<html data-theme="light">``.
+ * Transitions are off while the theme changes: otherwise a button's text
+ * switches at once while its background fades, briefly showing the new text
+ * colour on the old background (white on cyan, 1.7:1). */
 export function applyTheme(theme: Theme): void {
-  document.documentElement.dataset.theme = theme;
+  const root = document.documentElement;
+  root.dataset.themeSwitching = "";
+  root.dataset.theme = theme;
+  void root.offsetHeight; // apply the new colours now, with transitions off
+  const done = () => { delete root.dataset.themeSwitching; };
+  if (typeof window.requestAnimationFrame === "function") window.requestAnimationFrame(done);
+  else done();
 }
 
 export const ThemeContext = createContext<Theme>("dark");

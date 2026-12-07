@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
-import { THEME_KEY, loadTheme } from "../theme";
+import { THEME_KEY, applyTheme, loadTheme } from "../theme";
 
 afterEach(() => {
   window.localStorage.clear();
@@ -39,5 +39,13 @@ describe("colour theme", () => {
     render(<App />);
     await user.click(screen.getByTestId("theme-toggle"));
     expect(document.documentElement.dataset.theme).toBe("light"); // for this visit only
+  });
+
+  it("turns transitions off only for the frame the theme changes in", async () => {
+    applyTheme("light");
+    expect(document.documentElement.dataset.theme).toBe("light");
+    expect(document.documentElement.dataset.themeSwitching).toBe("");  // no fade between themes
+    await new Promise((resolve) => window.requestAnimationFrame(() => resolve(null)));
+    expect(document.documentElement.dataset.themeSwitching).toBeUndefined();  // hover fades work again
   });
 });
