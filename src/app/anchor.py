@@ -250,6 +250,35 @@ def _refusal(error: ContractError) -> tuple[AnalysisStatus, str, str]:
     return AnalysisStatus.INCONCLUSIVE, code, str(error)
 
 
+def _coverage_hint(
+    error: ContractError, event: RawFailureEvent, wave: WaveformProvider
+) -> tuple[str, ...]:
+    """Say what to do when the failure lies past the trace's readable end.
+
+    The refusal itself is Track A's, reported unchanged. The common cause is a
+    run that stopped at the failure (the failing test ran last), so the failing
+    instant is the trace's final timestamp, which is never read.
+    """
+    from src.contracts import OutOfRangeError
+
+    if not isinstance(error, OutOfRangeError) or event.sim_time_ps is None:
+        return ()
+    try:
+        end = wave.get_coverage().end_ps
+    except ContractError:
+        return ()
+    if event.sim_time_ps <= end:
+        return ()
+    hint = (
+        f"The failure at {event.sim_time_ps} ps is past the trace's last readable instant "
+        f"({end} ps); a trace's final timestamp is never read, because it may be incomplete. "
+        "This usually means the simulation stopped at the failure, for example because the "
+        "failing test ran last. Let the simulation run past it, e.g. with a short test after "
+        "the failing one, and capture again."
+    )
+    return (hint,)
+
+
 def resolve_anchor(path: Path, inputs: AnalysisInputs) -> AnchorOutcome:
     """Raises AnchorInputError for unusable input; otherwise returns an outcome."""
     from src.hooks.equality_transport import context_path
@@ -321,7 +350,9 @@ def resolve_anchor(path: Path, inputs: AnalysisInputs) -> AnchorOutcome:
         failure = resolver.resolve(event, wave)
     except ContractError as error:
         status, code, message = _refusal(error)
-        return AnchorOutcome(status, evidence, None, None, ((code, message),))
+        return AnchorOutcome(
+            status, evidence, None, None, ((code, message),), _coverage_hint(error, event, wave)
+        )
     notes: tuple[str, ...] = (f"Resolution: {failure.detail}",)
     if unnamed_root is not None:
         origin = "recorded in the capture's context" if recorded is not None else "from --unnamed-root"
