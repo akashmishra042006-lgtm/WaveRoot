@@ -206,3 +206,23 @@ def test_unmapped_unnamed_root_says_how_to_map_it(tmp_path: Path) -> None:
     assert "invalid $scope" in err and "--unnamed-root" in err
     code, out, _ = explain("--anchor", str(path), "--unnamed-root", "TOP", "--json")
     assert code == 1 and any("from --unnamed-root" in n for n in json.loads(out)["notes"])
+
+
+def test_failure_at_the_traces_final_instant_says_what_to_do(tmp_path: Path) -> None:
+    """A run that stops at the failure: Track A's refusal is kept, with a hint."""
+    wave = vcd(tmp_path / "dump.vcd", {15: "b0010 q"})
+    text = wave.read_text()
+    wave.write_text(text[: text.index("\n#15\n")] + "\n#15\nb0010 q\n")  # the run ends at the failure
+    path = capture.write_event(raw_event(waveform_path=str(wave)), tmp_path / "anchors")
+    write_equality_context(path, equality_context())
+    code, out, _ = explain("--anchor", str(path), "--json")
+    data = json.loads(out)
+    assert code == 3 and data["status"] == "inconclusive"
+    assert [d["code"] for d in data["diagnostics"]] == ["OUT_OF_RANGE_ERROR"]  # unchanged
+    assert any("past the trace's last readable instant" in n and "short test after" in n for n in data["notes"])
+
+
+def test_no_coverage_hint_for_other_refusals(tmp_path: Path) -> None:
+    path = monitor_capture(tmp_path, {**BASE, 22: "b0110 q", 23: "b0010 q"})
+    data = json.loads(explain("--anchor", str(path), "--json")[1])
+    assert not any("last readable instant" in n for n in data["notes"])

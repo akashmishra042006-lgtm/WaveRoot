@@ -151,3 +151,38 @@ clocked-process drivers it does not model (`reg_op2`, `latched_branch`,
 `latched_store`, `reg_out`, `mem_do_*`, `mem_wordsize`, `trap`): blocking
 assignments in clocked processes, Track B ticket B-06 (#67). The node limit is
 therefore not the blocker; B-06 is.
+
+## Phase 2 end to end (`e2e.py`, P3-05)
+
+```bash
+uv run python benchmarks/picorv32/e2e.py --out DIR [--report FILE]
+```
+
+The clean core and every bug go through the Phase 2 path with no golden.
+`run.py --waveroot` runs the testbench and captures its failures with the
+cocotb hook. Each capture is explained with `waveroot explain --anchor`,
+given the patched RTL and the trace scope the run detected. Only then is the
+grader read. The same runs are also measured on the golden path above, so
+the report shows both. Every run and every capture is a row, refusals and
+errors included, and the counts are over all bugs. `tests/test_p2_e2e.py`
+runs the same measurement in CI and asserts the pipeline's behaviour, never
+the ranks. After a Track B change (for example B-06, #67), this one command
+re-measures both paths.
+
+Single run, December 7, 2026, on `main` (Verilator 5.020, cocotb 1.9.2),
+reported as found. It agrees with Dev 1's first run on Verilator 5.054
+(docs/plan_p2_part3.md):
+
+| Run | Phase 2: capture → `explain --anchor` → Track B | Golden path |
+| --- | --- | --- |
+| Clean core | No captures | n/a |
+| `bug_01_branch_bgeu_signed` | Resolved: `mem_axi_wdata`, epoch 0, cycle 677, `before`, 6,820,000 ps. 10 suspects; mutated line not among them | Not ranked |
+| `bug_02_axi_wvalid_held` | 2 captures, both refused (exit 2, no context): a protocol check, excluded by spec 17.3 | **Rank 1** |
+| `bug_03_alu_slt_unsigned` | Resolved: `mem_axi_wdata`, epoch 0, cycle 532, `before`, 5,370,000 ps. 10 suspects; mutated line not among them | Not ranked |
+
+Counts:
+- **Phase 2:** run errors 0/3, captured 3/3, resolved 2/3, analyzed 2/3, top-1 0/3, top-3 0/3.
+- **Golden path:** top-1 1/3, top-3 1/3.
+
+Bugs 1 and 3 are blocked by B-06 (#67) on both paths. Bug 2 is out of the
+Phase 2 path's scope by design.

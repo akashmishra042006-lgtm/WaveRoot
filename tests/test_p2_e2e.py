@@ -26,168 +26,34 @@ PicoRV32 testbench's opt-in ``WAVEROOT_MONITOR`` hook (spec §17.5 item 10).
 Without it, a cocotb failure carries no declared signal, and nothing can be
 anchored without guessing.
 
-The report is written to ``$WAVEROOT_E2E_REPORT`` when set (CI can keep it as
-an artifact) and printed with ``-s``.
+The measurement is ``benchmarks/picorv32/e2e.py`` (also runnable by hand);
+this test runs it and asserts. The report is written to
+``$WAVEROOT_E2E_REPORT`` when set (CI can keep it as an artifact) and printed
+with ``-s``.
 """
 
 from __future__ import annotations
 
 import json
 import os
-import subprocess
-import sys
+import shutil
 from pathlib import Path
 
 import pytest
 
-from tests.track_c.test_picorv32 import BENCH, BUGS, REPO, _run
+from benchmarks.picorv32 import e2e
+from tests.track_c.test_picorv32 import BUGS
 
-GOLDEN = "golden (Phase 1, localize.py)"
-
-
-def _mutated_line(bug: str) -> tuple[int, int]:
-    span = json.loads((BENCH / "graders" / f"{bug}.json").read_text())["mutation"][
-        "accepted_spans"
-    ][0]
-    return int(span["start_line"]), int(span["end_line"])
-
-
-def _rank(suspects: list[dict[str, object]], lines: tuple[int, int]) -> int | None:
-    """Rank of the first suspect whose line span overlaps the mutated span."""
-    for suspect in suspects:
-        where = suspect.get("location")
-        if (
-            isinstance(where, dict)
-            and where["line"] <= lines[1]
-            and lines[0] <= where["end_line"]
-        ):
-            return int(suspect["rank"])  # type: ignore[call-overload]
-    return None
-
-
-def _explain(
-    capture: str, rtl: Path, scope: str
-) -> tuple[int, dict[str, object] | None, str]:
-    cmd = [
-        sys.executable,
-        "-m",
-        "src.app.cli",
-        "explain",
-        "--anchor",
-        capture,
-        "--rtl",
-        str(rtl),
-        "--trace-scope",
-        scope,
-        "--top",
-        "picorv32_axi",
-        "--json",
-    ]
-    proc = subprocess.run(
-        cmd, cwd=REPO, capture_output=True, text=True, timeout=900, check=False
-    )
-    data = json.loads(proc.stdout) if proc.stdout.strip() else None
-    return proc.returncode, data, proc.stderr.strip()
-
-
-def _golden(runs: Path) -> dict[str, dict[str, object]]:
-    cmd = [sys.executable, str(BENCH / "localize.py"), "--runs", str(runs)]
-    proc = subprocess.run(
-        cmd, cwd=REPO, capture_output=True, text=True, timeout=900, check=False
-    )
-    try:
-        summary = json.loads(proc.stdout)
-    except json.JSONDecodeError:
-        return {
-            bug: {"status": "error", "detail": (proc.stderr or proc.stdout)[-500:]}
-            for bug in BUGS
-        }
-    return {row["bug"]: row for row in summary.get("rows", [])}
-
-
-def _capture_row(
-    bug: str | None, capture: str, rtl: Path, scope: str, edge_ps: object
-) -> dict[str, object]:
-    code, data, err = _explain(capture, rtl, scope)
-    row: dict[str, object] = {"capture": Path(capture).name, "explain_exit": code}
-    if data is None:
-        row.update(
-            status="invalid_input" if code == 2 else "error",
-            reason=err.splitlines()[-1] if err else "",
-        )
-        return row
-    evidence = data.get("evidence") or {}
-    row.update(
-        status=data["status"],
-        evidence=evidence.get("kind"),
-        check_id=evidence.get("check_id"),
-        diagnostics=sorted({d["code"] for d in data["diagnostics"]}),
-    )  # type: ignore[union-attr,index]
-    failure = data.get("failure")
-    if isinstance(failure, dict):
-        obs = failure["observation"]
-        row.update(
-            anchor=f"{failure['signal_path']} epoch {obs['epoch']} cycle {obs['cycle']} "
-            f"{obs['phase']} @ {obs['time_ps']} ps",
-            anchor_time_ps=obs["time_ps"],
-            testbench_edge_ps=edge_ps,
-        )
-    causal = data.get("causal")
-    if isinstance(causal, dict) and bug is not None:
-        suspects = causal["suspects"]
-        row.update(
-            rank=_rank(suspects, _mutated_line(bug)),
-            suspects=len(suspects),
-            truncated=causal["truncated"],
-        )
-    return row
+GOLDEN = e2e.GOLDEN
 
 
 @pytest.mark.integration
 def test_phase2_end_to_end_on_picorv32(tmp_path: Path) -> None:
-    report: dict[str, object] = {
-        "path": "run.py --waveroot -> explain --anchor -> Track B",
-        "runs": [],
-    }
+    if shutil.which("verilator") is None or shutil.which("uv") is None:
+        pytest.fail("verilator and uv are required (hard gate, not a skip)")
+    # The measurement lives in benchmarks/picorv32/e2e.py, so it can also be run by hand.
+    report = e2e.report(tmp_path)
     rows: list[dict[str, object]] = report["runs"]  # type: ignore[assignment]
-    for bug in [None, *BUGS]:
-        code, summary = _run(bug, tmp_path, waveroot=True)
-        name = bug or "clean"
-        waveroot = summary.get("waveroot") or {}
-        row: dict[str, object] = {
-            "bug": name,
-            "run_status": summary.get("status"),
-            "run_exit": code,
-            "captures": [],
-        }
-        rows.append(row)
-        if not isinstance(waveroot, dict) or "anchors" not in waveroot:
-            row["error"] = summary.get("message", "no WaveRoot capture summary")
-            continue
-        scope = str(waveroot.get("trace_scope") or "picorv32_axi")
-        rtl = tmp_path / name / "src" / "rtl" / "picorv32.v"
-        tests = summary.get("tests") or {}
-        edge = (tests.get("test_compare") or {}).get("failure_edge_ps")  # type: ignore[union-attr]
-        row["captures"] = [
-            _capture_row(bug, c, rtl, scope, edge) for c in waveroot["anchors"]
-        ]
-    golden = _golden(tmp_path)
-    for row in rows:
-        if row["bug"] != "clean":
-            g = golden.get(str(row["bug"]), {})
-            row[GOLDEN] = {
-                k: g.get(k)
-                for k in (
-                    "comparison",
-                    "status",
-                    "anchor",
-                    "rank",
-                    "suspects",
-                    "truncated",
-                    "detail",
-                )
-                if g.get(k) is not None
-            }
 
     text = json.dumps(report, indent=2)
     print(text)
@@ -220,3 +86,6 @@ def test_phase2_end_to_end_on_picorv32(tmp_path: Path) -> None:
                     "unsupported",
                 ), (bug, capture)
         assert row[GOLDEN], (bug, "the golden path keeps its row")
+    # Counts are over every bug, errored runs included.
+    for path in report["counts"].values():  # type: ignore[union-attr]
+        assert all(value.endswith(f"/{len(BUGS)}") for value in path.values()), report["counts"]

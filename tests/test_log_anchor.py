@@ -1044,6 +1044,56 @@ def test_unrecognized_error_lines_are_never_dropped_silently() -> None:
     assert parse_log(text, context("verilator"), allow_unclassified=True) == []
 
 
+# cocotb's and GPI's own records, which the cocotb hook captures. The first
+# four are quoted from real PicoRV32 cocotb 1.9.2 + Verilator 5.020 run logs
+# (benchmarks/picorv32/run.py, bugs 3 and 2); the last two are constructed in
+# the same format (a pre-simulation GPI error and a CRITICAL record).
+COCOTB_LINES = (
+    (
+        "     -.--ns INFO     gpi                                ../gpi/GpiCommon.cpp:101  in gpi_print_registered_impl"
+        "       VPI registered"
+    ),
+    "     0.00ns INFO     cocotb.regression                  running test_compare (1/2)",
+    (
+        "  5375.00ns ERROR    cocotb.picorv32_axi                wrong store at the clock edge at 5370000 ps: "
+        "store #24: expected 0x00000000 to 0x2060, got 0x00000001 to 0x2060"
+    ),
+    (
+        "   415.00ns ERROR    cocotb.picorv32_axi                AXI protocol error at the clock edge at 410000 ps: "
+        "second W beat (data 0x00000000) for one write address"
+    ),
+    "     -.--ns ERROR    gpi                                ..s/fli/FliImpl.cpp:1234 in fli_startup",
+    "  5375.00ns CRITICAL cocotb.regression                  test_compare failed",
+)
+
+
+def test_cocotb_logger_lines_are_not_unclassified_errors() -> None:
+    """A cocotb run log parses: its logger records are testbench output, not
+    simulator failures (finding 4's check stays strict for everything else)."""
+    assert parse_log("\n".join(COCOTB_LINES), context("verilator")) == []
+
+
+def test_simulator_assertion_is_still_found_in_a_cocotb_log() -> None:
+    real = "[65000] %Error: fifo_chk.sv:34: Assertion failed in tb.dut: full low at count=4"
+    events = parse_log("\n".join((*COCOTB_LINES[:3], real, *COCOTB_LINES[3:])), context("verilator"))
+    assert [(e.source, e.sim_time_ps, e.raw_message) for e in events] == [
+        (AnchorSource.SIM_LOG_SVA, 65_000, real)
+    ]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "  5375.00ns ERROR    myenv.scoreboard                   mismatch",  # not cocotb's or GPI's logger
+        "  5375.00ns ERROR    cocotbext.axi                      bad",  # a different package
+        "ERROR    cocotb.dut  no timestamp",
+    ],
+)
+def test_only_cocotb_and_gpi_records_are_recognized(line: str) -> None:
+    with pytest.raises(UnclassifiedLinesError):
+        parse_log(line, context("verilator"))
+
+
 def test_invalid_source_line_is_an_error_not_a_missing_line() -> None:
     """Nit: a custom rule that captures line 0 is refused, not silently dropped."""
     rule = LogRule(name="zero", source=AnchorSource.SIM_LOG_ERROR, pattern=r"FAIL (?P<file>\S+):(?P<line>\d+)")

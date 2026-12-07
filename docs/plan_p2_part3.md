@@ -218,6 +218,21 @@ unlocalized, with `CAUSAL_TIMEOUT` (exit 1); a cancel reports no verdict
 (`error`/`CANCELLED`, exit 2). The child reloads the capture's waveform with
 the same unnamed-root mapping. Tests: `tests/track_c/test_explain_anchor_bounded.py`.
 
+Done for `--log` (`src/app/log_anchor.py`): `scan_log` (built-in rules, plus an
+explicit `--config` `.waveroot.yml`), then Dev 2's `LogAnchorResolver` against
+an `AssertionIndex` of `--rtl` built with `--define`/`--include-dir`, then the
+same bounded Track B step (`anchor.analyze_resolved`, shared with `--anchor`).
+`--wave`, `--simulator`, `--rtl`, `--trace-scope`, `--clock`, `--reset` and
+`--reset-active` are required; `--phase` defaults to `before` and is checked by
+the resolver; the trace's `$timescale` is read from the trace and the resolver
+refuses a `--time-unit` that differs. Exit 2 for a failed build, unclassified
+error lines (unless `--allow-unclassified`), no run-time failure, or RTL that
+does not elaborate; exit 3 for a resolver or Track A refusal, with a
+`+verilator+error+limit+N` hint when a default Verilator run aborted before the
+failing edge reached the trace. Tests (real Verilator 5.032 / Icarus 12
+captures): `tests/track_c/test_explain_log.py`. Every Icarus capture with a trace is refused
+(its checks are not single-signal), so only Verilator localizes today.
+
 ### P3-05 End-to-end test and onboarding check (test done; onboarding pending)
 
 `tests/test_p2_e2e.py` (integration) runs the clean core and every injected bug
@@ -245,6 +260,13 @@ run, reported as found):
 | Bug 3 | Resolved: `mem_axi_wdata`, epoch 0, cycle 532, `before`, 5,370,000 ps. Mutated line not in the top 10 (truncated) | Not in the top 10 |
 
 The Phase 2 path ranks 0 of 3 today; the golden path ranks 1 of 3.
+
+The measurement is also a script, `benchmarks/picorv32/e2e.py` (Dev 3), which
+the test calls. It reruns both paths in one command and adds counts over all
+bugs. Rerun on Linux with Verilator 5.020 (CI's version) on December 7, 2026:
+same outcome, with bug 1 at cycle 677 (6,820,000 ps) and bug 3 at cycle 532
+(5,370,000 ps). Phase 2: resolved 2/3, analyzed 2/3, top-3 0/3. Golden:
+top-1 1/3. Table in the benchmark's README.
 - **Bugs 1 and 3** are blocked by Track B: blocking assignments in clocked
   processes (B-06, issue #67) stop the slice before the ALU compare logic.
 - **Bug 2** is blocked by design. Its failure is a duplicate W beat, which
