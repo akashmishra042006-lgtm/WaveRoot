@@ -179,6 +179,12 @@ No mutant was run on them before Track C's single evidence run.
   before every statement it controls, so a write inside its own branch counts.
   Such reads prune nothing, are not followed, and set `truncated`
   (`INTERMEDIATE_VALUE`). B-06 is the real fix.
+- In a clocked process, a value read after a blocking write to it in the same
+  process (on any earlier path) is not the traced pre-edge value, so it is
+  treated the same way. A read placed before every such write sees the
+  traced value. A signal written by a blocking assignment in a clocked
+  process is itself refused (`UNSUPPORTED_DRIVER`): other processes at the
+  same edge may read it before or after that write, in simulator order.
 - A combinational process in which no assignment executes (an inferred latch,
   or an undriven path) ends the slice with `truncated` and
   `NO_ACTIVE_ASSIGNMENT`.
@@ -440,7 +446,7 @@ Listed in suggested order. Write a full ticket before starting any of them.
 | Id | Item | Note |
 | --- | --- | --- |
 | B-05 | Generate blocks and instance arrays | Names like `gen[2].u.q` are already valid paths. Today `UNSUPPORTED_SCOPE` is repeated in every report of the design. |
-| B-06 | Statement-ordered lowering inside a process | Blocking temporaries in clocked blocks and reads of intermediate values in `always_comb` (`IMPRECISE_DRIVER` today). Needs versioned values per statement. |
+| B-06 | Statement-ordered lowering inside a process | **Step 1 done (#67, Dev 1):** a clocked process with blocking assignments is no longer refused wholesale. Its nonblocking targets are modeled; a read that may follow a blocking write to the same signal in that process is an intermediate (`INTERMEDIATE_VALUE`: unknown, not followed, `truncated`). Targets written by a blocking assignment in a clocked process stay refused, because other processes at the same edge see them in simulator order. On PicoRV32 this cuts refused drivers from 54 to 5. **Remaining:** versioned values per statement, so an intermediate read is computed instead of left unknown, in clocked and combinational processes. |
 | B-07 | Exact case feasibility | With an unknown selector, tri-state evaluation keeps the default arm even when every resolution matches an item. Enumerate resolutions of the unknown bits, with a cap. |
 | B-08 | Constant-controlling-value pruning | For example `a && b` with `a` known 0. The brief requires a bit-specific proof before removing an operand; today nothing is removed. |
 | B-09 | Functions | Inline pure functions, or keep a conservative summary. |
