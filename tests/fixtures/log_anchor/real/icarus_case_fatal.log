@@ -1,0 +1,8 @@
+$ iverilog -g2012 -DCASE_FATAL -o sim fifo_chk.sv
+fifo_chk.sv:39: warning: System task ($fatal) cannot be synthesized in an always_ff process.
+[iverilog exit status 0]
+$ vvp -n sim
+VCD info: dumpfile dump.vcd opened for output.
+FATAL: fifo_chk.sv:39: fatal: full low
+       Time: 65000  Scope: tb.dut
+[exit status 1]

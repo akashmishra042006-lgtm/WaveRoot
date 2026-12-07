@@ -1,0 +1,4 @@
+$ iverilog -g2012 -DCASE_IMMEDIATE -o sim fifo_chk.sv
+fifo_chk.sv:28: syntax error
+fifo_chk.sv:28: error: Malformed statement
+[iverilog exit status 2]
