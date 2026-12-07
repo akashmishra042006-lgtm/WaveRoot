@@ -281,8 +281,7 @@ uv run --extra cocotb python examples/cocotb_counter/run.py   # README example; 
   recorded. Every PR passed CI (Python, simulators on Verilator 5.020, UI).
   Dev 1 checked `explain --log` (#86) independently on Verilator 5.054, and
   Dev 3 reproduced the PicoRV32 results on Linux (#77). December 7, 2026.
-- *(Dev 1: add the tag, v0.2.0 on the commit that merges these notes, and the
-  date.)*
+- **Tagged v0.2.0** on `b3f209c` (the merge of #68). December 7, 2026.
 
 ---
 
