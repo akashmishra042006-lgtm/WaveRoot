@@ -2,7 +2,7 @@
 
 > **Draft.** These notes describe `main` at 0524108 on December 7, 2026.
 > Everything below is merged except what is marked *pending*: `explain --log`
-> (P3-04, Track C, in progress) and B-06 step 1 (#85, waiting to merge). The
+> (P3-04, Track C, in progress). The
 > release waits for `explain --log` (Dev 1, December 7). Before tagging:
 > 1. Merge the pending work (or drop its sections).
 > 2. Re-run every command under "Reproducing the evidence" on that `main`,
@@ -112,7 +112,7 @@ compares, and read the explanation printed after the run.
   - thousands separators and an optional light theme (#78).
 - **Track B (#60):** a call statement that changes no signal (PicoRV32's empty
   `` `assert`` task) no longer stops the slice.
-- **Track B, B-06 step 1 (#85, *pending merge*):** a clocked process that
+- **Track B, B-06 step 1 (#85):** a clocked process that
   contains a blocking assignment is no longer refused as a whole.
   - Targets written only by nonblocking assignments are traced.
   - A read that may follow a blocking write to the same signal in that
