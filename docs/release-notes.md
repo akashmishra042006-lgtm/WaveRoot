@@ -1,14 +1,8 @@
-# WaveRoot 0.2.0 — release notes (DRAFT, not released)
+# WaveRoot 0.2.0 — release notes
 
-> **Draft.** These notes describe `main` at 0524108 on December 7, 2026.
-> Everything below is merged except `explain --log` (#86, *pending merge*).
-> The release waits for it (Dev 1, December 7). Before tagging:
-> 1. Merge the pending work (or drop its sections).
-> 2. Re-run every command under "Reproducing the evidence" on that `main`,
->    and replace each number with what it prints.
-> 3. Remove this box.
->
-> Nothing below has been adjusted after it was observed.
+Phase 2. Drafted by Dev 1. Every number below comes from a command listed
+under "Reproducing the evidence", run on `main` at b1e84fc on December 7, 2026,
+unless it says otherwise. Nothing was adjusted after it was observed.
 
 ## What's new
 
@@ -155,7 +149,7 @@ How the log path works:
 Measured on macOS (Apple silicon, Verilator 5.054, Icarus 13.0, cocotb 1.9.2
 and 2.1.0). The small-DUT results are from December 3, 2026, with the then
 pending PRs merged locally. The PicoRV32 results and the test suite were
-re-run on merged `main` (0524108) on December 7, 2026. Akash (Dev 3) got the
+re-run on the final `main` (b1e84fc) on December 7, 2026. Akash (Dev 3) got the
 same PicoRV32 results on Linux with Verilator 5.020 (#77).
 
 ### Capture to explanation, real simulators
@@ -190,9 +184,9 @@ From `tests/test_p2_e2e.py` (#77) on merged `main`:
 | Clean core | Nothing captured | — |
 
 Top-3 on the Phase 2 path: 0/3. Bug 2's golden rank is the same on Verilator
-5.020 (CI) and 5.054. The table is measured without #85. Before #85, bugs 1
-and 3 stayed unranked on both paths, even with #60 merged and much higher
-limits.
+5.020 (CI) and 5.054. The table is the same with and without #85 (B-06 step
+1), because the default report lists 10 suspects. Before #85, bugs 1 and 3
+stayed unranked on both paths, even with #60 merged and much higher limits.
 
 **With #85 (B-06 step 1)**, the slice reaches both mutated lines for the first
 time. These ranks are from the full suspect list (`max_suspects=None`,
@@ -214,8 +208,8 @@ compare logic. Generate-block traversal is a later step.
 
 ### Test suite
 
-On merged `main` (0524108), December 7, 2026: `mypy src/` is clean, and the
-unit suite gives **1153 passed, 6 skipped**. The PicoRV32 suite plus the
+On the final `main` (b1e84fc), December 7, 2026: `mypy src/` is clean, and
+the unit suite gives **1189 passed, 6 skipped**. The PicoRV32 suite plus the
 end-to-end test (`tests/track_c/test_picorv32.py`, `tests/test_p2_e2e.py`)
 gives **21 passed, 2 skipped**.
 
@@ -283,7 +277,12 @@ uv run --extra cocotb python examples/cocotb_counter/run.py   # README example; 
 - **Dev 1 takes B-06 (#67) from Track B;** step 1 is #85. December 7, 2026.
 - **PicoRV32 ranking is not tuned for 0.2.0.** It will be checked on new bugs
   held back from tuning. December 7, 2026.
-- *(Add the tag decision, reviewers and date here when finalizing.)*
+- **Reviews.** No GitHub reviews are required on `main`, and none were
+  recorded. Every PR passed CI (Python, simulators on Verilator 5.020, UI).
+  Dev 1 checked `explain --log` (#86) independently on Verilator 5.054, and
+  Dev 3 reproduced the PicoRV32 results on Linux (#77). December 7, 2026.
+- *(Dev 1: add the tag, v0.2.0 on the commit that merges these notes, and the
+  date.)*
 
 ---
 
