@@ -97,3 +97,26 @@ a call of the empty task `empty_statement` when `FORMAL` is not defined. Track B
 does not model task calls, so it stops the whole process (`UNSUPPORTED_DRIVER`,
 "ExpressionStatement"). Treating empty-task and `$display` calls as no-ops is a
 Track B change; beyond that point the slice may still meet B-06.
+
+### Rerun after #60 (Track B: empty-task calls are no-ops)
+
+Single run, December 6, 2026, on `main` at `a0ee0b5` (Verilator 5.020, cocotb
+1.9.2, fresh runs, 9,146 golden records), reported as found. The baseline
+above stays as it was.
+
+| Bug | Track A's first failure | Track B | Mutated line | Top three suspects (lines) |
+| --- | --- | --- | --- | --- |
+| `bug_01_branch_bgeu_signed` | `mem_axi_awaddr`, 6,740,000 ps | 10 suspects, truncated | not ranked | 397, 617, 607 |
+| `bug_02_axi_wvalid_held` | `mem_axi_wvalid`, 300,000 ps | 10 suspects, truncated | **rank 1**, line-precise (2781) | 2781, 624-625, 581-586 |
+| `bug_03_alu_slt_unsigned` | `mem_axi_wdata`, 5,360,000 ps | 10 suspects, truncated | not ranked | 617, 379, 587 |
+
+The slice now passes the memory port and reaches into the core (suspects at
+lines 379-617), but still not the ALU compare (lines 1249-1290). Bugs 1 and 3
+report `SLICE_NODE_LIMIT` and `UNSUPPORTED_DRIVER`. A diagnostic rerun with
+`max_nodes` raised from 5,000 to 50,000 finishes without the node limit
+(12,679 and 16,001 nodes) and still does not reach `alu_out_0`, `alu_lts` or
+`alu_ltu`, and the mutated line is still not ranked. The slice stops at
+clocked-process drivers it does not model (`reg_op2`, `latched_branch`,
+`latched_store`, `reg_out`, `mem_do_*`, `mem_wordsize`, `trap`): blocking
+assignments in clocked processes, Track B ticket B-06 (#67). The node limit is
+therefore not the blocker; B-06 is.

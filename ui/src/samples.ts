@@ -25,11 +25,11 @@ export interface Sample {
 
 export const SAMPLES: readonly Sample[] = [
   { id: "mock-fifo", label: "Mock FIFO failure (synthetic)", group: "sample", document: mockFifo },
-  { id: "real-fifo-fail", label: "FIFO mutant, real Verilator run", group: "real", document: realFifoFail },
-  { id: "real-fifo-selfcheck", label: "FIFO mutant, benchmark self-check (real run)", group: "real", document: realFifoSelfCheck },
-  { id: "real-fifo-pass", label: "FIFO correct, real Verilator run", group: "real", document: realFifoPass },
-  { id: "real-alu-x", label: "ALU unknown value, real Icarus run", group: "real", document: realAluX },
-  { id: "real-alu-x-unlocalized", label: "ALU unknown value, real run without causal analysis", group: "real", document: realAluXUnlocalized },
+  { id: "real-fifo-fail", label: "FIFO mutant, real Verilator run: the wrap bit is not toggled", group: "real", document: realFifoFail },
+  { id: "real-fifo-selfcheck", label: "FIFO mutant, benchmark self-check (real run): same bug, checked by the testbench", group: "real", document: realFifoSelfCheck },
+  { id: "real-fifo-pass", label: "FIFO correct, real Verilator run: no bug, passes", group: "real", document: realFifoPass },
+  { id: "real-alu-x", label: "ALU unknown value, real Icarus run: a register is never reset", group: "real", document: realAluX },
+  { id: "real-alu-x-unlocalized", label: "ALU unknown value, real run without causal analysis: same bug, not localized", group: "real", document: realAluXUnlocalized },
   { id: "real-timeout", label: "FIFO run that timed out (real infrastructure error)", group: "real", document: realTimeout },
   { id: "state-inconclusive", label: "Inconclusive (synthetic)", group: "state", document: inconclusive },
   { id: "state-source", label: "Source unavailable (synthetic)", group: "state", document: sourceUnavailable },

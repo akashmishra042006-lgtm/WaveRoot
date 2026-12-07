@@ -424,6 +424,11 @@ describe("pruned branches and graph limits", () => {
     }));
     big.report.nodes.push(...extra);
     await uploadJson(user, big);
+    // The default causal-path view draws only the path, so it stays drawable...
+    expect(await screen.findByTestId("graph-path-note")).toHaveTextContent("of 411 nodes");
+    expect(screen.queryByTestId("graph-oversized")).not.toBeInTheDocument();
+    // ...while the full graph is still refused above the drawing limit.
+    await user.click(screen.getByTestId("graph-view-full"));
     await waitFor(() => expect(screen.getByTestId("graph-oversized")).toHaveTextContent("411 nodes"));
     expect(screen.getByTestId("node-extra.400")).toBeInTheDocument();
     // A node whose signal is absent from the waveform window is reported, not drawn as a value.

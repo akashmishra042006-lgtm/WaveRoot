@@ -196,6 +196,13 @@ cycle it happens.
   at the core's memory port, whose process calls the empty task behind the
   `` `assert`` macro. **Track B (Dev 2): treat empty-task and `$display` calls
   as no-ops.** Reported as found, single run (README of the benchmark).
+- Rerun after #60 (December 6, 2026, `main` at `a0ee0b5`), kept beside the
+  baseline: bug 2 still rank 1, line-precise; bugs 1 and 3 still not ranked.
+  The slice now reaches into the core (suspects at lines 379-617) but not the
+  ALU compare. Raising `max_nodes` to 50,000 removes `SLICE_NODE_LIMIT` and
+  changes nothing else: the slice stops at clocked-process drivers with
+  blocking assignments (`reg_op2`, `latched_branch`, ...). **The blocker is
+  B-06 (#67), not the node limit.**
 
 ### P3-04 `explain` inputs from parts 1 and 2 (after they merge)
 `--anchor .waveroot/anchors/<test>.json` and `--log sim.log --wave dump.fst
@@ -203,6 +210,13 @@ cycle it happens.
 Track B through the existing bounded causal step (`src/app/bounded.py`). Exit 2
 when no runtime failure is found or the log shows a compile/elaboration error
 (never analyze a stale waveform), exit 3 when the waveform and RTL disagree.
+
+Done for `--anchor` (Dev 1's resolver, #63/#66/#71): Track B now runs in a
+child process through `src/app/bounded.py`, killed on `--causal-timeout`
+(default 120 s, as for `analyze`) or Ctrl-C. A timeout keeps the failure,
+unlocalized, with `CAUSAL_TIMEOUT` (exit 1); a cancel reports no verdict
+(`error`/`CANCELLED`, exit 2). The child reloads the capture's waveform with
+the same unnamed-root mapping. Tests: `tests/track_c/test_explain_anchor_bounded.py`.
 
 ### P3-05 End-to-end test and onboarding check (after parts 1 and 2)
 `tests/test_p2_e2e.py`: all three PicoRV32 bugs through `pytest --waveroot`
