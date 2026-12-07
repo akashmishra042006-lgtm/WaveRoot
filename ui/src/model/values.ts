@@ -85,8 +85,12 @@ export const PHASE_LABELS: Record<Phase, string> = {
   settled: "after the clock edge settles",
 };
 
+/** Exact picoseconds with comma thousands separators ("55,000 ps"). Grouped on
+ * the bigint's own digits: never a float, never the browser's locale. */
 export function formatTime(t: bigint): string {
-  return `${t.toString()} ps`;
+  const digits = (t < 0n ? -t : t).toString();
+  const grouped = digits.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return `${t < 0n ? "-" : ""}${grouped} ps`;
 }
 
 export function formatObservation(o: Observation): string {

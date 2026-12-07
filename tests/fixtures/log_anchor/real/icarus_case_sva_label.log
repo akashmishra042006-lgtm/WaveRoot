@@ -1,0 +1,4 @@
+$ iverilog -g2012 -DCASE_SVA_LABEL -o sim fifo_chk.sv
+fifo_chk.sv:19: syntax error
+fifo_chk.sv:18: error: Error in property_spec of concurrent assertion item.
+[iverilog exit status 2]

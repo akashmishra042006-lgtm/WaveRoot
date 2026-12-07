@@ -2,6 +2,7 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { formatTime } from "../model/values";
 import { App } from "../App";
 import mockFifo from "../../../tests/fixtures/mock_fifo_failure.json";
 import invalidWidth from "../../fixtures/invalid_width.json";
@@ -106,7 +107,7 @@ describe("scenario 1: suspect selection synchronizes every panel", () => {
     expect(screen.getByTestId("node-wptr.c3.settled")).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByTestId("node-wptr.c3.settled")).toHaveTextContent("tb.dut.wptr · epoch 0 cycle 3 settled");
     expect(screen.getByTestId("source-location")).toHaveTextContent("tests/fixtures/mock_fifo_wrap.sv:37-38");
-    expect(screen.getByTestId("cursor-time")).toHaveTextContent("55000 ps");
+    expect(screen.getByTestId("cursor-time")).toHaveTextContent("55,000 ps");
     expect(screen.getByTestId("announcer")).toHaveTextContent("Suspect 1: wptr, epoch 0, cycle 3, after the clock edge settles");
 
     // The source text is shown only after its SHA-256 matched the report.
@@ -116,7 +117,7 @@ describe("scenario 1: suspect selection synchronizes every panel", () => {
 
     // The failure anchor is report data and does not move.
     expect(screen.getByTestId("failure-signal")).toHaveTextContent("tb.dut.full");
-    expect(screen.getByTestId("failure-time")).toHaveTextContent("55000 ps");
+    expect(screen.getByTestId("failure-time")).toHaveTextContent("55,000 ps");
   });
 
   it("selecting a node without a suspect clears the stale suspect highlight (rule 2)", async () => {
@@ -133,7 +134,7 @@ describe("scenario 1: suspect selection synchronizes every panel", () => {
     expect(document.querySelector('canvas.track[data-signal="tb.dut.push"]')).toHaveClass("selected");
     await user.click(screen.getByTestId("node-wptr.c3.before"));
     expect(screen.getByTestId("value-wptr")).toHaveTextContent("011");
-    expect(screen.getByTestId("cursor-time")).toHaveTextContent("55000 ps");
+    expect(screen.getByTestId("cursor-time")).toHaveTextContent("55,000 ps");
     await user.click(screen.getByTestId("node-wptr.c3.settled"));
     expect(screen.getByTestId("value-wptr")).toHaveTextContent("000");
   });
@@ -150,8 +151,8 @@ describe("scenario 2: the cursor never moves the failure", () => {
     tracks.focus();
     await user.keyboard("{ArrowRight}");
     const moved = screen.getByTestId("cursor-time").textContent;
-    expect(moved).not.toBe("55000 ps");
-    expect(screen.getByTestId("failure-marker-time")).toHaveTextContent("55000 ps");
+    expect(moved).not.toBe("55,000 ps");
+    expect(screen.getByTestId("failure-marker-time")).toHaveTextContent("55,000 ps");
     expect(screen.getByTestId("failure-signal")).toHaveTextContent("tb.dut.full");
 
     // Rule 3: no exact node at the new time, so node and suspect highlights clear.
@@ -159,7 +160,7 @@ describe("scenario 2: the cursor never moves the failure", () => {
     expect(screen.getByTestId("node-wptr.c3.settled")).toHaveAttribute("aria-pressed", "false");
 
     await user.click(screen.getByRole("button", { name: "Jump to first failure" }));
-    expect(screen.getByTestId("cursor-time")).toHaveTextContent("55000 ps");
+    expect(screen.getByTestId("cursor-time")).toHaveTextContent("55,000 ps");
     expect(screen.getByTestId("node-full.c3.settled")).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByTestId("announcer")).toHaveTextContent("First failure: full");
   });
@@ -173,9 +174,9 @@ describe("scenario 2: the cursor never moves the failure", () => {
     await act(async () => {
       track!.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 50 }));
     });
-    expect(screen.getByTestId("cursor-time")).not.toHaveTextContent("55000 ps");
+    expect(screen.getByTestId("cursor-time")).not.toHaveTextContent("55,000 ps");
     expect(screen.getByTestId("cursor-time").parentElement).not.toHaveTextContent("Cursor (settled)");
-    expect(screen.getByTestId("failure-marker-time")).toHaveTextContent("55000 ps");
+    expect(screen.getByTestId("failure-marker-time")).toHaveTextContent("55,000 ps");
   });
 });
 
@@ -309,13 +310,13 @@ describe("scenario 6: timestamps above 2^53 stay exact", () => {
     const user = userEvent.setup();
     render(<App />);
     await loadSample(user, /above 2\^53/);
-    expect(screen.getByTestId("failure-time")).toHaveTextContent(`${LARGE_FAILURE} ps`);
-    expect(screen.getByTestId("cursor-time")).toHaveTextContent(`${LARGE_FAILURE} ps`);
+    expect(screen.getByTestId("failure-time")).toHaveTextContent(formatTime(BigInt(LARGE_FAILURE)));
+    expect(screen.getByTestId("cursor-time")).toHaveTextContent(formatTime(BigInt(LARGE_FAILURE)));
 
     await user.click(screen.getByRole("button", { name: "Move cursor forward one tick" }));
     const next = (BigInt(LARGE_FAILURE) + 1n).toString();
-    expect(screen.getByTestId("cursor-time")).toHaveTextContent(`${next} ps`);
-    expect(screen.getByTestId("failure-marker-time")).toHaveTextContent(`${LARGE_FAILURE} ps`);
+    expect(screen.getByTestId("cursor-time")).toHaveTextContent(formatTime(BigInt(next)));
+    expect(screen.getByTestId("failure-marker-time")).toHaveTextContent(formatTime(BigInt(LARGE_FAILURE)));
     // As doubles these would be equal; the display must not collapse them.
     expect(Number(next)).toBe(Number(LARGE_FAILURE));
   });
@@ -366,7 +367,7 @@ describe("scenario 8: keyboard operation and announcements", () => {
     screen.getByRole("button", { name: "Zoom in" }).focus();
     await user.keyboard("{Enter}");
     expect(screen.getByText(/Window /).textContent).not.toBe(before);
-    expect(screen.getByTestId("cursor-time")).toHaveTextContent("55000 ps"); // cursor retained
+    expect(screen.getByTestId("cursor-time")).toHaveTextContent("55,000 ps"); // cursor retained
 
     screen.getByRole("button", { name: "Jump to first failure" }).focus();
     await user.keyboard("{Enter}");
@@ -424,6 +425,11 @@ describe("pruned branches and graph limits", () => {
     }));
     big.report.nodes.push(...extra);
     await uploadJson(user, big);
+    // The default causal-path view draws only the path, so it stays drawable...
+    expect(await screen.findByTestId("graph-path-note")).toHaveTextContent("of 411 nodes");
+    expect(screen.queryByTestId("graph-oversized")).not.toBeInTheDocument();
+    // ...while the full graph is still refused above the drawing limit.
+    await user.click(screen.getByTestId("graph-view-full"));
     await waitFor(() => expect(screen.getByTestId("graph-oversized")).toHaveTextContent("411 nodes"));
     expect(screen.getByTestId("node-extra.400")).toBeInTheDocument();
     // A node whose signal is absent from the waveform window is reported, not drawn as a value.

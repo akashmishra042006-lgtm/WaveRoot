@@ -150,12 +150,16 @@ def test_skipped_test_is_not_a_pass(tmp_path: Path) -> None:
     assert results(xml, tmp_path)["test_compare"]["status"] == "skipped"
 
 
-def _run(bug: str | None, out: Path) -> tuple[int, dict[str, object]]:
+def _run(bug: str | None, out: Path, *, waveroot: bool = False) -> tuple[int, dict[str, object]]:
     if shutil.which("verilator") is None or shutil.which("uv") is None:
         pytest.fail("verilator and uv are required (hard gate, not a skip)")
-    cmd = ["uv", "run", "--no-project", "--with", "cocotb==1.9.2", "python", str(BENCH / "run.py"), "--out", str(out)]
+    # --waveroot imports WaveRoot inside the simulator, so it runs in the project environment.
+    project = [] if waveroot else ["--no-project"]
+    cmd = ["uv", "run", *project, "--with", "cocotb==1.9.2", "python", str(BENCH / "run.py"), "--out", str(out)]
     if bug:
         cmd += ["--bug", bug]
+    if waveroot:
+        cmd.append("--waveroot")
     # cocotb's runner refuses to start when it sees pytest's per-test variable.
     env = {k: v for k, v in os.environ.items() if k != "PYTEST_CURRENT_TEST"}
     proc = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True, timeout=900, env=env)
@@ -207,10 +211,75 @@ def test_localization_measurement_runs_end_to_end(tmp_path: Path) -> None:
     proc = subprocess.run([sys.executable, str(BENCH / "localize.py"), "--runs", str(tmp_path)],
                           cwd=REPO, capture_output=True, text=True, timeout=900)
     assert proc.returncode == 0, proc.stderr[-2000:]
-    rows = {r["bug"]: r for r in json.loads(proc.stdout)["rows"]}
+    summary = json.loads(proc.stdout)
+    rows = {r["bug"]: r for r in summary["rows"]}
     assert sorted(rows) == BUGS
+    # The layout depends on the Verilator version; the script reports which it found.
+    mapped = summary["trace_scope"] == "TOP.picorv32_axi"
+    assert summary["trace_scope"] in ("TOP.picorv32_axi", "picorv32_axi"), summary
     for bug, row in rows.items():
         assert row["comparison"] == "fail", (bug, row)
-        # Track A maps cocotb/Verilator's unnamed root itself (#53); the trace is not edited.
-        assert "UNNAMED_ROOT_MAPPED" in row["comparison_diagnostics"] and row["unnamed_root_mapping"] == "TOP", row
+        if mapped:
+            # Older Verilator: Track A maps the unnamed root itself (#53); the trace is not edited.
+            assert "UNNAMED_ROOT_MAPPED" in row["comparison_diagnostics"] and row["unnamed_root_mapping"] == "TOP", row
+        else:
+            # Newer Verilator writes no unnamed root, so nothing is mapped.
+            assert "UNNAMED_ROOT_MAPPED" not in row["comparison_diagnostics"] and row["unnamed_root_mapping"] is None, row
         assert "rank" in row and row["suspects"] >= 1, (bug, row)
+
+
+def _explain(capture: str, rtl: Path, waveroot: dict[str, object]) -> tuple[int, dict[str, object]]:
+    cmd = [sys.executable, "-m", "src.app.cli", "explain", "--anchor", capture, "--rtl", str(rtl),
+           "--trace-scope", str(waveroot["trace_scope"]), "--top", "picorv32_axi", "--json"]
+    # No --unnamed-root: the context records the layout's mapping (spec §17.5 item 9).
+    proc = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True, timeout=900)
+    assert proc.stdout, proc.stderr[-2000:]
+    return proc.returncode, json.loads(proc.stdout)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("bug", ["bug_01_branch_bgeu_signed", "bug_03_alu_slt_unsigned"])
+def test_waveroot_monitor_evidence_is_explained(bug: str, tmp_path: Path) -> None:
+    """Spec §17.5 item 10: a wrong full-word store becomes monitor evidence that
+    `waveroot explain --anchor` resolves against the run's own trace. Localization
+    rank is not asserted (Track B; see docs/plan_p2_part3.md)."""
+    code, summary = _run(bug, tmp_path, waveroot=True)
+    assert code == 1 and summary["status"] == "fail", summary
+    # The failure record is unchanged by the opt-in evidence.
+    assert summary["tests"]["test_compare"]["message"].startswith("wrong store at the clock edge at"), summary
+    waveroot = summary["waveroot"]
+    assert len(waveroot["anchors"]) == 1 and waveroot["monitor_contexts"] == waveroot["anchors"], waveroot
+    sys.path.insert(0, str(REPO))
+    from src.contracts import MonitorFailureEvidence
+    from src.hooks.cocotb_plugin.capture import read_evidence
+
+    evidence = read_evidence(Path(waveroot["anchors"][0]))
+    assert isinstance(evidence, MonitorFailureEvidence)
+    check = evidence.check
+    assert check.check_id.startswith("compare.store[") and check.check_id.endswith("].wdata")
+    assert check.sample_time_ps < check.edge_time_ps == summary["tests"]["test_compare"]["failure_edge_ps"]
+    assert evidence.failure.sim_time_ps > check.edge_time_ps
+    code, explained = _explain(waveroot["anchors"][0], tmp_path / bug / "src" / "rtl" / "picorv32.v", waveroot)
+    assert code == 1 and explained["status"] == "fail", explained["diagnostics"]
+    failure = explained["failure"]
+    assert failure["signal_path"] == f"{waveroot['trace_scope']}.mem_axi_wdata"
+    assert failure["observation"]["time_ps"] == str(check.edge_time_ps)
+    assert failure["expected"] == json.loads(check.expected.model_dump_json())
+    assert explained["evidence"]["kind"] == "monitor_equality"
+    assert explained["causal"] is not None
+    if waveroot.get("unnamed_root"):  # CI's Verilator 5.020 layout
+        assert any("recorded in the capture's context" in n for n in explained["notes"]), explained["notes"]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("bug", [None, "bug_02_axi_wvalid_held"])
+def test_waveroot_monitor_evidence_only_for_data_checks(bug: str | None, tmp_path: Path) -> None:
+    """The clean core captures nothing; bug 2's duplicate-W protocol error stays
+    a plain capture (spec §17.3 excludes protocol-history checks)."""
+    code, summary = _run(bug, tmp_path, waveroot=True)
+    waveroot = summary["waveroot"]
+    assert waveroot["monitor_contexts"] == [], waveroot
+    if bug is None:
+        assert code == 0 and waveroot["anchors"] == [], summary
+    else:
+        assert code == 1 and waveroot["anchors"], summary

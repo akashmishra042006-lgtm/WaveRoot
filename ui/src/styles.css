@@ -281,16 +281,48 @@ main { padding: 0.75rem 1rem 2rem; display: flex; flex-direction: column; gap: 0
   --unknown:#d5a0ff;
   --unknown-soft:#352345;
   --sample:#b5a1eb;
+  --glow:#122438; --header-bg:#0c141fe8; --brand:#f1f8ff; --control:#152130; --control-hover:#1b3041;
+  --on-accent:#071820; --sample-soft:#201c32; --strip-a:#251925; --strip-b:#131d2b; --strip-border:#673544;
+  --strip-eyebrow:#b98a9a; --panel-head:#131f2e; --suspect-bg:#121e2c; --hit-bg:#413421; --hit-ink:#ffe0a1;
+  --diagram-bg:#0b1420; --diagram-line:#233144; --node-bg:#152637; --node-line:#3a6576;
+  --node-glow-a:#52d7ed55; --node-glow-b:#52d7ed18; --node-fail-bg:#30202e; --node-detail:#a0b6cc;
+  --code-bg:#0a121e; --row-line:#1d2b3c; --row-selected:#10303e; --name-bg:#101b28; --toast-bg:#213c4a;
+  --sv-keyword:#c6a4fa; --sv-comment:#6e869c; --sv-number:#f5ba63; --axis-bg:#121f2e;
+  --attr-bg:#101a28; --attr-ink:#c8d6e5;
+  /* Canvas and graph colours (read by Waveform.tsx and Graph.tsx) */
+  --wave-line:#52d7ed; --wave-dense-fill:#174b5d; --wave-bus-fill:#103441; --wave-unknown:#d5a0ff;
+  --wave-unknown-fill:#352345; --wave-unavail:#63738a; --wave-unavail-fill:#202b3b; --wave-text:#c8e9ee;
+  --edge-comb:#52d7ed; --edge-seq:#f5ba63; --edge-unknown:#d5a0ff; --graph-label-bg:#101a28; --graph-grid:#26384a;
   font-size:13px;
 
 }
+
+/* Light theme: the same tokens, chosen by the header toggle (data-theme on <html>). */
+:root[data-theme="light"] {
+  color-scheme:light;
+  --bg:#f4f6f9; --panel:#ffffff; --ink:#17202b; --muted:#4f5b6a; --line:#d3dae3;
+  --accent:#0b6e8a; --accent-soft:#dff1f6; --fail:#b3261e; --fail-soft:#fbe9e7;
+  --pass:#1b6e3c; --pass-soft:#e3f3e8; --warn:#8a5a00; --warn-soft:#fdf2d8;
+  --unknown:#7d2a92; --unknown-soft:#f4e6f7; --sample:#5b3fc4;
+  --glow:#dfeaf5; --header-bg:#ffffffeb; --brand:#0f1823; --control:#ffffff; --control-hover:#eef3f8;
+  --on-accent:#ffffff; --sample-soft:#f1edff; --strip-a:#fdf0f1; --strip-b:#ffffff; --strip-border:#e3b4b9;
+  --strip-eyebrow:#8a4a55; --panel-head:#f6f8fb; --suspect-bg:#fbfcfd; --hit-bg:#fff1c2; --hit-ink:#5a3b00;
+  --diagram-bg:#fbfcfd; --diagram-line:#d3dae3; --node-bg:#ffffff; --node-line:#8aa4b8;
+  --node-glow-a:#0b6e8a55; --node-glow-b:#0b6e8a18; --node-fail-bg:#fdeef0; --node-detail:#4f5b6a;
+  --code-bg:#f8fafc; --row-line:#e6eaf0; --row-selected:#e3f2f7; --name-bg:#f8fafc; --toast-bg:#17202b;
+  --sv-keyword:#6a33b8; --sv-comment:#5f6f80; --sv-number:#8a5a00; --axis-bg:#f1f4f8;
+  --attr-bg:#ffffff; --attr-ink:#3f4b59;
+  --wave-line:#0b7f9e; --wave-dense-fill:#cdebf3; --wave-bus-fill:#e6f5f9; --wave-unknown:#7d2a92;
+  --wave-unknown-fill:#f1e3f6; --wave-unavail:#8794a5; --wave-unavail-fill:#eef1f5; --wave-text:#12313b;
+  --edge-comb:#0b7f9e; --edge-seq:#a86400; --edge-unknown:#7d2a92; --graph-label-bg:#ffffff; --graph-grid:#dde3ea;
+}
 body {
-  background:radial-gradient(ellipse at top right,#122438 0,transparent 60%),var(--bg);
+  background:radial-gradient(ellipse at top right,var(--glow) 0,transparent 60%),var(--bg);
 
 }
 .app-header {
   padding:18px 24px;
-  background:#0c141fe8;
+  background:var(--header-bg);
   backdrop-filter:blur(14px);
 
 }
@@ -298,7 +330,7 @@ body {
   font-size:21px;
   letter-spacing:-.8px;
   padding-right:18px;
-  color:#f1f8ff;
+  color:var(--brand);
 
 }
 .brand::before {
@@ -317,21 +349,21 @@ main {
 
 }
 button,select {
-  background:#152130;
+  background:var(--control);
   border-radius:7px;
   transition:border-color .15s,background .15s;
 
 }
 button:hover {
-  background:#1b3041;
+  background:var(--control-hover);
 
 } button.primary {
-  color:#071820;
+  color:var(--on-accent);
   font-weight:650;
 
 }
 .badge.sample,.fixture-note {
-  background:#201c32;
+  background:var(--sample-soft);
 
 }
 .fixture-note {
@@ -340,8 +372,8 @@ button:hover {
 
 }
 .failure-strip {
-  background:linear-gradient(110deg,#251925,#131d2b 65%);
-  border:1px solid #673544;
+  background:linear-gradient(110deg,var(--strip-a),var(--strip-b) 65%);
+  border:1px solid var(--strip-border);
   border-left:4px solid var(--fail);
   padding:20px 22px;
   border-radius:12px;
@@ -356,7 +388,7 @@ button:hover {
   font-size:10px;
   font-weight:500;
   letter-spacing:1.7px;
-  color:#b98a9a;
+  color:var(--strip-eyebrow);
   margin-left:8px;
 
 }
@@ -398,7 +430,7 @@ button:hover {
 
 }
 .panel-head {
-  background:#131f2e;
+  background:var(--panel-head);
   padding:13px 15px;
 
 }
@@ -419,7 +451,7 @@ button:hover {
 .suspect {
   padding:14px 12px;
   gap:7px 9px;
-  background:#121e2c;
+  background:var(--suspect-bg);
 
 }
 .rank {
@@ -450,7 +482,7 @@ button:hover {
   font-size:12px;
   white-space:pre-wrap;
   overflow-wrap:anywhere;
-  color:#ffe0a1;
+  color:var(--hit-ink);
 }
 .limits {
   font-size:11px;
@@ -478,8 +510,8 @@ button:hover {
 
 }
 .diagram {
-  background:#0b1420;
-  border-color:#233144;
+  background:var(--diagram-bg);
+  border-color:var(--diagram-line);
 
 }
 .diagram svg {
@@ -489,8 +521,8 @@ button:hover {
 .react-flow__node.signal-node {
   width:174px;
   padding:12px;
-  background:#152637;
-  border:1px solid #3a6576;
+  background:var(--node-bg);
+  border:1px solid var(--node-line);
   border-radius:8px;
   color:var(--ink);
   font-family:var(--mono);
@@ -498,13 +530,13 @@ button:hover {
 
 }
 .react-flow__node.signal-node.selected {
-  box-shadow:0 0 0 2px #52d7ed55,0 0 24px #52d7ed18;
+  box-shadow:0 0 0 2px var(--node-glow-a),0 0 24px var(--node-glow-b);
   border-color:var(--accent);
 
 }
 .react-flow__node.failure-node {
   border-color:var(--fail);
-  background:#30202e;
+  background:var(--node-fail-bg);
 
 }
 .react-flow__node.muted-node {
@@ -512,7 +544,7 @@ button:hover {
 
 }
 .node-detail {
-  color:#a0b6cc;
+  color:var(--node-detail);
   font-size:10px;
   margin-top:7px;
 
@@ -536,7 +568,7 @@ button:hover {
 
 }
 .code,.assertions pre {
-  background:#0a121e;
+  background:var(--code-bg);
 
 }
 .code {
@@ -545,11 +577,11 @@ button:hover {
 
 }
 .code li.hit {
-  background:#413421;
+  background:var(--hit-bg);
 
 }
 .code li.hit code {
-  color:#ffe0a1;
+  color:var(--hit-ink);
 
 }
 .verified {
@@ -562,15 +594,15 @@ button:hover {
 
 }
 .wave-name,.track {
-  border-bottom-color:#1d2b3c;
+  border-bottom-color:var(--row-line);
 
 }
 .track.selected {
-  background:#10303e;
+  background:var(--row-selected);
 
 }
 .wave-name {
-  background:#101b28;
+  background:var(--name-bg);
 
 }
 .wave-name.selected {
@@ -593,7 +625,7 @@ button:hover {
 
 }
 .toast {
-  background:#213c4a;
+  background:var(--toast-bg);
   color:var(--ink);
   border:1px solid var(--accent);
 
@@ -633,15 +665,15 @@ button:hover {
 }
 }
 .sv-keyword {
-  color:#c6a4fa;
+  color:var(--sv-keyword);
 
 }
 .sv-comment {
-  color:#6e869c;
+  color:var(--sv-comment);
 
 }
 .sv-number {
-  color:#f5ba63;
+  color:var(--sv-number);
 
 }
 .code {
@@ -650,7 +682,7 @@ button:hover {
 }
 .wave-axis {
   position:relative;
-  background:#121f2e;
+  background:var(--axis-bg);
   border-bottom:1px solid var(--line);
   font:10px var(--mono);
   color:var(--muted);
@@ -666,7 +698,7 @@ button:hover {
   padding:8px;
   font:10px var(--mono);
   color:var(--muted);
-  background:#121f2e;
+  background:var(--axis-bg);
 
 }
 .run-panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 0.5rem 0.75rem; margin-bottom: 0.75rem; }
@@ -698,3 +730,28 @@ button:hover {
 .failure-meta .also, .failure-meta .comparison-counts { margin: 0; padding: 0; }
 .failure-strip { padding-top: 0.7rem; padding-bottom: 0.7rem; }
 .service-compact { font-size: 0.9em; }
+.segmented { display: inline-flex; gap: 0; margin-right: 0.75rem; }
+.segmented button { border-radius: 0; }
+.segmented button:first-child { border-radius: 6px 0 0 6px; }
+.segmented button:last-child { border-radius: 0 6px 6px 0; margin-left: -1px; }
+.segmented button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+/* UI phase 3: every node label stays at 11 px or more at the minimum zoom (MIN_ZOOM = 11/12). */
+.node-detail { font-size: 12px; }
+/* UI phase 4: first-time guidance */
+.howto { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.9rem; background: var(--panel); border: 1px solid var(--accent); border-radius: 8px; padding: 0.35rem 0.75rem; margin-bottom: 0.75rem; font-size: 0.88em; }
+.howto ol { display: contents; list-style: none; }
+.howto li { counter-increment: howto; }
+.howto li::before { content: counter(howto) ". "; color: var(--accent); }
+.howto { counter-reset: howto; }
+.howto-note { color: var(--muted); }
+.howto button { margin-left: auto; }
+.run-yourself { margin-top: 0.6rem; }
+.run-yourself summary { cursor: pointer; }
+.run-yourself ol { margin: 0.4rem 0 0; padding-left: 1.3rem; }
+.run-yourself .command { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; margin: 0.2rem 0 0.5rem; }
+.run-yourself code { overflow-wrap: anywhere; }
+/* Phase 5: React Flow's attribution link meets WCAG AA contrast (it was 2.78:1). */
+.react-flow__attribution { background: var(--attr-bg) !important; }
+.react-flow__attribution a { color: var(--attr-ink) !important; }
+/* Phase 5: the selected tab uses the dark text primary buttons use (white on cyan was 1.7:1). */
+.tabs [role="tab"][aria-selected="true"] { color: var(--on-accent); font-weight: 650; }

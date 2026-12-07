@@ -16,6 +16,8 @@ exits 1 and CI keeps treating it as a failure.
 
 from __future__ import annotations
 
+import dataclasses
+
 import hashlib
 import json
 import os
@@ -25,6 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TextIO
 
+from src.app.anchor import AnalysisInputs, AnchorInputError, Evidence, resolve_anchor
 from src.app.service import EXIT_CODES, RECORD_NAME, load_report
 from src.contracts import (
     AnalysisStatus,
@@ -60,6 +63,8 @@ class Result:
     failure: FailureAnchor | None
     report: CausalReport | None
     diagnostics: tuple[tuple[str, str], ...] = ()
+    evidence: Evidence | None = None  # set for explain --anchor
+    notes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -218,7 +223,7 @@ def source_snippet(report: CausalReport | None, span: SourceSpan | None, rtl_roo
 
 def explain(result: Result, *, rtl_root: Path | None, max_steps: int = DEFAULT_STEPS) -> Explanation:
     report = result.report
-    notes: list[str] = []
+    notes: list[str] = list(result.notes)
     chain: tuple[Step, ...] = ()
     omitted = 0
     chain_note = ""
@@ -338,6 +343,18 @@ def render_text(ex: Explanation, *, color: bool) -> str:
 
     for note in ex.notes:
         out += ["", s.yellow(note)]
+    if r.evidence is not None:
+        e = r.evidence
+        out += ["", s.bold("Evidence")]
+        out.append(f"  capture   {e.path}")
+        out.append(f"  sha256    {e.sha256}")
+        out.append(f"  kind      {e.kind}, resolved by {e.resolver}")
+        if e.check_id is not None:
+            out.append(f"  check     {e.check_id} (monitor-declared, unauthenticated)")
+            out.append(f"  oracle    {e.expectation_origin}")
+        out.append(f"  waveform  {e.waveform_path or 'none'}")
+        if e.context_path is not None:
+            out.append(f"  context   {e.context_path} (sha256 {e.context_sha256})")
     if r.diagnostics:
         out += ["", s.bold("Diagnostics")]
         out += [f"  {code}: {message}" for code, message in r.diagnostics]
@@ -367,6 +384,7 @@ def to_json(ex: Explanation) -> dict[str, object]:
         "notes": list(ex.notes),
         "diagnostics": [{"code": c, "message": m} for c, m in ex.result.diagnostics],
         "causal": dump(report),
+        "evidence": ex.result.evidence.to_json() if ex.result.evidence is not None else None,
     }
 
 
@@ -386,16 +404,56 @@ def use_color(choice: str, stream: TextIO) -> bool:
     return stream.isatty()
 
 
+def load_anchor(path: Path, inputs: AnalysisInputs) -> Result:
+    """Resolve a captured failure (``--anchor``) and analyze it when inputs allow."""
+    try:
+        outcome = resolve_anchor(path, inputs)
+    except AnchorInputError as exc:
+        raise ExplainError(str(exc)) from None
+    report = outcome.report if isinstance(outcome.report, CausalReport) else None
+    diagnostics = outcome.diagnostics
+    if report is not None:
+        diagnostics += tuple((d.code, d.message) for d in report.diagnostics)
+    return Result(
+        outcome.status,
+        f"{outcome.evidence.test_name} (anchor)",
+        None,
+        outcome.failure,
+        report,
+        diagnostics,
+        outcome.evidence,
+        outcome.notes,
+    )
+
+
 def run(
-    record: Path, *, rtl_root: Path | None, steps: int, as_json: bool, color: str,
+    record: Path | None, *, rtl_root: Path | None, steps: int, as_json: bool, color: str,
     stdout: TextIO, stderr: TextIO, cwd: Path | None = None,
+    anchor: Path | None = None, analysis: AnalysisInputs | None = None,
 ) -> int:
     try:
-        result = load(record)
+        if (record is None) == (anchor is None):
+            raise ExplainError("give either a saved RECORD or --anchor CAPTURE, not both")
+        if anchor is not None:
+            inputs = analysis or AnalysisInputs()
+            if rtl_root is not None:
+                inputs = dataclasses.replace(inputs, rtl_root=rtl_root)
+            result = load_anchor(anchor, inputs)
+        else:
+            assert record is not None
+            result = load(record)
     except ExplainError as exc:
         print(f"waveroot explain: {exc}", file=stderr)
         return EXIT_CODES[AnalysisStatus.INVALID_INPUT]
     root = rtl_root if rtl_root is not None else default_rtl_root(result, cwd or Path.cwd())
+    if root is None and result.evidence is not None and analysis is not None and analysis.rtl:
+        # Source snippets are relative to the same root the analysis used.
+        try:
+            from src.app.anchor import rtl_sources
+
+            root = rtl_sources(analysis.rtl)[1]
+        except AnchorInputError:
+            root = None
     ex = explain(result, rtl_root=root, max_steps=steps)
     if as_json:
         stdout.write(json.dumps(to_json(ex), indent=2) + "\n")
@@ -404,4 +462,4 @@ def run(
     return ex.exit_code
 
 
-__all__: Sequence[str] = ("ExplainError", "explain", "load", "run", "to_json", "render_text")
+__all__: Sequence[str] = ("ExplainError", "explain", "load", "load_anchor", "render_text", "run", "to_json")

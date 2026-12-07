@@ -30,9 +30,6 @@ from collections.abc import Sequence
 from pathlib import Path
 from types import FrameType
 
-from src.app.api import DEFAULT_DEV_ORIGINS, ApiConfig, ApiServer
-from src.app.explain import DEFAULT_STEPS
-from src.app.explain import run as run_explain
 from src.app.adapters import (
     CausalAdapter,
     ComparisonAdapter,
@@ -41,6 +38,10 @@ from src.app.adapters import (
     TrackBCausal,
     WaveformComparison,
 )
+from src.app.anchor import AnalysisInputs
+from src.app.api import DEFAULT_DEV_ORIGINS, ApiConfig, ApiServer
+from src.app.explain import DEFAULT_STEPS
+from src.app.explain import run as run_explain
 from src.app.runner import Limits, Runner
 from src.app.service import EXIT_CODES, AnalysisOutcome, AnalysisService, load_report
 from src.contracts import AnalysisStatus
@@ -124,7 +125,26 @@ def _parser() -> argparse.ArgumentParser:
 
     explain = sub.add_parser(
         "explain", help="terminal triage of a saved run record or causal report (exit codes as for analyze)")
-    explain.add_argument("record", type=Path, help="a run record (analyze --json, report.json) or a CausalReport")
+    explain.add_argument("record", type=Path, nargs="?", default=None,
+                         help="a run record (analyze --json, report.json) or a CausalReport")
+    explain.add_argument("--anchor", type=Path, default=None, metavar="CAPTURE",
+                         help="a captured cocotb failure (.waveroot/runs/<id>/anchors/*.json) to resolve against its "
+                              "waveform using its context sidecar, then analyze")
+    explain.add_argument("--rtl", type=Path, action="append", default=[], metavar="PATH",
+                         help="with --anchor: RTL file, or directory of .sv/.v files, for causal analysis (repeatable)")
+    explain.add_argument("--trace-scope", default=None, metavar="SCOPE",
+                         help="with --anchor: trace path of the analyzed module instance, e.g. tb.dut (never guessed)")
+    explain.add_argument("--top", default=None, metavar="MODULE",
+                         help="with --anchor: top module to analyze when the RTL holds more than one")
+    explain.add_argument("--unnamed-root", default=None, metavar="NAME",
+                         help="with --anchor: name for the trace's unnamed root scope (Track A's explicit mapping, "
+                              "e.g. TOP for older Verilator); not needed when the capture's context "
+                              "records it, and refused if it differs; never applied implicitly")
+    explain.add_argument("--causal-timeout", dest="causal_timeout_s", type=_seconds, default=None,
+                         metavar="SECONDS",
+                         help=f"with --anchor: wall-clock limit for causal analysis, which runs in a child process "
+                              f"stopped on this limit or on Ctrl-C (default {EXPLAIN_CAUSAL_TIMEOUT_S:g}); a timeout "
+                              "leaves the failure reported, unlocalized")
     explain.add_argument("--rtl-root", type=Path, default=None, metavar="DIR",
                          help="directory the report's source paths are relative to (default: benchmarks/<case_id> "
                               "for benchmark records); source is shown only when its SHA-256 matches")
@@ -134,6 +154,9 @@ def _parser() -> argparse.ArgumentParser:
     explain.add_argument("--color", choices=("auto", "always", "never"), default="auto",
                          help="ANSI colour (auto: only on a terminal, and never when NO_COLOR is set)")
     return parser
+
+
+EXPLAIN_CAUSAL_TIMEOUT_S = 120.0  # the same default as analyze --causal-timeout
 
 
 def _write_private(path: Path, text: str) -> None:
@@ -202,8 +225,30 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
     if args.command == "explain":
-        return run_explain(args.record, rtl_root=args.rtl_root, steps=args.steps, as_json=args.json,
-                           color=args.color, stdout=sys.stdout, stderr=sys.stderr)
+        anchor_only = bool(args.rtl or args.trace_scope or args.top or args.unnamed_root
+                           or args.causal_timeout_s is not None)
+        if anchor_only and args.anchor is None:
+            print("waveroot explain: --rtl, --trace-scope, --top, --unnamed-root and --causal-timeout "
+                  "apply only with --anchor", file=sys.stderr)
+            return EXIT_CODES[AnalysisStatus.INVALID_INPUT]
+        cancel = threading.Event()
+        analysis = AnalysisInputs(
+            tuple(args.rtl), None, args.trace_scope, args.top, args.unnamed_root,
+            causal_timeout_s=EXPLAIN_CAUSAL_TIMEOUT_S if args.causal_timeout_s is None else args.causal_timeout_s,
+            cancel=cancel,
+        )
+
+        def on_explain_interrupt(signum: int, frame: FrameType | None) -> None:
+            cancel.set()
+
+        previous = signal.signal(signal.SIGINT, on_explain_interrupt) if args.anchor is not None else None
+        try:
+            return run_explain(args.record, rtl_root=args.rtl_root, steps=args.steps, as_json=args.json,
+                               color=args.color, stdout=sys.stdout, stderr=sys.stderr,
+                               anchor=args.anchor, analysis=analysis)
+        finally:
+            if previous is not None:
+                signal.signal(signal.SIGINT, previous)
 
     if args.command == "open":
         try:

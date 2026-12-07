@@ -34,6 +34,37 @@ cocotb 1.9 is used because cocotb 2.x needs Verilator 5.036 or newer and CI has
 --x-initial unique`. Verilator is two-state, so there is no X-propagation bug
 here; the existing `case_04_alu_xprop` (Icarus) covers unknown values.
 
+### macOS on Apple silicon: building cocotb 1.9.2
+
+PyPI has macOS wheels of cocotb 1.9.2 only for x86_64, so on Apple silicon
+`uv` builds it from source. That build fails at the link step:
+
+```
+ld: unsupported mach-o filetype (only MH_OBJECT and MH_DYLIB can be linked) in '.../cocotb/libs/libgpilog.so'
+```
+
+The cause is in cocotb 1.9.2's `cocotb_build_libs.py`. It switches distutils'
+`-bundle` link flag to `-dynamiclib`, so that cocotb's libraries can link
+against each other, but current setuptools doesn't pick up that change for
+C++. Pinning an older setuptools (`<80`, `<75`, `<70`) does not help. Setting
+the link commands in the environment does, because setuptools reads them from
+there:
+
+```bash
+export LDSHARED="clang -dynamiclib -undefined dynamic_lookup -arch arm64 -arch x86_64 -g"
+export LDCXXSHARED="clang++ -dynamiclib -undefined dynamic_lookup -arch arm64 -arch x86_64 -g"
+uv run --no-project --with cocotb==1.9.2 python -c "import cocotb; print(cocotb.__version__)"   # builds once: 1.9.2
+```
+
+`uv` caches the built wheel, so this is needed once per cache. The
+architectures match python.org's universal2 Python; for an arm64-only Python,
+`-arch arm64` alone is enough. Verified on macOS 26.6 (Xcode 27.1, Python
+3.12) by building and then running `tests/track_c/test_picorv32.py`
+(20 passed, 2 skipped). Linux CI and Intel Macs use prebuilt wheels and need
+none of this. On macOS the benchmark also needs Homebrew `lz4` for the
+Verilator FST build (#65), and GTKWave's `fst2vcd` on `PATH` (see the top-level
+README).
+
 ## Testbench (`tb/`)
 
 - `rv32.py`: a small RV32I assembler and a reference interpreter. Expected
@@ -97,3 +128,26 @@ a call of the empty task `empty_statement` when `FORMAL` is not defined. Track B
 does not model task calls, so it stops the whole process (`UNSUPPORTED_DRIVER`,
 "ExpressionStatement"). Treating empty-task and `$display` calls as no-ops is a
 Track B change; beyond that point the slice may still meet B-06.
+
+### Rerun after #60 (Track B: empty-task calls are no-ops)
+
+Single run, December 6, 2026, on `main` at `a0ee0b5` (Verilator 5.020, cocotb
+1.9.2, fresh runs, 9,146 golden records), reported as found. The baseline
+above stays as it was.
+
+| Bug | Track A's first failure | Track B | Mutated line | Top three suspects (lines) |
+| --- | --- | --- | --- | --- |
+| `bug_01_branch_bgeu_signed` | `mem_axi_awaddr`, 6,740,000 ps | 10 suspects, truncated | not ranked | 397, 617, 607 |
+| `bug_02_axi_wvalid_held` | `mem_axi_wvalid`, 300,000 ps | 10 suspects, truncated | **rank 1**, line-precise (2781) | 2781, 624-625, 581-586 |
+| `bug_03_alu_slt_unsigned` | `mem_axi_wdata`, 5,360,000 ps | 10 suspects, truncated | not ranked | 617, 379, 587 |
+
+The slice now passes the memory port and reaches into the core (suspects at
+lines 379-617), but still not the ALU compare (lines 1249-1290). Bugs 1 and 3
+report `SLICE_NODE_LIMIT` and `UNSUPPORTED_DRIVER`. A diagnostic rerun with
+`max_nodes` raised from 5,000 to 50,000 finishes without the node limit
+(12,679 and 16,001 nodes) and still does not reach `alu_out_0`, `alu_lts` or
+`alu_ltu`, and the mutated line is still not ranked. The slice stops at
+clocked-process drivers it does not model (`reg_op2`, `latched_branch`,
+`latched_store`, `reg_out`, `mem_do_*`, `mem_wordsize`, `trap`): blocking
+assignments in clocked processes, Track B ticket B-06 (#67). The node limit is
+therefore not the blocker; B-06 is.

@@ -9,6 +9,16 @@ every test. Nothing here knows about any injected bug.
 
 The first mismatch or protocol error is logged with its simulation time in
 picoseconds, which is what a WaveRoot anchor needs.
+
+With ``WAVEROOT_MONITOR=1`` (``run.py --waveroot``), the store check also
+produces WaveRoot monitor evidence (spec §17.5 item 10), for one supported case
+only: a full-word store (``wstrb == 0b1111``) to the expected address with
+wrong data. ``mem_axi_wdata`` is sampled, settled after ``ReadOnly``, at the W
+beat's falling edge. The beat's own rising edge is then recorded, and the
+failure is raised as ``MonitorEqualityFailure`` carrying that check. Every
+other failure (partial writes, address errors, extra or missing stores,
+protocol errors) is raised exactly as before. Without the variable, nothing
+here imports WaveRoot and behaviour is unchanged.
 """
 
 from __future__ import annotations
@@ -20,7 +30,7 @@ from pathlib import Path
 
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import ClockCycles, FallingEdge, RisingEdge
+from cocotb.triggers import ClockCycles, FallingEdge, ReadOnly, RisingEdge
 from cocotb.utils import get_sim_time
 from cocotb import simulator
 
@@ -28,6 +38,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rv32  # noqa: E402
 
 CLOCK_NS = 10
+MONITOR = os.environ.get("WAVEROOT_MONITOR") == "1"
+if MONITOR:  # explicit opt-in; the benchmark itself never needs WaveRoot
+    from src.contracts import LogicValue, SamplingPhase
+    from src.hooks.monitor_capture import (
+        MonitorEqualityFailure,
+        record_monitor_equality_edge,
+        sample_monitor_value,
+    )
 MAX_CYCLES = int(os.environ.get("PICORV32_MAX_CYCLES", "200000"))
 
 
@@ -49,8 +67,15 @@ class AxiLiteMemory:
     """Word-addressed AXI4-Lite slave. Outputs change only at falling edges;
     handshakes are decided from values sampled at the falling edge before it."""
 
-    def __init__(self, dut, words: dict[int, int], expected_stores: list[tuple[int, int]]) -> None:  # type: ignore[no-untyped-def]
+    def __init__(self, dut, words: dict[int, int], expected_stores: list[tuple[int, int]],  # type: ignore[no-untyped-def]
+                 program: str = "") -> None:
         self.dut = dut
+        self.program = program
+        # Monitor evidence (MONITOR only): the W beat's check for store #k, and
+        # the check bound to the first failure when it is a supported data check.
+        self._w_check: tuple[int, object] | None = None
+        self._w_beat_check: tuple[int, object] | None = None
+        self.failure_check: object | None = None
         self.mem = dict(words)
         self.errors: list[str] = []
         self.failure_edge_ps: int | None = None
@@ -92,7 +117,7 @@ class AxiLiteMemory:
         d.mem_axi_rvalid.value = int(self.rvalid)
         d.mem_axi_rdata.value = self.rdata
 
-    def _check_store(self, addr: int, value: int) -> None:
+    def _check_store(self, addr: int, value: int, strb: int = 0, w_check: tuple[int, object] | None = None) -> None:
         if addr < rv32.RESULTS:
             return
         k = self.stores_seen
@@ -102,7 +127,12 @@ class AxiLiteMemory:
             return
         want_addr, want = self.expected_stores[k]
         if (addr, value) != (want_addr, want):
+            first = not self.errors
             self._fail(f"store #{k}: expected {want:#010x} to {want_addr:#06x}, got {value:#010x} to {addr:#06x}")
+            # Only a full-word data error at the right address is an equality
+            # check on one unmodified HDL vector; anything else stays a plain failure.
+            if first and w_check is not None and w_check[0] == k and addr == want_addr and strb == 0xF:
+                self.failure_check = w_check[1]
 
     def _fail(self, message: str) -> None:
         text = f"wrong store at the clock edge at {self._edge_ps()} ps: {message}"
@@ -123,6 +153,13 @@ class AxiLiteMemory:
             if pending is not None:
                 self._apply(*pending)  # completed at the recorded preceding rising edge
             self._drive()  # seen by the core at the next rising edge
+            sample = None
+            if MONITOR:
+                # Settle this timestep before the evidence read; the core's outputs
+                # change only after rising edges, so the values read are unchanged.
+                await ReadOnly()
+                if int(d.mem_axi_wvalid.value):
+                    sample = sample_monitor_value(d.mem_axi_wdata, clock=d.clk, phase=SamplingPhase.SETTLED)
             # The core's outputs change only after rising edges and none depends
             # combinationally on this memory's outputs, so what is read now is
             # what the next rising edge samples; readiness never depends on valid.
@@ -139,6 +176,28 @@ class AxiLiteMemory:
             )
             await RisingEdge(d.clk)
             self._handshake_edge_ps = time_ps()
+            if sample is not None:
+                self._w_check = self._record_w_check(sample)
+
+    def _record_w_check(self, sample: object) -> tuple[int, object] | None:
+        """At the W beat's own rising edge: evidence against the next expected store.
+
+        Recorded only when the beat's data differs from that store's expected
+        word; _check_store decides later whether this beat really completed
+        that store, with a full word, at the expected address.
+        """
+        k = self.stores_seen
+        if k >= len(self.expected_stores):
+            return None
+        want = LogicValue.from_unsigned(self.expected_stores[k][1], 32)
+        if sample.actual == want:  # type: ignore[attr-defined]
+            return None
+        check = record_monitor_equality_edge(
+            sample, expected=want, check_id=f"{self.program}.store[{k}].wdata",  # type: ignore[arg-type]
+            expectation_origin=f"rv32.run_reference store #{k} of program {self.program}",
+            phase=SamplingPhase.BEFORE,
+        )
+        return k, check
 
     def _apply(self, hs_aw: int, hs_w: int, hs_b: int, hs_ar: int, hs_r: int,
                awaddr: int, wdata: int, wstrb: int, araddr: int) -> None:
@@ -152,12 +211,15 @@ class AxiLiteMemory:
                 self._error(f"second W beat (data {wdata:#010x}) for one write address")
             self.w_in_flight = True
             self.w = (wdata, wstrb)
+            self._w_beat_check = self._w_check
+        self._w_check = None
         if self.aw is not None and self.w is not None and not self.bvalid:
             data, strb = self.w
             old = self.mem.get(self.aw, 0)
             mask = sum(0xFF << (8 * i) for i in range(4) if strb >> i & 1)
             self.mem[self.aw] = (old & ~mask) | (data & mask)
-            self._check_store(self.aw, self.mem[self.aw])
+            self._check_store(self.aw, self.mem[self.aw], strb, self._w_beat_check)
+            self._w_beat_check = None
             self.aw, self.w, self.bvalid = None, None, True
         if hs_r:
             self.rvalid = False
@@ -189,8 +251,8 @@ async def run_program(dut, name: str) -> None:  # type: ignore[no-untyped-def]
     try:
         await _run_program(dut, name)
     except AssertionError as exc:
-        record(name, "fail", str(exc).splitlines()[0],
-               exc.edge_ps if isinstance(exc, MonitoredFailure) else None)
+        record(name, "fail", getattr(exc, "monitor_message", None) or str(exc).splitlines()[0],
+               getattr(exc, "edge_ps", None))
         raise
     record(name, "pass", None)
 
@@ -199,7 +261,7 @@ async def _run_program(dut, name: str) -> None:  # type: ignore[no-untyped-def]
     code = rv32.PROGRAMS[name]().assemble()
     stores: list[tuple[int, int]] = []
     expected = rv32.run_reference(code, stores=stores)
-    memory = AxiLiteMemory(dut, {4 * i: w for i, w in enumerate(code)}, stores)
+    memory = AxiLiteMemory(dut, {4 * i: w for i, w in enumerate(code)}, stores, name)
     for port in ("pcpi_wr", "pcpi_wait", "pcpi_ready", "irq"):
         getattr(dut, port).value = 0
     dut.pcpi_rd.value = 0
@@ -218,6 +280,13 @@ async def _run_program(dut, name: str) -> None:  # type: ignore[no-untyped-def]
     else:
         assert False, f"{name}: no ebreak within {MAX_CYCLES} cycles (core hung or ran away)"
     if memory.errors:
+        if memory.failure_check is not None:
+            # The exact exception carries its check (spec §17.5); the failure
+            # record keeps the same message and edge as without WaveRoot.
+            error = MonitorEqualityFailure(memory.failure_check)
+            error.monitor_message = memory.errors[0]  # type: ignore[attr-defined]
+            error.edge_ps = memory.failure_edge_ps  # type: ignore[attr-defined]
+            raise error
         raise MonitoredFailure(memory.errors[0], memory.failure_edge_ps)
     assert memory.stores_seen == len(stores), (
         f"{name}: {memory.stores_seen} stores into the result area, expected {len(stores)}"

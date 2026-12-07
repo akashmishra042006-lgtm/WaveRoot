@@ -3428,6 +3428,149 @@ def test_round4_r2_subroutine_calls_stop_the_slice(tmp_path: Path, body: str) ->
     assert stops_at_driver(report)
 
 
+NO_EFFECT_TASKS = (
+    "  task empty_statement;\n"  # PicoRV32's `assert expands to a call of this without FORMAL
+    "    begin end\n"
+    "  endtask\n"
+    "  task blank;\n"
+    "  endtask\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("call", "skipped"),
+    [
+        ("empty_statement;", "task empty_statement (empty body)"),
+        ("blank();", "task blank (empty body)"),
+        ('$display("q=%0d a=%b t=%0t", q, a, $time);', "$display"),
+        ('$write("%h", {a, q});', "$write"),
+    ],
+    ids=["empty-task", "empty-task-parens", "display", "write"],
+)
+def test_call_statements_that_change_no_signal_are_skipped(tmp_path: Path, call: str, skipped: str) -> None:
+    """The call writes nothing, so the clocked process is modeled and the slice goes on to a."""
+    design = build(
+        tmp_path,
+        "module m (input logic clk, input logic a, output logic q);\n"
+        f"{NO_EFFECT_TASKS}"
+        "  always @(posedge clk) begin\n"
+        f"    {call}\n"
+        "    q <= a;\n"
+        "  end\n"
+        "endmodule\n",
+    )
+    (driver,) = design.drivers["q"]
+    assert driver.unsupported is None
+    assert driver.caveats == (
+        f"calls that change no signal were skipped: {skipped} (1 call, first at dut.sv:8)",
+    )
+    report = slice_failure(
+        failure_at("q", 1, 15000, actual="1", expected="0"),
+        static_provider({"a": "1", "q": "1"}),
+        design,
+        OPTIONS,
+    )
+    assert not stops_at_driver(report)
+    assert has_node(report, "a")
+    # The skipped call stays visible in the report.
+    assert any(d.code == "IMPRECISE_DRIVER" and skipped in d.message for d in report.diagnostics)
+
+
+def test_repeated_no_effect_calls_are_counted_in_one_caveat(tmp_path: Path) -> None:
+    design = build(
+        tmp_path,
+        "module m (input logic clk, input logic a, output logic q);\n"
+        f"{NO_EFFECT_TASKS}"
+        "  always @(posedge clk) begin\n"
+        "    empty_statement;\n"
+        "    if (a) empty_statement;\n"
+        "    q <= a;\n"
+        "  end\n"
+        "endmodule\n",
+    )
+    (driver,) = design.drivers["q"]
+    assert driver.unsupported is None
+    assert driver.caveats == (
+        "calls that change no signal were skipped: task empty_statement (empty body) "
+        "(2 calls, first at dut.sv:8)",
+    )
+
+
+def test_macro_built_no_effect_call_is_located_where_the_macro_is_used(tmp_path: Path) -> None:
+    """PicoRV32's pattern: without FORMAL, `assert(expr) expands to empty_statement."""
+    design = build(
+        tmp_path,
+        "`define assert(assert_expr) empty_statement\n"
+        "module m (input logic clk, input logic a, output logic q);\n"
+        f"{NO_EFFECT_TASKS}"
+        "  always @(posedge clk) begin\n"
+        "    `assert(q == 1'b0);\n"
+        "    q <= a;\n"
+        "  end\n"
+        "endmodule\n",
+    )
+    (driver,) = design.drivers["q"]
+    assert driver.unsupported is None
+    assert driver.caveats == (
+        "calls that change no signal were skipped: task empty_statement (empty body) "
+        "(1 call, first at dut.sv:9)",
+    )
+
+
+@pytest.mark.parametrize(
+    ("decl", "call"),
+    [
+        ("  task set_n;\n    n = a;\n  endtask\n", "set_n;"),
+        ("  task take(input logic v);\n  endtask\n", "take(a);"),
+        ("  task named;\n    begin : b\n      logic t;\n    end\n  endtask\n", "named;"),
+        ("", '$display("%0d", n++);'),
+        ("  function automatic logic f();\n    return 1'b0;\n  endfunction\n", '$display("%0d", f());'),
+        ("", '$display("%0d", $random);'),
+        ("", "$finish;"),
+        # #60 review: an empty virtual task can dispatch to a nonempty override.
+        (
+            "  class C;\n    virtual task empty_task(); endtask\n  endclass\n"
+            "  class D extends C;\n    task empty_task(); #10; endtask\n  endclass\n"
+            "  C obj;\n  D d;\n  initial begin d = new(); obj = d; end\n",
+            "obj.empty_task();",
+        ),
+        ("  class C;\n    static task s_empty(); endtask\n  endclass\n", "C::s_empty();"),
+        ("  class C;\n    task m_empty(); endtask\n  endclass\n  C obj;\n", "obj.m_empty();"),
+        ('  import "DPI-C" task dpi_task();\n', "dpi_task();"),
+    ],
+    ids=[
+        "task-writes",
+        "task-argument",
+        "task-declares",
+        "increment-argument",
+        "function-argument",
+        "random-argument",
+        "finish",
+        "virtual-dispatch",
+        "static-class-task",
+        "object-method",
+        "dpi-import",
+    ],
+)
+def test_call_statements_that_may_change_state_still_stop_the_slice(
+    tmp_path: Path, decl: str, call: str
+) -> None:
+    design = build(
+        tmp_path,
+        "module m (input logic clk, input logic a, output logic q);\n"
+        "  logic [3:0] n;\n"
+        f"{decl}"
+        "  always @(posedge clk) begin\n"
+        f"    {call}\n"
+        "    q <= a;\n"
+        "  end\n"
+        "endmodule\n",
+    )
+    (driver,) = design.drivers["q"]
+    assert driver.unsupported is not None
+    assert "outside the modeled statement subset" in driver.unsupported
+
+
 def test_round4_r3_iff_qualified_level_event_stops_the_slice(tmp_path: Path) -> None:
     """With en = 0 the process never wakes, so y keeps a value from an earlier a."""
     design = build(
