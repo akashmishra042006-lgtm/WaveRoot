@@ -890,3 +890,142 @@ hold them, so the stand-in review is recorded here only as history.
     with Track C. PicoRV32 is not adopted. A later benchmark change may adopt
     one full-word (`wstrb == 0b1111`) W-beat data check whose sample is taken
     after `ReadOnly` on that beat. No schema or contract version changes.
+
+## 18. Phase 3 regression clustering contract (Dev 1; proposed December 7, review pending)
+
+Phase 3 groups many failing runs into unique root causes and tracks them across
+commits (`docs/PHASE3_PLAYBOOK.md`). Its models live in
+`src/cluster/contracts.py`, cluster schema version 1. They are additive: no
+schema-1 or Phase 2 model in `src/contracts.py` changes, and
+`src/cluster/contracts.py` imports only `src.contracts`. Changes follow §2 (own
+pull request, all three tracks review). `tests/fixtures/cluster/mock_cluster_report.json`
+is the hand-authored fixture (12 failing runs, 3 clusters, 1 resolved
+signature); it is not analysis output.
+
+| Owner | Paths | Produces | Consumes |
+| --- | --- | --- | --- |
+| Dev 1 (Part 1) | `src/cluster/canonicalize.py`, `signature.py`, `grouper.py` | `RootCauseSignature`, `FailureCluster` groups | `CausalReport`, `ClusterMember` |
+| Dev 2 (Part 2) | `src/cluster/discovery.py`, `batch.py`, `store.py` | `ClusterMember`s, `DriftStatus`, `ResolvedSignature` | artifacts, signatures |
+| Dev 3 (Part 3) | `src/app/cluster_cli.py`, cluster API routes, `ui/`, `benchmarks/regression_suite/` | CLI/API/UI, `ClusterReport` JSON | `ClusterReport` |
+
+### 18.1 Members
+
+1. A `ClusterMember` is one **failing** artifact. Passing tests are never
+   members, so `ClusterReport.total_artifacts` counts failing artifacts only
+   and equals the number of members.
+2. `status` is `localized` (Track B produced a complete, untruncated fail
+   report with a ranked, located top suspect), `unlocalized` (a fail report
+   without one, a **truncated** fail report, or an inconclusive or unsupported
+   analysis), `compile_error` or `timeout`. A localized member names its top
+   suspect file and line; any other member names none and explains itself in
+   `detail`. A truncated slice's missing nodes are not evidence of
+   irrelevance (§12), so its rank-1 suspect is not treated as a root cause by
+   default. On PicoRV32 two different bugs' truncated slices rank the same
+   downstream line first. The producer keeps that rank-1 line in `detail` and
+   may offer an explicit opt-out.
+3. `artifact_path` is relative to the artifacts root given to `waveroot
+   cluster`. Each `(test_name, artifact_path)` appears in exactly one cluster.
+4. `signature_id` is the member's **own** exact signature (§18.3).
+
+### 18.2 Signatures
+
+1. A signature has a `kind`: `root_cause`, or one fallback bucket per
+   non-localized status (`unlocalized`, `compile_error`, `timeout`). A member
+   joins only a signature of its own status's kind. Fallback buckets never mix
+   with RTL root causes.
+2. A `root_cause` signature carries a `NormalizedCone`:
+   - the top suspect's `rtl_file` and line span (`line_start`, `line_end`);
+   - `statement_text`: the span's source, normalized by
+     `normalize_source_text` (comments removed, whitespace runs collapsed,
+     trimmed);
+   - `statement_occurrence`: how many times that text already occurs, at a
+     token boundary, in the normalized file text before `line_start`;
+   - its defining `module_name`;
+   - the `signal_stem` of the top suspect's signal (the signal its node
+     drives), with the testbench or simulator root removed;
+   - the `active_predicates`: the `if`/`case`/generate conditions enclosing
+     the top suspect in the same file, each with its `line` and normalized
+     condition `text`, ordered by line;
+   - a `FailureArchetype`.
+
+   The observed failing signal is deliberately not part of the cone, because
+   different seeds of one bug can fail on different observed signals. A
+   fallback bucket carries no cone and may carry a `fallback_key` (for example
+   a diagnostic code) that splits it deterministically.
+3. **Identity rule.** `signature_id` is the first 16 lowercase hex digits of
+   SHA-256 over the ASCII canonical JSON (sorted keys, separators `,` and `:`,
+   no whitespace, `ensure_ascii`) of
+   `{cluster_schema_version, kind, normalized_cone, fallback_key}`. The cone
+   enters as `NormalizedCone.identity()`: `rtl_file`, `module_name`,
+   `signal_stem`, `statement_text`, `statement_occurrence`, the predicate
+   **texts** in line order, and `archetype`. **Line numbers are not hashed.**
+   They stay in the cone for display and for the member check in §18.3. On
+   the case_01 FIFO, one comment line inserted above the bug kept 0 of 9
+   line-based ids and 9 of 9 text-based ids (Part 1, P1-T2), so drift does not
+   report an untouched bug as resolved plus new. Editing the buggy statement
+   or an enclosing condition changes the id, by design. Nothing else enters
+   the hash: no timestamps, data values, seeds, test names, absolute paths or
+   `human_label`. Validation recomputes the digest and rejects a mismatch. Any
+   change to this rule or to the hashed fields changes every stored id, so it
+   needs a new cluster schema version.
+4. **Portability.** Every path in these models is a normalized relative POSIX
+   path (no leading `/`, `\`, `:`, empty, `.` or `..` component). Paths are
+   relative to the analysis source root (decision 13). Producers normalize OS
+   spellings before building a cone; the contract rejects what is left, so a
+   Windows or absolute spelling cannot silently produce a second id.
+5. The archetype is part of the identity, so producers derive it only from
+   the RTL structure of the top suspect, never from run observations. Even
+   the failure kind varies by seed for one bug: case_04 is `unknown_value` on
+   10 schedules and `value_mismatch` on 1 (P1-T4). When the structure does not
+   decide it, producers use `unknown` rather than let one seed split a bug.
+   The playbook's `top-5 suspect` similarity is **not** part of the identity;
+   it is only used for §18.3 merges.
+
+### 18.3 Clusters and near-duplicate merges
+
+1. A `FailureCluster` is keyed by one signature. `blast_radius` equals the
+   number of members. Members are sorted by `(test_name, artifact_path)`, and
+   `affected_modules` are sorted and unique (required for `root_cause`).
+2. Members whose own `signature_id` equals the cluster's have their top
+   suspect inside the cone's span.
+3. An optional near-duplicate pass may merge `root_cause` signatures into one
+   cluster. A merge is never hidden: `merged_signature_ids` lists exactly the
+   members' signature ids other than the cluster's own, and each member keeps
+   its own id. Fallback buckets are never merged. A signature id (own or
+   merged) belongs to exactly one cluster.
+4. The `representative_member` is a member carrying the cluster's own
+   signature (not a merged one). A `root_cause` cluster links its
+   representative's `CausalReport` by `representative_report_path` (relative to
+   the artifacts root).
+5. `suggested_sva` reuses schema-1 `CandidateAssertion`, so an unvalidated
+   assertion is never shown as validated.
+
+### 18.4 Drift
+
+1. `drift_status` on a cluster is `new`, `persistent`, `flaky` or `unknown` (no
+   history consulted; then `first_seen_commit` is null). A `new` cluster's
+   `first_seen_commit`, when set, is this report's commit.
+2. `resolved` never labels a cluster: a resolved signature has no current
+   members, so no representative. It is listed in `ClusterReport.resolved` as
+   a `ResolvedSignature` (signature, `last_seen_commit`, `last_blast_radius`). A
+   signature is never both current and resolved.
+3. The exact lookback semantics (`new`/`persistent`/`flaky`/`resolved` across
+   skipped or aborted runs) are Part 2's to propose in `store.py`, and they get
+   reviewed in that PR.
+
+### 18.5 Report
+
+1. `ClusterReport` carries `schema_version` 1, schema-1 `Provenance`, `run_id`,
+   `commit_sha` (lowercase hex, 7 to 64 digits, or null), an optional `branch`,
+   `created_at_utc` (ISO 8601 ending in `Z`), and per-status counts
+   (`localized_count`, `unlocalized_count`, `compile_error_count`,
+   `timeout_count`) that must match the members. `timeout_count` is an addition
+   to the playbook list, so the counts add up to `total_artifacts`.
+2. `clusters` are sorted by `blast_radius` descending, then `signature_id`
+   ascending. `resolved` is sorted by `signature_id`. An empty report (no
+   failing artifacts) is valid.
+3. Enum values are lowercase in JSON, as in schema 1. Displays may show them
+   in upper case (`NEW`).
+4. Models are immutable and reject unknown fields. A serialized report is
+   byte-identical across runs and platforms for the same inputs and
+   `created_at_utc`.
