@@ -31,7 +31,8 @@ run belongs to that case's bug:
 - `artifacts[].false_positive`: a failing correct-variant run. It has no bug.
 - `counts`: totals over all artifacts:
   - `scanned`: every run, passing included;
-  - `failing`, `failing_with_bug`, `localized`;
+  - `failing`, `failing_with_bug`;
+  - `localized`: as spec §18.1.2 defines it, a fail report with ranked suspects that is not truncated;
   - `false_positives`, `errors`;
   - `expected_root_causes`: the number of distinct bugs among the failing runs.
 

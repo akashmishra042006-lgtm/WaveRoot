@@ -82,6 +82,16 @@ def test_summary_counts_ground_truth_by_construction() -> None:
     assert counts["by_case"]["b"] == {"mutant_runs": 1, "mutant_failing": 0, "localized": 0}
 
 
+def test_localized_follows_spec_18_1_2() -> None:
+    """Ranked suspects count only from an untruncated report."""
+    from types import SimpleNamespace
+
+    assert suite.is_localized(SimpleNamespace(suspects=[object()], truncated=False))
+    assert not suite.is_localized(SimpleNamespace(suspects=[object()], truncated=True))
+    assert not suite.is_localized(SimpleNamespace(suspects=[], truncated=False))
+    assert not suite.is_localized(None)
+
+
 def test_work_directory_must_be_outside_the_artifacts(tmp_path: Path) -> None:
     with pytest.raises(SystemExit):
         suite.main(["--out", str(tmp_path), "--work", str(tmp_path / "work"), "--seeds", "1"])

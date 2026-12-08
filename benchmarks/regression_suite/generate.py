@@ -188,7 +188,7 @@ def run_suite(
                 (out / rel).write_text(json.dumps(outcome.to_json(), indent=2) + "\n")
                 status = outcome.status.value
                 failing = status != "pass"
-                localized = outcome.causal is not None and bool(outcome.causal.suspects)
+                localized = is_localized(outcome.causal)
                 artifacts.append({
                     "path": rel.as_posix(),
                     "case_id": case.case_id,
@@ -202,6 +202,17 @@ def run_suite(
                     "false_positive": failing and variant == "correct",
                 })
     return {"artifacts": artifacts, "schedules": schedules_out}
+
+
+def is_localized(report: object | None) -> bool:
+    """Spec §18.1.2: a complete, untruncated fail report with a ranked top suspect.
+
+    A truncated slice's missing nodes are not evidence of irrelevance (§12), so
+    its rank-1 suspect is not counted as a localization.
+    """
+    if report is None:
+        return False
+    return bool(getattr(report, "suspects", ())) and not getattr(report, "truncated", False)
 
 
 def summarize(artifacts: Sequence[dict[str, object]]) -> dict[str, object]:
