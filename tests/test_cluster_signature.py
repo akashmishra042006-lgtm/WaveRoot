@@ -332,6 +332,15 @@ def test_truncation_policy_on_a_v1_report() -> None:
     assert kept.member.signature_id == sign("case_01_fifo_wrap__directed").member.signature_id
 
 
+def test_failure_kind_is_seed_dependent_so_archetype_ignores_it() -> None:
+    """P1-T4: the X-propagation bug fails as unknown_value on most schedules but
+    value_mismatch on one; an archetype read from it would split the bug."""
+    names = [n for n in all_real() if n.startswith("case_04")]
+    kinds = {real(n)[0].failure.kind.value for n in names}  # type: ignore[union-attr]
+    assert kinds == {"unknown_value", "value_mismatch"}
+    assert len({sign(n).member.signature_id for n in names}) == 1
+
+
 def test_pass_reports_are_not_members() -> None:
     report, root = real("case_01_fifo_wrap__directed")
     passing = CausalReport.model_validate({"schema_version": 1, "provenance": report.provenance.model_dump(),

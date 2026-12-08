@@ -114,12 +114,17 @@ join them, but P1-T1 shows it is unsafe as a default.
    - Fixtures: `tests/fixtures/cluster/picorv32/` (slimmed: anchor plus
      top-10 suspects). Tests rebuild the patched cores with
      `benchmarks/picorv32/run.py:prepare`, byte-identical (SHA-256 checked).
-4. **P1-T4 Archetype coverage.** case_04 (an X-propagation bug) classifies as
-   `unknown`: its rank-1 suspect is the downstream `out_data` statement, and
-   the rule refuses to use run values. Consider using the anchor's
-   `FailureKind.UNKNOWN_VALUE`. That is seed-dependent in principle, so
-   measure it on the held-out schedules first. Keep `unknown` rather than
-   guess.
+4. **P1-T4 Archetype coverage. DONE (Dec 8): keep `unknown`.** Measured
+   the anchor's `FailureKind` across all 11 failing case_04 schedules: 10 are
+   `unknown_value` and 1 is `value_mismatch`. Since the archetype is hashed,
+   deriving `x_propagation` from it would split the X bug 10/1. Every other
+   bug is `value_mismatch` on every schedule (53 V1 reports plus 2 PicoRV32).
+   The rule stays structural; case_04 keeps `unknown`. A structural X test
+   ("the suspect reads a register missing from its reset branch") was
+   considered and **not** adopted: unreset datapath registers are normal
+   (FIFO `mem`, most of PicoRV32), so it would mislabel. A structural
+   archetype is fixed for a given suspect statement, so it never splits a
+   bug. `unknown` only costs label quality.
 5. **P1-T5 Integration test. DONE (Dec 8).**
    `test_live_analyze_runs_cluster_without_mixing_bugs` (integration, about
    50 s) reruns `waveroot analyze --json` through the CLI on 3 schedules per
