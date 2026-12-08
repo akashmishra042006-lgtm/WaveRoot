@@ -151,13 +151,14 @@ def facts(tmp_path: Path, line: int, end: int | None = None) -> Any:
 
 def test_source_facts_find_module_and_enclosing_conditions(tmp_path: Path) -> None:
     f = facts(tmp_path, 6)
-    assert (f.module_name, f.predicate_lines, f.is_condition) == ("outer", (4, 5), False)
+    assert (f.module_name, f.predicates, f.is_condition) == ("outer", ((4, "a"), (5, "b")), False)
+    assert (f.statement_text, f.statement_occurrence) == ("cnt_q <= cnt_q + 4'd1;", 0)
     f = facts(tmp_path, 8)  # else-if: both the outer if (false) and the else-if hold
-    assert f.predicate_lines == (4, 5, 7)
-    assert facts(tmp_path, 11).predicate_lines == (10,)
+    assert f.predicates == ((4, "a"), (5, "b"), (7, "q == 4'd3"))
+    assert facts(tmp_path, 11).predicates == ((10, "q"),)
     assert facts(tmp_path, 7).is_condition  # the else-if line itself is a condition
     f = facts(tmp_path, 18)
-    assert (f.module_name, f.predicate_lines) == ("inner", ())
+    assert (f.module_name, f.predicates) == ("inner", ())
 
 
 def test_source_facts_refuse_changed_or_missing_sources(tmp_path: Path) -> None:
@@ -239,6 +240,21 @@ def test_times_values_and_node_ids_never_enter_the_signature() -> None:
         data["waveform"] = None
     moved = CausalReport.model_validate(data)
     assert canonicalize(moved, SourceIndex(root)) == canonicalize(report, SourceIndex(root))
+
+
+def test_an_unrelated_line_shift_keeps_every_signature() -> None:
+    """P1-T2 on real reports: one comment line inserted above the bug moves
+    every rank-1 line (38->39, 40->41), but no signature changes."""
+    shifted_root = REPO / "tests/fixtures/cluster/line_shift"
+    pairs = sorted((shifted_root / "reports").glob("*.json"))
+    assert len(pairs) == 9
+    for f in pairs:
+        after = CausalReport.model_validate(json.loads(f.read_text())["causal"])
+        moved = sign_report(after, test_name="t", artifact_path="a", anchor_source=None, report_path="a/r.json",
+                            sources=SourceIndex(shifted_root))
+        before = sign(f.stem)
+        assert moved.member.top_suspect_line == (before.member.top_suspect_line or 0) + 1
+        assert moved.member.signature_id == before.member.signature_id, f.stem
 
 
 def test_two_bugs_in_one_file_at_different_lines_never_collide() -> None:
@@ -411,10 +427,12 @@ TWO_BUG = REPO / "tests/fixtures/cluster/two_bug"
 
 def test_two_bugs_in_one_register_characterization() -> None:
     """P1-T1, measured: bug A (shipped, line 38) and bug B (line 40, fixture).
-    Track B ranks line 40 first for 4 of A's runs, so those runs carry the
-    same evidence as B's and share an exact signature: no rank-1 identity can
-    separate them. The same-driver rule makes the mix larger, which is why
-    it is off by default."""
+    Track B ranks line 40 first for 4 of A's runs. Here A and B are two
+    versions of the file, so line 40's text differs (``+ 3'd1`` vs ``+ 3'd2``)
+    and the text identity keeps those runs apart: 4 pure clusters. If both
+    bugs were in one commit's file, line 40 would have one text and A's
+    misranked runs would share B's signature. The same-driver rule mixes all
+    of A with B either way, which is why it is off by default."""
     signed, truth = [], {}
     for n in [n for n in all_real() if n.startswith("case_01")]:
         a = sign(n, test="A")
@@ -434,7 +452,8 @@ def test_two_bugs_in_one_register_characterization() -> None:
             for c in clusters
         )
 
-    assert mix(group(signed)) == [(0, 4), (4, 8), (5, 0)]  # rptr:46 (B), wptr:40 (mixed), wptr:38 (A)
+    # rptr:46 (B), wptr:40 +3'd2 (B), wptr:40 +3'd1 (A, misranked), wptr:38 (A)
+    assert mix(group(signed)) == [(0, 4), (0, 8), (4, 0), (5, 0)]
     assert mix(group(signed, merge_same_driver=True)) == [(0, 4), (9, 8)]
 
 

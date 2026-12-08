@@ -5,8 +5,12 @@ RTL source text, never from one run's times, cycles, node ids or data values:
 
 * ``rtl_file``/``line_start``/``line_end``: the rank-1 suspect's source span;
 * ``module_name`` and ``active_predicates``: read from a syntax-only pyslang
-  parse of that source file (the enclosing module, and the ``if``/``case``/
-  generate conditions that enclose the suspect statement);
+  parse of that source file (the enclosing module, and the line and
+  normalized text of each ``if``/``case``/generate condition that encloses the
+  suspect statement);
+* ``statement_text``/``statement_occurrence``: the suspect span's normalized
+  source and its occurrence index (the hashed stand-ins for line numbers,
+  spec §18.2.3);
 * ``signal_stem``: the suspect node's signal with the testbench root removed;
 * ``archetype``: a fixed rule over the suspect statement's text and signal name
   (:func:`classify_archetype`).
@@ -28,7 +32,13 @@ from typing import Final
 
 from pyslang import syntax
 
-from src.cluster.contracts import FailureArchetype, NormalizedCone, SourceLine
+from src.cluster.contracts import (
+    ActivePredicate,
+    FailureArchetype,
+    NormalizedCone,
+    normalize_source_text,
+    statement_occurrence,
+)
 from src.contracts import AnalysisStatus, CausalReport, ContractError, SuspectLocation
 
 DEFAULT_TESTBENCH_ROOTS: Final[tuple[str, ...]] = ("TOP", "tb", "tb_top")
@@ -145,9 +155,10 @@ def strip_testbench_root(
 @dataclass(frozen=True)
 class SourceFacts:
     module_name: str
-    predicate_lines: tuple[int, ...]
+    predicates: tuple[tuple[int, str], ...]  # (line, normalized condition text), by line
     is_condition: bool
-    statement_text: str
+    statement_text: str  # normalized (contract's normalize_source_text)
+    statement_occurrence: int
 
 
 _MODULE_KINDS: Final = {
@@ -161,7 +172,7 @@ _MODULE_KINDS: Final = {
 class _Region:
     header: tuple[int, int]  # [start, end) of the condition header (keyword .. body)
     body: tuple[int, int]  # [start, end) of everything the condition controls
-    predicate_offset: int
+    predicate: tuple[int, int]  # [start, end) of the condition expression
 
 
 class _ParsedSource:
@@ -201,17 +212,17 @@ class _ParsedSource:
         elif isinstance(node, syntax.ConditionalStatementSyntax):
             start, end = self._range(node)
             body = self._range(node.statement)[0]
-            self.regions.append(_Region((start, body), (body, end), self._range(node.predicate)[0]))
+            self.regions.append(_Region((start, body), (body, end), self._range(node.predicate)))
         elif isinstance(node, syntax.IfGenerateSyntax):
             start, end = self._range(node)
             body = self._range(node.block)[0]
-            self.regions.append(_Region((start, body), (body, end), self._range(node.condition)[0]))
+            self.regions.append(_Region((start, body), (body, end), self._range(node.condition)))
         elif isinstance(node, (syntax.CaseStatementSyntax, syntax.CaseGenerateSyntax)):
             start, end = self._range(node)
             items = list(node.items)
             body = self._range(items[0])[0] if items else end
             expr = node.expr if isinstance(node, syntax.CaseStatementSyntax) else node.condition
-            self.regions.append(_Region((start, body), (body, end), self._range(expr)[0]))
+            self.regions.append(_Region((start, body), (body, end), self._range(expr)))
 
     def facts(self, line_start: int, line_end: int) -> SourceFacts:
         if not 1 <= line_start <= line_end <= len(self.line_starts):
@@ -227,13 +238,21 @@ class _ParsedSource:
         if not enclosing:
             raise CanonicalizationError("NO_ENCLOSING_MODULE", f"line {line_start} is not inside a module")
         module = max(enclosing, key=lambda m: m[0])[2]
-        predicates = sorted(
-            {self.line_of(r.predicate_offset) for r in self.regions if r.body[0] <= offset < r.body[1]}
+        enclosing_conditions = sorted(
+            {r.predicate for r in self.regions if r.body[0] <= offset < r.body[1]}
         )
+        by_line: dict[int, str] = {}
+        for start_off, end_off in enclosing_conditions:
+            text = normalize_source_text(self.data[start_off:end_off].decode("utf-8", errors="replace"))
+            line = self.line_of(start_off)
+            # Two conditions on one line (rare): keep both texts, in source order.
+            by_line[line] = f"{by_line[line]} ; {text}" if line in by_line else text
         is_condition = any(r.header[0] <= offset < r.header[1] for r in self.regions)
-        text = lines.decode("utf-8", errors="replace")
-        text = " ".join(re.sub(r"//.*", "", ln).strip() for ln in text.splitlines()).strip()
-        return SourceFacts(module, tuple(predicates), is_condition, text)
+        statement = normalize_source_text(lines.decode("utf-8", errors="replace"))
+        if not statement:
+            raise CanonicalizationError("SOURCE_CHANGED", f"lines {line_start}-{line_end} hold no source text")
+        occurrence = statement_occurrence(self.text, line_start, statement)
+        return SourceFacts(module, tuple(sorted(by_line.items())), is_condition, statement, occurrence)
 
 
 class SourceIndex:
@@ -347,6 +366,8 @@ def canonicalize(
         line_end=location.end_line,
         module_name=facts.module_name,
         signal_stem=stem,
-        active_predicates=tuple(SourceLine(rtl_file=rtl_file, line=line) for line in facts.predicate_lines),
+        statement_text=facts.statement_text,
+        statement_occurrence=facts.statement_occurrence,
+        active_predicates=tuple(ActivePredicate(line=line, text=text) for line, text in facts.predicates),
         archetype=archetype,
     )

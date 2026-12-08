@@ -62,12 +62,18 @@ join them, but P1-T1 shows it is unsafe as a default.
    | Suite | exact / Jaccard | same-driver |
    | --- | --- | --- |
    | Bug A only (9 runs) | 2 clusters, ARI 0.000 | 1 cluster, ARI 1.000 |
-   | Bugs A + B (21 runs) | 3 clusters (A 5 · A 4 + B 8 · B 4 on `rptr:46`), ARI 0.195 | 2 clusters (A 9 + B 8 · B 4), ARI 0.019 |
+   | Bugs A + B, line-number identity (before P1-T2) | 3 clusters (A 5 · A 4 + B 8 · B 4 on `rptr:46`), ARI 0.195 | 2 clusters (A 9 + B 8 · B 4), ARI 0.019 |
+   | Bugs A + B, text identity (after P1-T2) | 4 pure clusters (A 5 · A 4 · B 8 · B 4), ARI 0.497 | 2 clusters (A 9 + B 8 · B 4), ARI 0.019 |
+
+   After P1-T2, A's misranked runs and B's runs no longer collide *in this
+   fixture*, because they come from two versions of the file whose line 40
+   texts differ (`+ 3'd1` vs `+ 3'd2`). **With both bugs in one commit's
+   file, line 40 has one text, so the first finding below still holds.**
 
    Findings:
-   - **No rank-1 identity can separate these bugs.** Track B ranks line 40
-     first for 4 of bug A's runs, so they carry the same evidence as bug B's
-     runs and share an exact signature.
+   - **No rank-1 identity can separate two bugs in one file version.** Track
+     B ranks line 40 first for 4 of bug A's runs, so they carry the same
+     evidence as bug B's runs.
    - The same-driver rule grows that mix from 12 to 17 runs, and the
      representative points at line 40 (bug B) for all 9 of bug A's runs.
    - Bug B also splits across registers (`wptr:40` and `rptr:46`), which no
@@ -83,34 +89,25 @@ join them, but P1-T1 shows it is unsafe as a default.
    0.3.0 work, #67/#88), not this module. Dev 3's `expected_clusters.json`
    should record the expected split for case_01 rather than assume one
    cluster per bug.
-2. **P1-T2 Line-shift robustness across commits. MEASURED (Dec 8);
-   decision pending.** A second "commit" of the FIFO mutant adds one comment
-   line at line 3. Real `analyze` ran on the same 9 failing schedules.
-   - **Today's line-based ids: 0 of 9 stable.** Every run's rank-1 moves by
-     one line (38→39, 40→41), so drift would report the still-present bug as
-     `resolved` plus `new`.
-   - **Prototype text identity: 9 of 9 stable.** It hashes the file, module,
-     driven register, archetype, the suspect statement's normalized text
-     (comments and whitespace stripped), the normalized texts of its
-     enclosing predicates, and an occurrence index among identical statements
-     above it in the file. It keeps `fifo.sv:38` and `:40` distinct.
-   - **Duplicate statement texts:** none in the V1 benchmarks except 2 lines
-     in `elastic.sv`, but **332 of 1,057** assignment lines in `picorv32.v`
-     share their text with another line. For those, the predicate texts and
-     the occurrence index carry the identity, and inserting a duplicate above
-     still shifts the index.
-   - A text identity changes when the buggy line itself is edited (for
-     example a partial fix). That reads as `resolved` plus `new`, which is
-     arguably right.
+2. **P1-T2 Line-shift robustness across commits. DONE (Dec 8): adopted in
+   #90 (92d7c14) at the user's go-ahead.** A second "commit" of the FIFO
+   mutant adds one comment line at line 3, and real `analyze` ran on the same
+   9 failing schedules (fixture `tests/fixtures/cluster/line_shift/`).
+   - Line-number ids: **0 of 9** stable; every rank-1 moves by one line.
+   - Text-anchored ids: **9 of 9** stable (test
+     `test_an_unrelated_line_shift_keeps_every_signature`).
 
-   **Recommendation:** adopt the text identity **before** #90 merges, so that
-   cluster schema 1 never ships with line-number hashing. No stored history
-   exists yet, so no schema bump is needed. It changes `NormalizedCone`
-   (statement and predicate texts and an occurrence index replace line
-   numbers in the hash; spans stay for display), spec §18.2.3, the pinned-hash
-   test and the fixture. **Needs the user's go-ahead** as coordinator,
-   because #90 is under review. If declined, Part 2's drift docs must state
-   the limitation.
+   The cone now hashes the suspect statement's normalized text, its
+   occurrence index among identical statements earlier in the file, and the
+   enclosing conditions' normalized expression texts. Line numbers stay in
+   the cone for display only. Predicate texts come from the pyslang condition
+   expression's own source range.
+   - **Duplicate statement texts:** 332 of 1,057 assignment lines in
+     `picorv32.v` share their text. For those, the predicate texts and the
+     occurrence index carry the identity, and inserting an identical
+     statement above still changes the index.
+   - Editing the buggy statement or an enclosing condition changes the id,
+     by design.
 3. **P1-T3 PicoRV32 / Phase 2 inputs. DONE (Dec 8).** Ran `run.py
    --waveroot` on all three bugs, then `explain --anchor --json` and
    `sign_report` (Verilator 5.054, macOS).
