@@ -1,0 +1,1975 @@
+{
+ "case_id": "case_01_fifo_wrap",
+ "causal": {
+  "anchor_node_id": "full.e0c7.settled",
+  "assertions": [
+   {
+    "id": "a1",
+    "text": "// WaveRoot candidate assertion a1. Not validated: it restates one\n// trace observation and the golden expected value. Review before relying on it.\n// Failure: tb.dut.full expected 1'b1, observed 1'b0 at 95000 ps\n//   (epoch 0, cycle 7, settled).\n// Top suspect: tb.dut.wptr (rtl/mutant/fifo.sv:38).\n// Cause terms (operands the suspect consumed): wptr, push.\n// Context terms (remaining pre-edge state of the sink): pop, rptr.\nmodule waveroot_chk_a1 (\n  input logic clk,\n  input logic rst_n,\n  input logic [2:0] wptr,\n  input logic push,\n  input logic pop,\n  input logic [2:0] rptr,\n  input logic full\n);\n  property p_waveroot_a1;\n    @(posedge clk) disable iff (rst_n !== 1'b1)\n    ((wptr === 3'b011) && (push === 1'b1) && (pop === 1'b0) && (rptr === 3'b000))\n    |=> (!$isunknown(full) && (full == 1'b1));\n  endproperty\n  a_waveroot_a1: assert property (p_waveroot_a1);\n  c_waveroot_a1: cover property (@(posedge clk) disable iff (rst_n !== 1'b1) ((wptr === 3'b011) && (push === 1'b1) && (pop === 1'b0) && (rptr === 3'b000)));\nendmodule\nbind fifo waveroot_chk_a1 u_waveroot_chk_a1 (.clk(clk), .rst_n(rst_n), .wptr(wptr), .push(push), .pop(pop), .rptr(rptr), .full(full));\n",
+    "tool": null,
+    "validation": "candidate"
+   }
+  ],
+  "diagnostics": [],
+  "edges": [
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0001",
+    "reason": "`full = (wptr[1:0] == rptr[1:0]) && (wptr[2] != rptr[2])` executes after the cycle 7 clock edge settles.",
+    "role": "data",
+    "source": "wptr.e0c7.settled",
+    "target": "full.e0c7.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0002",
+    "reason": "`full = (wptr[1:0] == rptr[1:0]) && (wptr[2] != rptr[2])` executes after the cycle 7 clock edge settles.",
+    "role": "data",
+    "source": "rptr.e0c7.settled",
+    "target": "full.e0c7.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0003",
+    "reason": "`wptr <= {wptr[2], 2'b00}` executes just before the cycle 7 clock edge.",
+    "role": "data",
+    "source": "wptr.e0c7.before",
+    "target": "wptr.e0c7.settled"
+   },
+   {
+    "branch": "pruned",
+    "edge_type": "sequential",
+    "id": "e0004",
+    "reason": "`wptr <= wptr + 3'd1` does not execute: !(wptr[1:0] == 2'b11) is false just before the cycle 7 clock edge.",
+    "role": "data",
+    "source": "wptr.e0c7.before",
+    "target": "wptr.e0c7.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0005",
+    "reason": "Condition `!rst_n` is 1'b0 just before the cycle 7 clock edge and decides which assignment to tb.dut.wptr executes.",
+    "role": "control",
+    "source": "rst_n.e0c7.before",
+    "target": "wptr.e0c7.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0006",
+    "reason": "Condition `push` is 1'b1 just before the cycle 7 clock edge and decides which assignment to tb.dut.wptr executes.",
+    "role": "control",
+    "source": "push.e0c7.before",
+    "target": "wptr.e0c7.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0007",
+    "reason": "Condition `wptr[1:0] == 2'b11` is 1'b1 just before the cycle 7 clock edge and decides which assignment to tb.dut.wptr executes.",
+    "role": "control",
+    "source": "wptr.e0c7.before",
+    "target": "wptr.e0c7.settled"
+   },
+   {
+    "branch": "pruned",
+    "edge_type": "sequential",
+    "id": "e0008",
+    "reason": "`rptr <= {~rptr[2], 2'b00}` does not execute: pop is false just before the cycle 7 clock edge. `rptr <= rptr + 3'd1` does not execute: pop is false just before the cycle 7 clock edge.",
+    "role": "data",
+    "source": "rptr.e0c7.before",
+    "target": "rptr.e0c7.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0009",
+    "reason": "Condition `!rst_n` is 1'b0 just before the cycle 7 clock edge and decides which assignment to tb.dut.rptr executes.",
+    "role": "control",
+    "source": "rst_n.e0c7.before",
+    "target": "rptr.e0c7.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0010",
+    "reason": "Condition `pop` is 1'b0 just before the cycle 7 clock edge and decides which assignment to tb.dut.rptr executes.",
+    "role": "control",
+    "source": "pop.e0c7.before",
+    "target": "rptr.e0c7.settled"
+   },
+   {
+    "branch": "pruned",
+    "edge_type": "sequential",
+    "id": "e0011",
+    "reason": "Condition `rptr[1:0] == 2'b11` is not evaluated: pop is false just before the cycle 7 clock edge.",
+    "role": "control",
+    "source": "rptr.e0c7.before",
+    "target": "rptr.e0c7.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0012",
+    "reason": "tb.dut.rptr holds its value: no assignment to it executes at the cycle 7 clock edge.",
+    "role": "data",
+    "source": "rptr.e0c7.before",
+    "target": "rptr.e0c7.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0013",
+    "reason": "Carry: the value of tb.dut.wptr settled at the cycle 6 clock edge is unchanged before the cycle 7 clock edge.",
+    "role": "data",
+    "source": "wptr.e0c6.settled",
+    "target": "wptr.e0c7.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0014",
+    "reason": "`push = in_valid && in_ready` executes just before the cycle 7 clock edge.",
+    "role": "data",
+    "source": "in_valid.e0c7.before",
+    "target": "push.e0c7.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0015",
+    "reason": "`push = in_valid && in_ready` executes just before the cycle 7 clock edge.",
+    "role": "data",
+    "source": "in_ready.e0c7.before",
+    "target": "push.e0c7.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0016",
+    "reason": "`pop = out_valid && out_ready` executes just before the cycle 7 clock edge.",
+    "role": "data",
+    "source": "out_valid.e0c7.before",
+    "target": "pop.e0c7.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0017",
+    "reason": "`pop = out_valid && out_ready` executes just before the cycle 7 clock edge.",
+    "role": "data",
+    "source": "out_ready.e0c7.before",
+    "target": "pop.e0c7.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0018",
+    "reason": "Carry: the value of tb.dut.rptr settled at the cycle 0 clock edge is unchanged before the cycle 7 clock edge.",
+    "role": "data",
+    "source": "rptr.e0c0.settled",
+    "target": "rptr.e0c7.before"
+   },
+   {
+    "branch": "pruned",
+    "edge_type": "sequential",
+    "id": "e0019",
+    "reason": "`wptr <= {wptr[2], 2'b00}` does not execute: wptr[1:0] == 2'b11 is false just before the cycle 6 clock edge.",
+    "role": "data",
+    "source": "wptr.e0c6.before",
+    "target": "wptr.e0c6.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0020",
+    "reason": "`wptr <= wptr + 3'd1` executes just before the cycle 6 clock edge.",
+    "role": "data",
+    "source": "wptr.e0c6.before",
+    "target": "wptr.e0c6.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0021",
+    "reason": "Condition `!rst_n` is 1'b0 just before the cycle 6 clock edge and decides which assignment to tb.dut.wptr executes.",
+    "role": "control",
+    "source": "rst_n.e0c6.before",
+    "target": "wptr.e0c6.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0022",
+    "reason": "Condition `push` is 1'b1 just before the cycle 6 clock edge and decides which assignment to tb.dut.wptr executes.",
+    "role": "control",
+    "source": "push.e0c6.before",
+    "target": "wptr.e0c6.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0023",
+    "reason": "Condition `wptr[1:0] == 2'b11` is 1'b0 just before the cycle 6 clock edge and decides which assignment to tb.dut.wptr executes.",
+    "role": "control",
+    "source": "wptr.e0c6.before",
+    "target": "wptr.e0c6.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0024",
+    "reason": "`in_ready = !full || pop` executes just before the cycle 7 clock edge.",
+    "role": "data",
+    "source": "full.e0c7.before",
+    "target": "in_ready.e0c7.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0025",
+    "reason": "`in_ready = !full || pop` executes just before the cycle 7 clock edge.",
+    "role": "data",
+    "source": "pop.e0c7.before",
+    "target": "in_ready.e0c7.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0026",
+    "reason": "`out_valid = !empty` executes just before the cycle 7 clock edge.",
+    "role": "data",
+    "source": "empty.e0c7.before",
+    "target": "out_valid.e0c7.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0027",
+    "reason": "Carry: the value of tb.dut.wptr settled at the cycle 5 clock edge is unchanged before the cycle 6 clock edge.",
+    "role": "data",
+    "source": "wptr.e0c5.settled",
+    "target": "wptr.e0c6.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0028",
+    "reason": "`push = in_valid && in_ready` executes just before the cycle 6 clock edge.",
+    "role": "data",
+    "source": "in_valid.e0c6.before",
+    "target": "push.e0c6.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0029",
+    "reason": "`push = in_valid && in_ready` executes just before the cycle 6 clock edge.",
+    "role": "data",
+    "source": "in_ready.e0c6.before",
+    "target": "push.e0c6.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0030",
+    "reason": "`full = (wptr[1:0] == rptr[1:0]) && (wptr[2] != rptr[2])` executes just before the cycle 7 clock edge.",
+    "role": "data",
+    "source": "wptr.e0c7.before",
+    "target": "full.e0c7.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0031",
+    "reason": "`full = (wptr[1:0] == rptr[1:0]) && (wptr[2] != rptr[2])` executes just before the cycle 7 clock edge.",
+    "role": "data",
+    "source": "rptr.e0c7.before",
+    "target": "full.e0c7.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0032",
+    "reason": "`empty = (wptr == rptr)` executes just before the cycle 7 clock edge.",
+    "role": "data",
+    "source": "wptr.e0c7.before",
+    "target": "empty.e0c7.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0033",
+    "reason": "`empty = (wptr == rptr)` executes just before the cycle 7 clock edge.",
+    "role": "data",
+    "source": "rptr.e0c7.before",
+    "target": "empty.e0c7.before"
+   },
+   {
+    "branch": "pruned",
+    "edge_type": "sequential",
+    "id": "e0034",
+    "reason": "`wptr <= {wptr[2], 2'b00}` does not execute: wptr[1:0] == 2'b11 is false just before the cycle 5 clock edge.",
+    "role": "data",
+    "source": "wptr.e0c5.before",
+    "target": "wptr.e0c5.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0035",
+    "reason": "`wptr <= wptr + 3'd1` executes just before the cycle 5 clock edge.",
+    "role": "data",
+    "source": "wptr.e0c5.before",
+    "target": "wptr.e0c5.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0036",
+    "reason": "Condition `!rst_n` is 1'b0 just before the cycle 5 clock edge and decides which assignment to tb.dut.wptr executes.",
+    "role": "control",
+    "source": "rst_n.e0c5.before",
+    "target": "wptr.e0c5.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0037",
+    "reason": "Condition `push` is 1'b1 just before the cycle 5 clock edge and decides which assignment to tb.dut.wptr executes.",
+    "role": "control",
+    "source": "push.e0c5.before",
+    "target": "wptr.e0c5.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0038",
+    "reason": "Condition `wptr[1:0] == 2'b11` is 1'b0 just before the cycle 5 clock edge and decides which assignment to tb.dut.wptr executes.",
+    "role": "control",
+    "source": "wptr.e0c5.before",
+    "target": "wptr.e0c5.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0039",
+    "reason": "`in_ready = !full || pop` executes just before the cycle 6 clock edge.",
+    "role": "data",
+    "source": "full.e0c6.before",
+    "target": "in_ready.e0c6.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0040",
+    "reason": "`in_ready = !full || pop` executes just before the cycle 6 clock edge.",
+    "role": "data",
+    "source": "pop.e0c6.before",
+    "target": "in_ready.e0c6.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0041",
+    "reason": "Carry: the value of tb.dut.wptr settled at the cycle 4 clock edge is unchanged before the cycle 5 clock edge.",
+    "role": "data",
+    "source": "wptr.e0c4.settled",
+    "target": "wptr.e0c5.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0042",
+    "reason": "`push = in_valid && in_ready` executes just before the cycle 5 clock edge.",
+    "role": "data",
+    "source": "in_valid.e0c5.before",
+    "target": "push.e0c5.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0043",
+    "reason": "`push = in_valid && in_ready` executes just before the cycle 5 clock edge.",
+    "role": "data",
+    "source": "in_ready.e0c5.before",
+    "target": "push.e0c5.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0044",
+    "reason": "`full = (wptr[1:0] == rptr[1:0]) && (wptr[2] != rptr[2])` executes just before the cycle 6 clock edge.",
+    "role": "data",
+    "source": "wptr.e0c6.before",
+    "target": "full.e0c6.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0045",
+    "reason": "`full = (wptr[1:0] == rptr[1:0]) && (wptr[2] != rptr[2])` executes just before the cycle 6 clock edge.",
+    "role": "data",
+    "source": "rptr.e0c6.before",
+    "target": "full.e0c6.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0046",
+    "reason": "`pop = out_valid && out_ready` executes just before the cycle 6 clock edge.",
+    "role": "data",
+    "source": "out_valid.e0c6.before",
+    "target": "pop.e0c6.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0047",
+    "reason": "`pop = out_valid && out_ready` executes just before the cycle 6 clock edge.",
+    "role": "data",
+    "source": "out_ready.e0c6.before",
+    "target": "pop.e0c6.before"
+   },
+   {
+    "branch": "pruned",
+    "edge_type": "sequential",
+    "id": "e0048",
+    "reason": "`wptr <= {wptr[2], 2'b00}` does not execute: wptr[1:0] == 2'b11 is false just before the cycle 4 clock edge.",
+    "role": "data",
+    "source": "wptr.e0c4.before",
+    "target": "wptr.e0c4.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0049",
+    "reason": "`wptr <= wptr + 3'd1` executes just before the cycle 4 clock edge.",
+    "role": "data",
+    "source": "wptr.e0c4.before",
+    "target": "wptr.e0c4.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0050",
+    "reason": "Condition `!rst_n` is 1'b0 just before the cycle 4 clock edge and decides which assignment to tb.dut.wptr executes.",
+    "role": "control",
+    "source": "rst_n.e0c4.before",
+    "target": "wptr.e0c4.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0051",
+    "reason": "Condition `push` is 1'b1 just before the cycle 4 clock edge and decides which assignment to tb.dut.wptr executes.",
+    "role": "control",
+    "source": "push.e0c4.before",
+    "target": "wptr.e0c4.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0052",
+    "reason": "Condition `wptr[1:0] == 2'b11` is 1'b0 just before the cycle 4 clock edge and decides which assignment to tb.dut.wptr executes.",
+    "role": "control",
+    "source": "wptr.e0c4.before",
+    "target": "wptr.e0c4.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0053",
+    "reason": "`in_ready = !full || pop` executes just before the cycle 5 clock edge.",
+    "role": "data",
+    "source": "full.e0c5.before",
+    "target": "in_ready.e0c5.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0054",
+    "reason": "`in_ready = !full || pop` executes just before the cycle 5 clock edge.",
+    "role": "data",
+    "source": "pop.e0c5.before",
+    "target": "in_ready.e0c5.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0055",
+    "reason": "Carry: the value of tb.dut.rptr settled at the cycle 0 clock edge is unchanged before the cycle 6 clock edge.",
+    "role": "data",
+    "source": "rptr.e0c0.settled",
+    "target": "rptr.e0c6.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0056",
+    "reason": "`out_valid = !empty` executes just before the cycle 6 clock edge.",
+    "role": "data",
+    "source": "empty.e0c6.before",
+    "target": "out_valid.e0c6.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0057",
+    "reason": "Carry: the value of tb.dut.wptr settled at the cycle 0 clock edge is unchanged before the cycle 4 clock edge.",
+    "role": "data",
+    "source": "wptr.e0c0.settled",
+    "target": "wptr.e0c4.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0058",
+    "reason": "`push = in_valid && in_ready` executes just before the cycle 4 clock edge.",
+    "role": "data",
+    "source": "in_valid.e0c4.before",
+    "target": "push.e0c4.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0059",
+    "reason": "`push = in_valid && in_ready` executes just before the cycle 4 clock edge.",
+    "role": "data",
+    "source": "in_ready.e0c4.before",
+    "target": "push.e0c4.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0060",
+    "reason": "`full = (wptr[1:0] == rptr[1:0]) && (wptr[2] != rptr[2])` executes just before the cycle 5 clock edge.",
+    "role": "data",
+    "source": "wptr.e0c5.before",
+    "target": "full.e0c5.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0061",
+    "reason": "`full = (wptr[1:0] == rptr[1:0]) && (wptr[2] != rptr[2])` executes just before the cycle 5 clock edge.",
+    "role": "data",
+    "source": "rptr.e0c5.before",
+    "target": "full.e0c5.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0062",
+    "reason": "`pop = out_valid && out_ready` executes just before the cycle 5 clock edge.",
+    "role": "data",
+    "source": "out_valid.e0c5.before",
+    "target": "pop.e0c5.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0063",
+    "reason": "`pop = out_valid && out_ready` executes just before the cycle 5 clock edge.",
+    "role": "data",
+    "source": "out_ready.e0c5.before",
+    "target": "pop.e0c5.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0064",
+    "reason": "`empty = (wptr == rptr)` executes just before the cycle 6 clock edge.",
+    "role": "data",
+    "source": "wptr.e0c6.before",
+    "target": "empty.e0c6.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0065",
+    "reason": "`empty = (wptr == rptr)` executes just before the cycle 6 clock edge.",
+    "role": "data",
+    "source": "rptr.e0c6.before",
+    "target": "empty.e0c6.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0066",
+    "reason": "`in_ready = !full || pop` executes just before the cycle 4 clock edge.",
+    "role": "data",
+    "source": "full.e0c4.before",
+    "target": "in_ready.e0c4.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0067",
+    "reason": "`in_ready = !full || pop` executes just before the cycle 4 clock edge.",
+    "role": "data",
+    "source": "pop.e0c4.before",
+    "target": "in_ready.e0c4.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0068",
+    "reason": "Carry: the value of tb.dut.rptr settled at the cycle 0 clock edge is unchanged before the cycle 5 clock edge.",
+    "role": "data",
+    "source": "rptr.e0c0.settled",
+    "target": "rptr.e0c5.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0069",
+    "reason": "`out_valid = !empty` executes just before the cycle 5 clock edge.",
+    "role": "data",
+    "source": "empty.e0c5.before",
+    "target": "out_valid.e0c5.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0070",
+    "reason": "`full = (wptr[1:0] == rptr[1:0]) && (wptr[2] != rptr[2])` executes just before the cycle 4 clock edge.",
+    "role": "data",
+    "source": "wptr.e0c4.before",
+    "target": "full.e0c4.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0071",
+    "reason": "`full = (wptr[1:0] == rptr[1:0]) && (wptr[2] != rptr[2])` executes just before the cycle 4 clock edge.",
+    "role": "data",
+    "source": "rptr.e0c4.before",
+    "target": "full.e0c4.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0072",
+    "reason": "`pop = out_valid && out_ready` executes just before the cycle 4 clock edge.",
+    "role": "data",
+    "source": "out_valid.e0c4.before",
+    "target": "pop.e0c4.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0073",
+    "reason": "`pop = out_valid && out_ready` executes just before the cycle 4 clock edge.",
+    "role": "data",
+    "source": "out_ready.e0c4.before",
+    "target": "pop.e0c4.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0074",
+    "reason": "`empty = (wptr == rptr)` executes just before the cycle 5 clock edge.",
+    "role": "data",
+    "source": "wptr.e0c5.before",
+    "target": "empty.e0c5.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0075",
+    "reason": "`empty = (wptr == rptr)` executes just before the cycle 5 clock edge.",
+    "role": "data",
+    "source": "rptr.e0c5.before",
+    "target": "empty.e0c5.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0076",
+    "reason": "Carry: the value of tb.dut.rptr settled at the cycle 0 clock edge is unchanged before the cycle 4 clock edge.",
+    "role": "data",
+    "source": "rptr.e0c0.settled",
+    "target": "rptr.e0c4.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0077",
+    "reason": "`out_valid = !empty` executes just before the cycle 4 clock edge.",
+    "role": "data",
+    "source": "empty.e0c4.before",
+    "target": "out_valid.e0c4.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0078",
+    "reason": "`empty = (wptr == rptr)` executes just before the cycle 4 clock edge.",
+    "role": "data",
+    "source": "wptr.e0c4.before",
+    "target": "empty.e0c4.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0079",
+    "reason": "`empty = (wptr == rptr)` executes just before the cycle 4 clock edge.",
+    "role": "data",
+    "source": "rptr.e0c4.before",
+    "target": "empty.e0c4.before"
+   }
+  ],
+  "failure": {
+   "actual": {
+    "bits": "0",
+    "width": 1
+   },
+   "clock_path": "tb.dut.clk",
+   "detail": "full: expected 1 but observed 0 at epoch 0 cycle 7 (settled, 95000 ps)",
+   "expected": {
+    "bits": "1",
+    "width": 1
+   },
+   "kind": "value_mismatch",
+   "mode": "cycle",
+   "observation": {
+    "cycle": 7,
+    "epoch": 0,
+    "phase": "settled",
+    "time_ps": "95000"
+   },
+   "signal_path": "tb.dut.full",
+   "transaction_index": null
+  },
+  "nodes": [
+   {
+    "bit_range": null,
+    "id": "full.e0c7.settled",
+    "location": {
+     "end_line": 23,
+     "line": 23,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 7,
+     "epoch": 0,
+     "phase": "settled",
+     "time_ps": "95000"
+    },
+    "signal_path": "tb.dut.full",
+    "value": {
+     "bits": "0",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "wptr.e0c7.settled",
+    "location": {
+     "end_line": 38,
+     "line": 38,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 7,
+     "epoch": 0,
+     "phase": "settled",
+     "time_ps": "95000"
+    },
+    "signal_path": "tb.dut.wptr",
+    "value": {
+     "bits": "000",
+     "width": 3
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "rptr.e0c7.settled",
+    "location": {
+     "end_line": 46,
+     "line": 42,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 7,
+     "epoch": 0,
+     "phase": "settled",
+     "time_ps": "95000"
+    },
+    "signal_path": "tb.dut.rptr",
+    "value": {
+     "bits": "000",
+     "width": 3
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "wptr.e0c7.before",
+    "location": {
+     "end_line": 16,
+     "line": 16,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 7,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "95000"
+    },
+    "signal_path": "tb.dut.wptr",
+    "value": {
+     "bits": "011",
+     "width": 3
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "rst_n.e0c7.before",
+    "location": {
+     "end_line": 6,
+     "line": 6,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 7,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "95000"
+    },
+    "signal_path": "tb.dut.rst_n",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "push.e0c7.before",
+    "location": {
+     "end_line": 28,
+     "line": 28,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 7,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "95000"
+    },
+    "signal_path": "tb.dut.push",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "rptr.e0c7.before",
+    "location": {
+     "end_line": 17,
+     "line": 17,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 7,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "95000"
+    },
+    "signal_path": "tb.dut.rptr",
+    "value": {
+     "bits": "000",
+     "width": 3
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "pop.e0c7.before",
+    "location": {
+     "end_line": 26,
+     "line": 26,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 7,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "95000"
+    },
+    "signal_path": "tb.dut.pop",
+    "value": {
+     "bits": "0",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "wptr.e0c6.settled",
+    "location": {
+     "end_line": 40,
+     "line": 40,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 6,
+     "epoch": 0,
+     "phase": "settled",
+     "time_ps": "85000"
+    },
+    "signal_path": "tb.dut.wptr",
+    "value": {
+     "bits": "011",
+     "width": 3
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "in_valid.e0c7.before",
+    "location": {
+     "end_line": 7,
+     "line": 7,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 7,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "95000"
+    },
+    "signal_path": "tb.dut.in_valid",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "in_ready.e0c7.before",
+    "location": {
+     "end_line": 27,
+     "line": 27,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 7,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "95000"
+    },
+    "signal_path": "tb.dut.in_ready",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "out_valid.e0c7.before",
+    "location": {
+     "end_line": 24,
+     "line": 24,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 7,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "95000"
+    },
+    "signal_path": "tb.dut.out_valid",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "out_ready.e0c7.before",
+    "location": {
+     "end_line": 11,
+     "line": 11,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 7,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "95000"
+    },
+    "signal_path": "tb.dut.out_ready",
+    "value": {
+     "bits": "0",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "rptr.e0c0.settled",
+    "location": {
+     "end_line": 17,
+     "line": 17,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 0,
+     "epoch": 0,
+     "phase": "settled",
+     "time_ps": "25000"
+    },
+    "signal_path": "tb.dut.rptr",
+    "value": {
+     "bits": "000",
+     "width": 3
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "wptr.e0c6.before",
+    "location": {
+     "end_line": 16,
+     "line": 16,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 6,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "85000"
+    },
+    "signal_path": "tb.dut.wptr",
+    "value": {
+     "bits": "010",
+     "width": 3
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "rst_n.e0c6.before",
+    "location": {
+     "end_line": 6,
+     "line": 6,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 6,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "85000"
+    },
+    "signal_path": "tb.dut.rst_n",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "push.e0c6.before",
+    "location": {
+     "end_line": 28,
+     "line": 28,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 6,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "85000"
+    },
+    "signal_path": "tb.dut.push",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "full.e0c7.before",
+    "location": {
+     "end_line": 23,
+     "line": 23,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 7,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "95000"
+    },
+    "signal_path": "tb.dut.full",
+    "value": {
+     "bits": "0",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "empty.e0c7.before",
+    "location": {
+     "end_line": 22,
+     "line": 22,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 7,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "95000"
+    },
+    "signal_path": "tb.dut.empty",
+    "value": {
+     "bits": "0",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "wptr.e0c5.settled",
+    "location": {
+     "end_line": 40,
+     "line": 40,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 5,
+     "epoch": 0,
+     "phase": "settled",
+     "time_ps": "75000"
+    },
+    "signal_path": "tb.dut.wptr",
+    "value": {
+     "bits": "010",
+     "width": 3
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "in_valid.e0c6.before",
+    "location": {
+     "end_line": 7,
+     "line": 7,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 6,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "85000"
+    },
+    "signal_path": "tb.dut.in_valid",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "in_ready.e0c6.before",
+    "location": {
+     "end_line": 27,
+     "line": 27,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 6,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "85000"
+    },
+    "signal_path": "tb.dut.in_ready",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "wptr.e0c5.before",
+    "location": {
+     "end_line": 16,
+     "line": 16,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 5,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "75000"
+    },
+    "signal_path": "tb.dut.wptr",
+    "value": {
+     "bits": "001",
+     "width": 3
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "rst_n.e0c5.before",
+    "location": {
+     "end_line": 6,
+     "line": 6,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 5,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "75000"
+    },
+    "signal_path": "tb.dut.rst_n",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "push.e0c5.before",
+    "location": {
+     "end_line": 28,
+     "line": 28,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 5,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "75000"
+    },
+    "signal_path": "tb.dut.push",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "full.e0c6.before",
+    "location": {
+     "end_line": 23,
+     "line": 23,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 6,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "85000"
+    },
+    "signal_path": "tb.dut.full",
+    "value": {
+     "bits": "0",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "pop.e0c6.before",
+    "location": {
+     "end_line": 26,
+     "line": 26,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 6,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "85000"
+    },
+    "signal_path": "tb.dut.pop",
+    "value": {
+     "bits": "0",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "wptr.e0c4.settled",
+    "location": {
+     "end_line": 40,
+     "line": 40,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 4,
+     "epoch": 0,
+     "phase": "settled",
+     "time_ps": "65000"
+    },
+    "signal_path": "tb.dut.wptr",
+    "value": {
+     "bits": "001",
+     "width": 3
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "in_valid.e0c5.before",
+    "location": {
+     "end_line": 7,
+     "line": 7,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 5,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "75000"
+    },
+    "signal_path": "tb.dut.in_valid",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "in_ready.e0c5.before",
+    "location": {
+     "end_line": 27,
+     "line": 27,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 5,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "75000"
+    },
+    "signal_path": "tb.dut.in_ready",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "rptr.e0c6.before",
+    "location": {
+     "end_line": 17,
+     "line": 17,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 6,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "85000"
+    },
+    "signal_path": "tb.dut.rptr",
+    "value": {
+     "bits": "000",
+     "width": 3
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "out_valid.e0c6.before",
+    "location": {
+     "end_line": 24,
+     "line": 24,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 6,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "85000"
+    },
+    "signal_path": "tb.dut.out_valid",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "out_ready.e0c6.before",
+    "location": {
+     "end_line": 11,
+     "line": 11,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 6,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "85000"
+    },
+    "signal_path": "tb.dut.out_ready",
+    "value": {
+     "bits": "0",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "wptr.e0c4.before",
+    "location": {
+     "end_line": 16,
+     "line": 16,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 4,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "65000"
+    },
+    "signal_path": "tb.dut.wptr",
+    "value": {
+     "bits": "000",
+     "width": 3
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "rst_n.e0c4.before",
+    "location": {
+     "end_line": 6,
+     "line": 6,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 4,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "65000"
+    },
+    "signal_path": "tb.dut.rst_n",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "push.e0c4.before",
+    "location": {
+     "end_line": 28,
+     "line": 28,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 4,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "65000"
+    },
+    "signal_path": "tb.dut.push",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "full.e0c5.before",
+    "location": {
+     "end_line": 23,
+     "line": 23,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 5,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "75000"
+    },
+    "signal_path": "tb.dut.full",
+    "value": {
+     "bits": "0",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "pop.e0c5.before",
+    "location": {
+     "end_line": 26,
+     "line": 26,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 5,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "75000"
+    },
+    "signal_path": "tb.dut.pop",
+    "value": {
+     "bits": "0",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "empty.e0c6.before",
+    "location": {
+     "end_line": 22,
+     "line": 22,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 6,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "85000"
+    },
+    "signal_path": "tb.dut.empty",
+    "value": {
+     "bits": "0",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "wptr.e0c0.settled",
+    "location": {
+     "end_line": 16,
+     "line": 16,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 0,
+     "epoch": 0,
+     "phase": "settled",
+     "time_ps": "25000"
+    },
+    "signal_path": "tb.dut.wptr",
+    "value": {
+     "bits": "000",
+     "width": 3
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "in_valid.e0c4.before",
+    "location": {
+     "end_line": 7,
+     "line": 7,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 4,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "65000"
+    },
+    "signal_path": "tb.dut.in_valid",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "in_ready.e0c4.before",
+    "location": {
+     "end_line": 27,
+     "line": 27,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 4,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "65000"
+    },
+    "signal_path": "tb.dut.in_ready",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "rptr.e0c5.before",
+    "location": {
+     "end_line": 17,
+     "line": 17,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 5,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "75000"
+    },
+    "signal_path": "tb.dut.rptr",
+    "value": {
+     "bits": "000",
+     "width": 3
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "out_valid.e0c5.before",
+    "location": {
+     "end_line": 24,
+     "line": 24,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 5,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "75000"
+    },
+    "signal_path": "tb.dut.out_valid",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "out_ready.e0c5.before",
+    "location": {
+     "end_line": 11,
+     "line": 11,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 5,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "75000"
+    },
+    "signal_path": "tb.dut.out_ready",
+    "value": {
+     "bits": "0",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "full.e0c4.before",
+    "location": {
+     "end_line": 23,
+     "line": 23,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 4,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "65000"
+    },
+    "signal_path": "tb.dut.full",
+    "value": {
+     "bits": "0",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "pop.e0c4.before",
+    "location": {
+     "end_line": 26,
+     "line": 26,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 4,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "65000"
+    },
+    "signal_path": "tb.dut.pop",
+    "value": {
+     "bits": "0",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "empty.e0c5.before",
+    "location": {
+     "end_line": 22,
+     "line": 22,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 5,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "75000"
+    },
+    "signal_path": "tb.dut.empty",
+    "value": {
+     "bits": "0",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "rptr.e0c4.before",
+    "location": {
+     "end_line": 17,
+     "line": 17,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 4,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "65000"
+    },
+    "signal_path": "tb.dut.rptr",
+    "value": {
+     "bits": "000",
+     "width": 3
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "out_valid.e0c4.before",
+    "location": {
+     "end_line": 24,
+     "line": 24,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 4,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "65000"
+    },
+    "signal_path": "tb.dut.out_valid",
+    "value": {
+     "bits": "0",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "out_ready.e0c4.before",
+    "location": {
+     "end_line": 11,
+     "line": 11,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 4,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "65000"
+    },
+    "signal_path": "tb.dut.out_ready",
+    "value": {
+     "bits": "0",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "empty.e0c4.before",
+    "location": {
+     "end_line": 22,
+     "line": 22,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 4,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "65000"
+    },
+    "signal_path": "tb.dut.empty",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   }
+  ],
+  "provenance": {
+   "case_id": "case_01_fifo_wrap",
+   "kind": "analysis",
+   "note": "Backward dependency slice computed by src.causal from the RTL and the trace. Suspects are ranked candidates for investigation, not proof of a root cause."
+  },
+  "schema_version": 1,
+  "sources": [
+   {
+    "id": "src0",
+    "path": "rtl/mutant/fifo.sv",
+    "sha256": "27e38a8aa0b7373b819089f8ac1f29995ce45a773ff54f19c0e9e5492a19e14b"
+   }
+  ],
+  "status": "fail",
+  "suspects": [
+   {
+    "evidence_node_ids": [
+     "wptr.e0c7.settled",
+     "full.e0c7.settled"
+    ],
+    "id": "s1",
+    "location": {
+     "end_line": 38,
+     "line": 38,
+     "source_id": "src0"
+    },
+    "node_id": "wptr.e0c7.settled",
+    "rank": 1,
+    "reason": "`wptr <= {wptr[2], 2'b00}` executed at the cycle 7 clock edge (95000 ps) and changed tb.dut.wptr from 3'b011 to 3'b000. It is 1 dependency hop and 0 storage boundaries from the failing observation."
+   },
+   {
+    "evidence_node_ids": [
+     "full.e0c7.settled"
+    ],
+    "id": "s2",
+    "location": {
+     "end_line": 23,
+     "line": 23,
+     "source_id": "src0"
+    },
+    "node_id": "full.e0c7.settled",
+    "rank": 2,
+    "reason": "`full = (wptr[1:0] == rptr[1:0]) && (wptr[2] != rptr[2])` drives tb.dut.full to 1'b0 after the cycle 7 clock edge settles. This is the failing observation itself."
+   },
+   {
+    "evidence_node_ids": [
+     "rptr.e0c7.settled",
+     "full.e0c7.settled"
+    ],
+    "id": "s3",
+    "location": {
+     "end_line": 46,
+     "line": 42,
+     "source_id": "src0"
+    },
+    "node_id": "rptr.e0c7.settled",
+    "rank": 3,
+    "reason": "tb.dut.rptr held 3'b000 at the cycle 7 clock edge (95000 ps): no assignment to it executed. It is 1 dependency hop and 0 storage boundaries from the failing observation."
+   },
+   {
+    "evidence_node_ids": [
+     "wptr.e0c6.settled",
+     "wptr.e0c7.before",
+     "wptr.e0c7.settled",
+     "full.e0c7.settled"
+    ],
+    "id": "s4",
+    "location": {
+     "end_line": 40,
+     "line": 40,
+     "source_id": "src0"
+    },
+    "node_id": "wptr.e0c6.settled",
+    "rank": 4,
+    "reason": "`wptr <= wptr + 3'd1` executed at the cycle 6 clock edge (85000 ps) and changed tb.dut.wptr from 3'b010 to 3'b011. It is 3 dependency hops and 1 storage boundary from the failing observation."
+   },
+   {
+    "evidence_node_ids": [
+     "pop.e0c7.before",
+     "rptr.e0c7.settled",
+     "full.e0c7.settled"
+    ],
+    "id": "s5",
+    "location": {
+     "end_line": 26,
+     "line": 26,
+     "source_id": "src0"
+    },
+    "node_id": "pop.e0c7.before",
+    "rank": 5,
+    "reason": "`pop = out_valid && out_ready` drives tb.dut.pop to 1'b0 just before the cycle 7 clock edge. It is 2 dependency hops and 1 storage boundary from the failing observation."
+   },
+   {
+    "evidence_node_ids": [
+     "push.e0c7.before",
+     "wptr.e0c7.settled",
+     "full.e0c7.settled"
+    ],
+    "id": "s6",
+    "location": {
+     "end_line": 28,
+     "line": 28,
+     "source_id": "src0"
+    },
+    "node_id": "push.e0c7.before",
+    "rank": 6,
+    "reason": "`push = in_valid && in_ready` drives tb.dut.push to 1'b1 just before the cycle 7 clock edge. It is 2 dependency hops and 1 storage boundary from the failing observation."
+   },
+   {
+    "evidence_node_ids": [
+     "in_ready.e0c7.before",
+     "push.e0c7.before",
+     "wptr.e0c7.settled",
+     "full.e0c7.settled"
+    ],
+    "id": "s7",
+    "location": {
+     "end_line": 27,
+     "line": 27,
+     "source_id": "src0"
+    },
+    "node_id": "in_ready.e0c7.before",
+    "rank": 7,
+    "reason": "`in_ready = !full || pop` drives tb.dut.in_ready to 1'b1 just before the cycle 7 clock edge. It is 3 dependency hops and 1 storage boundary from the failing observation."
+   },
+   {
+    "evidence_node_ids": [
+     "out_valid.e0c7.before",
+     "pop.e0c7.before",
+     "rptr.e0c7.settled",
+     "full.e0c7.settled"
+    ],
+    "id": "s8",
+    "location": {
+     "end_line": 24,
+     "line": 24,
+     "source_id": "src0"
+    },
+    "node_id": "out_valid.e0c7.before",
+    "rank": 8,
+    "reason": "`out_valid = !empty` drives tb.dut.out_valid to 1'b1 just before the cycle 7 clock edge. It is 3 dependency hops and 1 storage boundary from the failing observation."
+   },
+   {
+    "evidence_node_ids": [
+     "empty.e0c7.before",
+     "out_valid.e0c7.before",
+     "pop.e0c7.before",
+     "rptr.e0c7.settled",
+     "full.e0c7.settled"
+    ],
+    "id": "s9",
+    "location": {
+     "end_line": 22,
+     "line": 22,
+     "source_id": "src0"
+    },
+    "node_id": "empty.e0c7.before",
+    "rank": 9,
+    "reason": "`empty = (wptr == rptr)` drives tb.dut.empty to 1'b0 just before the cycle 7 clock edge. It is 4 dependency hops and 1 storage boundary from the failing observation."
+   },
+   {
+    "evidence_node_ids": [
+     "rptr.e0c0.settled",
+     "rptr.e0c7.before",
+     "rptr.e0c7.settled",
+     "full.e0c7.settled"
+    ],
+    "id": "s10",
+    "location": {
+     "end_line": 17,
+     "line": 17,
+     "source_id": "src0"
+    },
+    "node_id": "rptr.e0c0.settled",
+    "rank": 10,
+    "reason": "tb.dut.rptr is 3'b000 after the cycle 0 clock edge, which held the value it had before cycle 0 of epoch 0; that value was established by reset or before the epoch began. It is 3 dependency hops and 1 storage boundary from the failing observation."
+   }
+  ],
+  "truncated": false,
+  "waveform": null
+ },
+ "note": "Real Track B output from `waveroot analyze --json` (mutant variant), waveform window dropped.",
+ "schedule": "held_out_05",
+ "variant": "mutant"
+}

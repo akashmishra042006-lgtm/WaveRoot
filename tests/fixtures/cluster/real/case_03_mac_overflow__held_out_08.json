@@ -1,0 +1,4804 @@
+{
+ "case_id": "case_03_mac_overflow",
+ "causal": {
+  "anchor_node_id": "out_data.e0c20.settled",
+  "assertions": [
+   {
+    "id": "a1",
+    "text": "// WaveRoot candidate assertion a1. Not validated: it restates one\n// trace observation and the golden expected value. Review before relying on it.\n// Failure: tb.dut.out_data expected 16'b1000000000000000, observed 16'b0111111111101010 at 225000 ps\n//   (epoch 0, cycle 20, settled).\n// Top suspect: tb.dut.next_acc (rtl/mutant/mac.sv:23).\n// Cause terms (operands the suspect consumed): sum_cmp, sum_wide.\n// Context terms (remaining pre-edge state of the sink): next_acc, in_valid.\n// The consequent is checked 2 clock edges after the antecedent; enables and holds in the intermediate cycles are not encoded.\nmodule waveroot_chk_a1 (\n  input logic clk,\n  input logic rst_n,\n  input logic signed [16:0] sum_cmp,\n  input logic signed [16:0] sum_wide,\n  input logic signed [15:0] next_acc,\n  input logic in_valid,\n  input logic signed [15:0] out_data\n);\n  property p_waveroot_a1;\n    @(posedge clk) disable iff (rst_n !== 1'b1)\n    ((sum_cmp === 17'b00111111111101010) && (sum_wide === 17'b10111111111101010) && (next_acc === 16'b0111111111101010) && (in_valid === 1'b1))\n    |-> ##2 (!$isunknown(out_data) && (out_data == 16'b1000000000000000));\n  endproperty\n  a_waveroot_a1: assert property (p_waveroot_a1);\n  c_waveroot_a1: cover property (@(posedge clk) disable iff (rst_n !== 1'b1) ((sum_cmp === 17'b00111111111101010) && (sum_wide === 17'b10111111111101010) && (next_acc === 16'b0111111111101010) && (in_valid === 1'b1)));\nendmodule\nbind mac waveroot_chk_a1 u_waveroot_chk_a1 (.clk(clk), .rst_n(rst_n), .sum_cmp(sum_cmp), .sum_wide(sum_wide), .next_acc(next_acc), .in_valid(in_valid), .out_data(out_data));\n",
+    "tool": null,
+    "validation": "candidate"
+   }
+  ],
+  "diagnostics": [
+   {
+    "code": "SVA_LATENCY_ASSUMED",
+    "message": "The candidate assertion assumes a fixed latency of 2 cycles; conditions in the intermediate cycles are not encoded."
+   }
+  ],
+  "edges": [
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0001",
+    "reason": "`out_data <= acc_q` executes just before the cycle 20 clock edge.",
+    "role": "data",
+    "source": "acc_q.e0c20.before",
+    "target": "out_data.e0c20.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0002",
+    "reason": "Condition `!rst_n` is 1'b0 just before the cycle 20 clock edge and decides which assignment to tb.dut.out_data executes.",
+    "role": "control",
+    "source": "rst_n.e0c20.before",
+    "target": "out_data.e0c20.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0003",
+    "reason": "Carry: the value of tb.dut.acc_q settled at the cycle 19 clock edge is unchanged before the cycle 20 clock edge.",
+    "role": "data",
+    "source": "acc_q.e0c19.settled",
+    "target": "acc_q.e0c20.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0004",
+    "reason": "`acc_q <= next_acc` executes just before the cycle 19 clock edge.",
+    "role": "data",
+    "source": "next_acc.e0c19.before",
+    "target": "acc_q.e0c19.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0005",
+    "reason": "Condition `!rst_n` is 1'b0 just before the cycle 19 clock edge and decides which assignment to tb.dut.acc_q executes.",
+    "role": "control",
+    "source": "rst_n.e0c19.before",
+    "target": "acc_q.e0c19.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0006",
+    "reason": "Condition `in_valid` is 1'b1 just before the cycle 19 clock edge and decides which assignment to tb.dut.acc_q executes.",
+    "role": "control",
+    "source": "in_valid.e0c19.before",
+    "target": "acc_q.e0c19.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0007",
+    "reason": "`next_acc = (sum_cmp > 17'sd32767) ? 16'sd32767 : (sum_cmp < -17'sd32768) ? -16'sd32768 : sum_wide[15:0]` executes just before the cycle 19 clock edge.",
+    "role": "control",
+    "source": "sum_cmp.e0c19.before",
+    "target": "next_acc.e0c19.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0008",
+    "reason": "`next_acc = (sum_cmp > 17'sd32767) ? 16'sd32767 : (sum_cmp < -17'sd32768) ? -16'sd32768 : sum_wide[15:0]` executes just before the cycle 19 clock edge.",
+    "role": "data",
+    "source": "sum_wide.e0c19.before",
+    "target": "next_acc.e0c19.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0009",
+    "reason": "`sum_cmp = 17'($signed(sum_wide[15:0]))` executes just before the cycle 19 clock edge.",
+    "role": "data",
+    "source": "sum_wide.e0c19.before",
+    "target": "sum_cmp.e0c19.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0010",
+    "reason": "`sum_wide = 17'(acc_q) + 17'(prod)` executes just before the cycle 19 clock edge.",
+    "role": "data",
+    "source": "acc_q.e0c19.before",
+    "target": "sum_wide.e0c19.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0011",
+    "reason": "`sum_wide = 17'(acc_q) + 17'(prod)` executes just before the cycle 19 clock edge.",
+    "role": "data",
+    "source": "prod.e0c19.before",
+    "target": "sum_wide.e0c19.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0012",
+    "reason": "Carry: the value of tb.dut.acc_q settled at the cycle 18 clock edge is unchanged before the cycle 19 clock edge.",
+    "role": "data",
+    "source": "acc_q.e0c18.settled",
+    "target": "acc_q.e0c19.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0013",
+    "reason": "`prod = 16'(a * b)` executes just before the cycle 19 clock edge.",
+    "role": "data",
+    "source": "a.e0c19.before",
+    "target": "prod.e0c19.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0014",
+    "reason": "`prod = 16'(a * b)` executes just before the cycle 19 clock edge.",
+    "role": "data",
+    "source": "b.e0c19.before",
+    "target": "prod.e0c19.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0015",
+    "reason": "`acc_q <= next_acc` executes just before the cycle 18 clock edge.",
+    "role": "data",
+    "source": "next_acc.e0c18.before",
+    "target": "acc_q.e0c18.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0016",
+    "reason": "Condition `!rst_n` is 1'b0 just before the cycle 18 clock edge and decides which assignment to tb.dut.acc_q executes.",
+    "role": "control",
+    "source": "rst_n.e0c18.before",
+    "target": "acc_q.e0c18.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0017",
+    "reason": "Condition `in_valid` is 1'b1 just before the cycle 18 clock edge and decides which assignment to tb.dut.acc_q executes.",
+    "role": "control",
+    "source": "in_valid.e0c18.before",
+    "target": "acc_q.e0c18.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0018",
+    "reason": "`next_acc = (sum_cmp > 17'sd32767) ? 16'sd32767 : (sum_cmp < -17'sd32768) ? -16'sd32768 : sum_wide[15:0]` executes just before the cycle 18 clock edge.",
+    "role": "control",
+    "source": "sum_cmp.e0c18.before",
+    "target": "next_acc.e0c18.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0019",
+    "reason": "`next_acc = (sum_cmp > 17'sd32767) ? 16'sd32767 : (sum_cmp < -17'sd32768) ? -16'sd32768 : sum_wide[15:0]` executes just before the cycle 18 clock edge.",
+    "role": "data",
+    "source": "sum_wide.e0c18.before",
+    "target": "next_acc.e0c18.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0020",
+    "reason": "`sum_cmp = 17'($signed(sum_wide[15:0]))` executes just before the cycle 18 clock edge.",
+    "role": "data",
+    "source": "sum_wide.e0c18.before",
+    "target": "sum_cmp.e0c18.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0021",
+    "reason": "`sum_wide = 17'(acc_q) + 17'(prod)` executes just before the cycle 18 clock edge.",
+    "role": "data",
+    "source": "acc_q.e0c18.before",
+    "target": "sum_wide.e0c18.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0022",
+    "reason": "`sum_wide = 17'(acc_q) + 17'(prod)` executes just before the cycle 18 clock edge.",
+    "role": "data",
+    "source": "prod.e0c18.before",
+    "target": "sum_wide.e0c18.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0023",
+    "reason": "Carry: the value of tb.dut.acc_q settled at the cycle 17 clock edge is unchanged before the cycle 18 clock edge.",
+    "role": "data",
+    "source": "acc_q.e0c17.settled",
+    "target": "acc_q.e0c18.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0024",
+    "reason": "`prod = 16'(a * b)` executes just before the cycle 18 clock edge.",
+    "role": "data",
+    "source": "a.e0c18.before",
+    "target": "prod.e0c18.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0025",
+    "reason": "`prod = 16'(a * b)` executes just before the cycle 18 clock edge.",
+    "role": "data",
+    "source": "b.e0c18.before",
+    "target": "prod.e0c18.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0026",
+    "reason": "`acc_q <= next_acc` executes just before the cycle 17 clock edge.",
+    "role": "data",
+    "source": "next_acc.e0c17.before",
+    "target": "acc_q.e0c17.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0027",
+    "reason": "Condition `!rst_n` is 1'b0 just before the cycle 17 clock edge and decides which assignment to tb.dut.acc_q executes.",
+    "role": "control",
+    "source": "rst_n.e0c17.before",
+    "target": "acc_q.e0c17.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0028",
+    "reason": "Condition `in_valid` is 1'b1 just before the cycle 17 clock edge and decides which assignment to tb.dut.acc_q executes.",
+    "role": "control",
+    "source": "in_valid.e0c17.before",
+    "target": "acc_q.e0c17.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0029",
+    "reason": "`next_acc = (sum_cmp > 17'sd32767) ? 16'sd32767 : (sum_cmp < -17'sd32768) ? -16'sd32768 : sum_wide[15:0]` executes just before the cycle 17 clock edge.",
+    "role": "control",
+    "source": "sum_cmp.e0c17.before",
+    "target": "next_acc.e0c17.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0030",
+    "reason": "`next_acc = (sum_cmp > 17'sd32767) ? 16'sd32767 : (sum_cmp < -17'sd32768) ? -16'sd32768 : sum_wide[15:0]` executes just before the cycle 17 clock edge.",
+    "role": "data",
+    "source": "sum_wide.e0c17.before",
+    "target": "next_acc.e0c17.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0031",
+    "reason": "`sum_cmp = 17'($signed(sum_wide[15:0]))` executes just before the cycle 17 clock edge.",
+    "role": "data",
+    "source": "sum_wide.e0c17.before",
+    "target": "sum_cmp.e0c17.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0032",
+    "reason": "`sum_wide = 17'(acc_q) + 17'(prod)` executes just before the cycle 17 clock edge.",
+    "role": "data",
+    "source": "acc_q.e0c17.before",
+    "target": "sum_wide.e0c17.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0033",
+    "reason": "`sum_wide = 17'(acc_q) + 17'(prod)` executes just before the cycle 17 clock edge.",
+    "role": "data",
+    "source": "prod.e0c17.before",
+    "target": "sum_wide.e0c17.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0034",
+    "reason": "Carry: the value of tb.dut.acc_q settled at the cycle 16 clock edge is unchanged before the cycle 17 clock edge.",
+    "role": "data",
+    "source": "acc_q.e0c16.settled",
+    "target": "acc_q.e0c17.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0035",
+    "reason": "`prod = 16'(a * b)` executes just before the cycle 17 clock edge.",
+    "role": "data",
+    "source": "a.e0c17.before",
+    "target": "prod.e0c17.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0036",
+    "reason": "`prod = 16'(a * b)` executes just before the cycle 17 clock edge.",
+    "role": "data",
+    "source": "b.e0c17.before",
+    "target": "prod.e0c17.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0037",
+    "reason": "`acc_q <= next_acc` executes just before the cycle 16 clock edge.",
+    "role": "data",
+    "source": "next_acc.e0c16.before",
+    "target": "acc_q.e0c16.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0038",
+    "reason": "Condition `!rst_n` is 1'b0 just before the cycle 16 clock edge and decides which assignment to tb.dut.acc_q executes.",
+    "role": "control",
+    "source": "rst_n.e0c16.before",
+    "target": "acc_q.e0c16.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0039",
+    "reason": "Condition `in_valid` is 1'b1 just before the cycle 16 clock edge and decides which assignment to tb.dut.acc_q executes.",
+    "role": "control",
+    "source": "in_valid.e0c16.before",
+    "target": "acc_q.e0c16.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0040",
+    "reason": "`next_acc = (sum_cmp > 17'sd32767) ? 16'sd32767 : (sum_cmp < -17'sd32768) ? -16'sd32768 : sum_wide[15:0]` executes just before the cycle 16 clock edge.",
+    "role": "control",
+    "source": "sum_cmp.e0c16.before",
+    "target": "next_acc.e0c16.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0041",
+    "reason": "`next_acc = (sum_cmp > 17'sd32767) ? 16'sd32767 : (sum_cmp < -17'sd32768) ? -16'sd32768 : sum_wide[15:0]` executes just before the cycle 16 clock edge.",
+    "role": "data",
+    "source": "sum_wide.e0c16.before",
+    "target": "next_acc.e0c16.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0042",
+    "reason": "`sum_cmp = 17'($signed(sum_wide[15:0]))` executes just before the cycle 16 clock edge.",
+    "role": "data",
+    "source": "sum_wide.e0c16.before",
+    "target": "sum_cmp.e0c16.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0043",
+    "reason": "`sum_wide = 17'(acc_q) + 17'(prod)` executes just before the cycle 16 clock edge.",
+    "role": "data",
+    "source": "acc_q.e0c16.before",
+    "target": "sum_wide.e0c16.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0044",
+    "reason": "`sum_wide = 17'(acc_q) + 17'(prod)` executes just before the cycle 16 clock edge.",
+    "role": "data",
+    "source": "prod.e0c16.before",
+    "target": "sum_wide.e0c16.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0045",
+    "reason": "Carry: the value of tb.dut.acc_q settled at the cycle 15 clock edge is unchanged before the cycle 16 clock edge.",
+    "role": "data",
+    "source": "acc_q.e0c15.settled",
+    "target": "acc_q.e0c16.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0046",
+    "reason": "`prod = 16'(a * b)` executes just before the cycle 16 clock edge.",
+    "role": "data",
+    "source": "a.e0c16.before",
+    "target": "prod.e0c16.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0047",
+    "reason": "`prod = 16'(a * b)` executes just before the cycle 16 clock edge.",
+    "role": "data",
+    "source": "b.e0c16.before",
+    "target": "prod.e0c16.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0048",
+    "reason": "`acc_q <= next_acc` executes just before the cycle 15 clock edge.",
+    "role": "data",
+    "source": "next_acc.e0c15.before",
+    "target": "acc_q.e0c15.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0049",
+    "reason": "Condition `!rst_n` is 1'b0 just before the cycle 15 clock edge and decides which assignment to tb.dut.acc_q executes.",
+    "role": "control",
+    "source": "rst_n.e0c15.before",
+    "target": "acc_q.e0c15.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0050",
+    "reason": "Condition `in_valid` is 1'b1 just before the cycle 15 clock edge and decides which assignment to tb.dut.acc_q executes.",
+    "role": "control",
+    "source": "in_valid.e0c15.before",
+    "target": "acc_q.e0c15.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0051",
+    "reason": "`next_acc = (sum_cmp > 17'sd32767) ? 16'sd32767 : (sum_cmp < -17'sd32768) ? -16'sd32768 : sum_wide[15:0]` executes just before the cycle 15 clock edge.",
+    "role": "control",
+    "source": "sum_cmp.e0c15.before",
+    "target": "next_acc.e0c15.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0052",
+    "reason": "`next_acc = (sum_cmp > 17'sd32767) ? 16'sd32767 : (sum_cmp < -17'sd32768) ? -16'sd32768 : sum_wide[15:0]` executes just before the cycle 15 clock edge.",
+    "role": "data",
+    "source": "sum_wide.e0c15.before",
+    "target": "next_acc.e0c15.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0053",
+    "reason": "`sum_cmp = 17'($signed(sum_wide[15:0]))` executes just before the cycle 15 clock edge.",
+    "role": "data",
+    "source": "sum_wide.e0c15.before",
+    "target": "sum_cmp.e0c15.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0054",
+    "reason": "`sum_wide = 17'(acc_q) + 17'(prod)` executes just before the cycle 15 clock edge.",
+    "role": "data",
+    "source": "acc_q.e0c15.before",
+    "target": "sum_wide.e0c15.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0055",
+    "reason": "`sum_wide = 17'(acc_q) + 17'(prod)` executes just before the cycle 15 clock edge.",
+    "role": "data",
+    "source": "prod.e0c15.before",
+    "target": "sum_wide.e0c15.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0056",
+    "reason": "Carry: the value of tb.dut.acc_q settled at the cycle 14 clock edge is unchanged before the cycle 15 clock edge.",
+    "role": "data",
+    "source": "acc_q.e0c14.settled",
+    "target": "acc_q.e0c15.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0057",
+    "reason": "`prod = 16'(a * b)` executes just before the cycle 15 clock edge.",
+    "role": "data",
+    "source": "a.e0c15.before",
+    "target": "prod.e0c15.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0058",
+    "reason": "`prod = 16'(a * b)` executes just before the cycle 15 clock edge.",
+    "role": "data",
+    "source": "b.e0c15.before",
+    "target": "prod.e0c15.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0059",
+    "reason": "`acc_q <= next_acc` executes just before the cycle 14 clock edge.",
+    "role": "data",
+    "source": "next_acc.e0c14.before",
+    "target": "acc_q.e0c14.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0060",
+    "reason": "Condition `!rst_n` is 1'b0 just before the cycle 14 clock edge and decides which assignment to tb.dut.acc_q executes.",
+    "role": "control",
+    "source": "rst_n.e0c14.before",
+    "target": "acc_q.e0c14.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0061",
+    "reason": "Condition `in_valid` is 1'b1 just before the cycle 14 clock edge and decides which assignment to tb.dut.acc_q executes.",
+    "role": "control",
+    "source": "in_valid.e0c14.before",
+    "target": "acc_q.e0c14.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0062",
+    "reason": "`next_acc = (sum_cmp > 17'sd32767) ? 16'sd32767 : (sum_cmp < -17'sd32768) ? -16'sd32768 : sum_wide[15:0]` executes just before the cycle 14 clock edge.",
+    "role": "control",
+    "source": "sum_cmp.e0c14.before",
+    "target": "next_acc.e0c14.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0063",
+    "reason": "`next_acc = (sum_cmp > 17'sd32767) ? 16'sd32767 : (sum_cmp < -17'sd32768) ? -16'sd32768 : sum_wide[15:0]` executes just before the cycle 14 clock edge.",
+    "role": "data",
+    "source": "sum_wide.e0c14.before",
+    "target": "next_acc.e0c14.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0064",
+    "reason": "`sum_cmp = 17'($signed(sum_wide[15:0]))` executes just before the cycle 14 clock edge.",
+    "role": "data",
+    "source": "sum_wide.e0c14.before",
+    "target": "sum_cmp.e0c14.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0065",
+    "reason": "`sum_wide = 17'(acc_q) + 17'(prod)` executes just before the cycle 14 clock edge.",
+    "role": "data",
+    "source": "acc_q.e0c14.before",
+    "target": "sum_wide.e0c14.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0066",
+    "reason": "`sum_wide = 17'(acc_q) + 17'(prod)` executes just before the cycle 14 clock edge.",
+    "role": "data",
+    "source": "prod.e0c14.before",
+    "target": "sum_wide.e0c14.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0067",
+    "reason": "Carry: the value of tb.dut.acc_q settled at the cycle 13 clock edge is unchanged before the cycle 14 clock edge.",
+    "role": "data",
+    "source": "acc_q.e0c13.settled",
+    "target": "acc_q.e0c14.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0068",
+    "reason": "`prod = 16'(a * b)` executes just before the cycle 14 clock edge.",
+    "role": "data",
+    "source": "a.e0c14.before",
+    "target": "prod.e0c14.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0069",
+    "reason": "`prod = 16'(a * b)` executes just before the cycle 14 clock edge.",
+    "role": "data",
+    "source": "b.e0c14.before",
+    "target": "prod.e0c14.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0070",
+    "reason": "`acc_q <= next_acc` executes just before the cycle 13 clock edge.",
+    "role": "data",
+    "source": "next_acc.e0c13.before",
+    "target": "acc_q.e0c13.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0071",
+    "reason": "Condition `!rst_n` is 1'b0 just before the cycle 13 clock edge and decides which assignment to tb.dut.acc_q executes.",
+    "role": "control",
+    "source": "rst_n.e0c13.before",
+    "target": "acc_q.e0c13.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0072",
+    "reason": "Condition `in_valid` is 1'b1 just before the cycle 13 clock edge and decides which assignment to tb.dut.acc_q executes.",
+    "role": "control",
+    "source": "in_valid.e0c13.before",
+    "target": "acc_q.e0c13.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0073",
+    "reason": "`next_acc = (sum_cmp > 17'sd32767) ? 16'sd32767 : (sum_cmp < -17'sd32768) ? -16'sd32768 : sum_wide[15:0]` executes just before the cycle 13 clock edge.",
+    "role": "control",
+    "source": "sum_cmp.e0c13.before",
+    "target": "next_acc.e0c13.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0074",
+    "reason": "`next_acc = (sum_cmp > 17'sd32767) ? 16'sd32767 : (sum_cmp < -17'sd32768) ? -16'sd32768 : sum_wide[15:0]` executes just before the cycle 13 clock edge.",
+    "role": "data",
+    "source": "sum_wide.e0c13.before",
+    "target": "next_acc.e0c13.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0075",
+    "reason": "`sum_cmp = 17'($signed(sum_wide[15:0]))` executes just before the cycle 13 clock edge.",
+    "role": "data",
+    "source": "sum_wide.e0c13.before",
+    "target": "sum_cmp.e0c13.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0076",
+    "reason": "`sum_wide = 17'(acc_q) + 17'(prod)` executes just before the cycle 13 clock edge.",
+    "role": "data",
+    "source": "acc_q.e0c13.before",
+    "target": "sum_wide.e0c13.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0077",
+    "reason": "`sum_wide = 17'(acc_q) + 17'(prod)` executes just before the cycle 13 clock edge.",
+    "role": "data",
+    "source": "prod.e0c13.before",
+    "target": "sum_wide.e0c13.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0078",
+    "reason": "Carry: the value of tb.dut.acc_q settled at the cycle 12 clock edge is unchanged before the cycle 13 clock edge.",
+    "role": "data",
+    "source": "acc_q.e0c12.settled",
+    "target": "acc_q.e0c13.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0079",
+    "reason": "`prod = 16'(a * b)` executes just before the cycle 13 clock edge.",
+    "role": "data",
+    "source": "a.e0c13.before",
+    "target": "prod.e0c13.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0080",
+    "reason": "`prod = 16'(a * b)` executes just before the cycle 13 clock edge.",
+    "role": "data",
+    "source": "b.e0c13.before",
+    "target": "prod.e0c13.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0081",
+    "reason": "`acc_q <= next_acc` executes just before the cycle 12 clock edge.",
+    "role": "data",
+    "source": "next_acc.e0c12.before",
+    "target": "acc_q.e0c12.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0082",
+    "reason": "Condition `!rst_n` is 1'b0 just before the cycle 12 clock edge and decides which assignment to tb.dut.acc_q executes.",
+    "role": "control",
+    "source": "rst_n.e0c12.before",
+    "target": "acc_q.e0c12.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0083",
+    "reason": "Condition `in_valid` is 1'b1 just before the cycle 12 clock edge and decides which assignment to tb.dut.acc_q executes.",
+    "role": "control",
+    "source": "in_valid.e0c12.before",
+    "target": "acc_q.e0c12.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0084",
+    "reason": "`next_acc = (sum_cmp > 17'sd32767) ? 16'sd32767 : (sum_cmp < -17'sd32768) ? -16'sd32768 : sum_wide[15:0]` executes just before the cycle 12 clock edge.",
+    "role": "control",
+    "source": "sum_cmp.e0c12.before",
+    "target": "next_acc.e0c12.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0085",
+    "reason": "`next_acc = (sum_cmp > 17'sd32767) ? 16'sd32767 : (sum_cmp < -17'sd32768) ? -16'sd32768 : sum_wide[15:0]` executes just before the cycle 12 clock edge.",
+    "role": "data",
+    "source": "sum_wide.e0c12.before",
+    "target": "next_acc.e0c12.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0086",
+    "reason": "`sum_cmp = 17'($signed(sum_wide[15:0]))` executes just before the cycle 12 clock edge.",
+    "role": "data",
+    "source": "sum_wide.e0c12.before",
+    "target": "sum_cmp.e0c12.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0087",
+    "reason": "`sum_wide = 17'(acc_q) + 17'(prod)` executes just before the cycle 12 clock edge.",
+    "role": "data",
+    "source": "acc_q.e0c12.before",
+    "target": "sum_wide.e0c12.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0088",
+    "reason": "`sum_wide = 17'(acc_q) + 17'(prod)` executes just before the cycle 12 clock edge.",
+    "role": "data",
+    "source": "prod.e0c12.before",
+    "target": "sum_wide.e0c12.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0089",
+    "reason": "Carry: the value of tb.dut.acc_q settled at the cycle 11 clock edge is unchanged before the cycle 12 clock edge.",
+    "role": "data",
+    "source": "acc_q.e0c11.settled",
+    "target": "acc_q.e0c12.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0090",
+    "reason": "`prod = 16'(a * b)` executes just before the cycle 12 clock edge.",
+    "role": "data",
+    "source": "a.e0c12.before",
+    "target": "prod.e0c12.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0091",
+    "reason": "`prod = 16'(a * b)` executes just before the cycle 12 clock edge.",
+    "role": "data",
+    "source": "b.e0c12.before",
+    "target": "prod.e0c12.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0092",
+    "reason": "`acc_q <= next_acc` executes just before the cycle 11 clock edge.",
+    "role": "data",
+    "source": "next_acc.e0c11.before",
+    "target": "acc_q.e0c11.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0093",
+    "reason": "Condition `!rst_n` is 1'b0 just before the cycle 11 clock edge and decides which assignment to tb.dut.acc_q executes.",
+    "role": "control",
+    "source": "rst_n.e0c11.before",
+    "target": "acc_q.e0c11.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0094",
+    "reason": "Condition `in_valid` is 1'b1 just before the cycle 11 clock edge and decides which assignment to tb.dut.acc_q executes.",
+    "role": "control",
+    "source": "in_valid.e0c11.before",
+    "target": "acc_q.e0c11.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0095",
+    "reason": "`next_acc = (sum_cmp > 17'sd32767) ? 16'sd32767 : (sum_cmp < -17'sd32768) ? -16'sd32768 : sum_wide[15:0]` executes just before the cycle 11 clock edge.",
+    "role": "control",
+    "source": "sum_cmp.e0c11.before",
+    "target": "next_acc.e0c11.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0096",
+    "reason": "`next_acc = (sum_cmp > 17'sd32767) ? 16'sd32767 : (sum_cmp < -17'sd32768) ? -16'sd32768 : sum_wide[15:0]` executes just before the cycle 11 clock edge.",
+    "role": "data",
+    "source": "sum_wide.e0c11.before",
+    "target": "next_acc.e0c11.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0097",
+    "reason": "`sum_cmp = 17'($signed(sum_wide[15:0]))` executes just before the cycle 11 clock edge.",
+    "role": "data",
+    "source": "sum_wide.e0c11.before",
+    "target": "sum_cmp.e0c11.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0098",
+    "reason": "`sum_wide = 17'(acc_q) + 17'(prod)` executes just before the cycle 11 clock edge.",
+    "role": "data",
+    "source": "acc_q.e0c11.before",
+    "target": "sum_wide.e0c11.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0099",
+    "reason": "`sum_wide = 17'(acc_q) + 17'(prod)` executes just before the cycle 11 clock edge.",
+    "role": "data",
+    "source": "prod.e0c11.before",
+    "target": "sum_wide.e0c11.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0100",
+    "reason": "Carry: the value of tb.dut.acc_q settled at the cycle 10 clock edge is unchanged before the cycle 11 clock edge.",
+    "role": "data",
+    "source": "acc_q.e0c10.settled",
+    "target": "acc_q.e0c11.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0101",
+    "reason": "`prod = 16'(a * b)` executes just before the cycle 11 clock edge.",
+    "role": "data",
+    "source": "a.e0c11.before",
+    "target": "prod.e0c11.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0102",
+    "reason": "`prod = 16'(a * b)` executes just before the cycle 11 clock edge.",
+    "role": "data",
+    "source": "b.e0c11.before",
+    "target": "prod.e0c11.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0103",
+    "reason": "`acc_q <= next_acc` executes just before the cycle 10 clock edge.",
+    "role": "data",
+    "source": "next_acc.e0c10.before",
+    "target": "acc_q.e0c10.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0104",
+    "reason": "Condition `!rst_n` is 1'b0 just before the cycle 10 clock edge and decides which assignment to tb.dut.acc_q executes.",
+    "role": "control",
+    "source": "rst_n.e0c10.before",
+    "target": "acc_q.e0c10.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0105",
+    "reason": "Condition `in_valid` is 1'b1 just before the cycle 10 clock edge and decides which assignment to tb.dut.acc_q executes.",
+    "role": "control",
+    "source": "in_valid.e0c10.before",
+    "target": "acc_q.e0c10.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0106",
+    "reason": "`next_acc = (sum_cmp > 17'sd32767) ? 16'sd32767 : (sum_cmp < -17'sd32768) ? -16'sd32768 : sum_wide[15:0]` executes just before the cycle 10 clock edge.",
+    "role": "control",
+    "source": "sum_cmp.e0c10.before",
+    "target": "next_acc.e0c10.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0107",
+    "reason": "`next_acc = (sum_cmp > 17'sd32767) ? 16'sd32767 : (sum_cmp < -17'sd32768) ? -16'sd32768 : sum_wide[15:0]` executes just before the cycle 10 clock edge.",
+    "role": "data",
+    "source": "sum_wide.e0c10.before",
+    "target": "next_acc.e0c10.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0108",
+    "reason": "`sum_cmp = 17'($signed(sum_wide[15:0]))` executes just before the cycle 10 clock edge.",
+    "role": "data",
+    "source": "sum_wide.e0c10.before",
+    "target": "sum_cmp.e0c10.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0109",
+    "reason": "`sum_wide = 17'(acc_q) + 17'(prod)` executes just before the cycle 10 clock edge.",
+    "role": "data",
+    "source": "acc_q.e0c10.before",
+    "target": "sum_wide.e0c10.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0110",
+    "reason": "`sum_wide = 17'(acc_q) + 17'(prod)` executes just before the cycle 10 clock edge.",
+    "role": "data",
+    "source": "prod.e0c10.before",
+    "target": "sum_wide.e0c10.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0111",
+    "reason": "Carry: the value of tb.dut.acc_q settled at the cycle 9 clock edge is unchanged before the cycle 10 clock edge.",
+    "role": "data",
+    "source": "acc_q.e0c9.settled",
+    "target": "acc_q.e0c10.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0112",
+    "reason": "`prod = 16'(a * b)` executes just before the cycle 10 clock edge.",
+    "role": "data",
+    "source": "a.e0c10.before",
+    "target": "prod.e0c10.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0113",
+    "reason": "`prod = 16'(a * b)` executes just before the cycle 10 clock edge.",
+    "role": "data",
+    "source": "b.e0c10.before",
+    "target": "prod.e0c10.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0114",
+    "reason": "`acc_q <= next_acc` executes just before the cycle 9 clock edge.",
+    "role": "data",
+    "source": "next_acc.e0c9.before",
+    "target": "acc_q.e0c9.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0115",
+    "reason": "Condition `!rst_n` is 1'b0 just before the cycle 9 clock edge and decides which assignment to tb.dut.acc_q executes.",
+    "role": "control",
+    "source": "rst_n.e0c9.before",
+    "target": "acc_q.e0c9.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0116",
+    "reason": "Condition `in_valid` is 1'b1 just before the cycle 9 clock edge and decides which assignment to tb.dut.acc_q executes.",
+    "role": "control",
+    "source": "in_valid.e0c9.before",
+    "target": "acc_q.e0c9.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0117",
+    "reason": "`next_acc = (sum_cmp > 17'sd32767) ? 16'sd32767 : (sum_cmp < -17'sd32768) ? -16'sd32768 : sum_wide[15:0]` executes just before the cycle 9 clock edge.",
+    "role": "control",
+    "source": "sum_cmp.e0c9.before",
+    "target": "next_acc.e0c9.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0118",
+    "reason": "`next_acc = (sum_cmp > 17'sd32767) ? 16'sd32767 : (sum_cmp < -17'sd32768) ? -16'sd32768 : sum_wide[15:0]` executes just before the cycle 9 clock edge.",
+    "role": "data",
+    "source": "sum_wide.e0c9.before",
+    "target": "next_acc.e0c9.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0119",
+    "reason": "`sum_cmp = 17'($signed(sum_wide[15:0]))` executes just before the cycle 9 clock edge.",
+    "role": "data",
+    "source": "sum_wide.e0c9.before",
+    "target": "sum_cmp.e0c9.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0120",
+    "reason": "`sum_wide = 17'(acc_q) + 17'(prod)` executes just before the cycle 9 clock edge.",
+    "role": "data",
+    "source": "acc_q.e0c9.before",
+    "target": "sum_wide.e0c9.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0121",
+    "reason": "`sum_wide = 17'(acc_q) + 17'(prod)` executes just before the cycle 9 clock edge.",
+    "role": "data",
+    "source": "prod.e0c9.before",
+    "target": "sum_wide.e0c9.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0122",
+    "reason": "Carry: the value of tb.dut.acc_q settled at the cycle 8 clock edge is unchanged before the cycle 9 clock edge.",
+    "role": "data",
+    "source": "acc_q.e0c8.settled",
+    "target": "acc_q.e0c9.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0123",
+    "reason": "`prod = 16'(a * b)` executes just before the cycle 9 clock edge.",
+    "role": "data",
+    "source": "a.e0c9.before",
+    "target": "prod.e0c9.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0124",
+    "reason": "`prod = 16'(a * b)` executes just before the cycle 9 clock edge.",
+    "role": "data",
+    "source": "b.e0c9.before",
+    "target": "prod.e0c9.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0125",
+    "reason": "`acc_q <= next_acc` executes just before the cycle 8 clock edge.",
+    "role": "data",
+    "source": "next_acc.e0c8.before",
+    "target": "acc_q.e0c8.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0126",
+    "reason": "Condition `!rst_n` is 1'b0 just before the cycle 8 clock edge and decides which assignment to tb.dut.acc_q executes.",
+    "role": "control",
+    "source": "rst_n.e0c8.before",
+    "target": "acc_q.e0c8.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0127",
+    "reason": "Condition `in_valid` is 1'b1 just before the cycle 8 clock edge and decides which assignment to tb.dut.acc_q executes.",
+    "role": "control",
+    "source": "in_valid.e0c8.before",
+    "target": "acc_q.e0c8.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0128",
+    "reason": "`next_acc = (sum_cmp > 17'sd32767) ? 16'sd32767 : (sum_cmp < -17'sd32768) ? -16'sd32768 : sum_wide[15:0]` executes just before the cycle 8 clock edge.",
+    "role": "control",
+    "source": "sum_cmp.e0c8.before",
+    "target": "next_acc.e0c8.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0129",
+    "reason": "`next_acc = (sum_cmp > 17'sd32767) ? 16'sd32767 : (sum_cmp < -17'sd32768) ? -16'sd32768 : sum_wide[15:0]` executes just before the cycle 8 clock edge.",
+    "role": "data",
+    "source": "sum_wide.e0c8.before",
+    "target": "next_acc.e0c8.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0130",
+    "reason": "`sum_cmp = 17'($signed(sum_wide[15:0]))` executes just before the cycle 8 clock edge.",
+    "role": "data",
+    "source": "sum_wide.e0c8.before",
+    "target": "sum_cmp.e0c8.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0131",
+    "reason": "`sum_wide = 17'(acc_q) + 17'(prod)` executes just before the cycle 8 clock edge.",
+    "role": "data",
+    "source": "acc_q.e0c8.before",
+    "target": "sum_wide.e0c8.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0132",
+    "reason": "`sum_wide = 17'(acc_q) + 17'(prod)` executes just before the cycle 8 clock edge.",
+    "role": "data",
+    "source": "prod.e0c8.before",
+    "target": "sum_wide.e0c8.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0133",
+    "reason": "Carry: the value of tb.dut.acc_q settled at the cycle 2 clock edge is unchanged before the cycle 8 clock edge.",
+    "role": "data",
+    "source": "acc_q.e0c2.settled",
+    "target": "acc_q.e0c8.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0134",
+    "reason": "`prod = 16'(a * b)` executes just before the cycle 8 clock edge.",
+    "role": "data",
+    "source": "a.e0c8.before",
+    "target": "prod.e0c8.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0135",
+    "reason": "`prod = 16'(a * b)` executes just before the cycle 8 clock edge.",
+    "role": "data",
+    "source": "b.e0c8.before",
+    "target": "prod.e0c8.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0136",
+    "reason": "`acc_q <= next_acc` executes just before the cycle 2 clock edge.",
+    "role": "data",
+    "source": "next_acc.e0c2.before",
+    "target": "acc_q.e0c2.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0137",
+    "reason": "Condition `!rst_n` is 1'b0 just before the cycle 2 clock edge and decides which assignment to tb.dut.acc_q executes.",
+    "role": "control",
+    "source": "rst_n.e0c2.before",
+    "target": "acc_q.e0c2.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0138",
+    "reason": "Condition `in_valid` is 1'b1 just before the cycle 2 clock edge and decides which assignment to tb.dut.acc_q executes.",
+    "role": "control",
+    "source": "in_valid.e0c2.before",
+    "target": "acc_q.e0c2.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0139",
+    "reason": "`next_acc = (sum_cmp > 17'sd32767) ? 16'sd32767 : (sum_cmp < -17'sd32768) ? -16'sd32768 : sum_wide[15:0]` executes just before the cycle 2 clock edge.",
+    "role": "control",
+    "source": "sum_cmp.e0c2.before",
+    "target": "next_acc.e0c2.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0140",
+    "reason": "`next_acc = (sum_cmp > 17'sd32767) ? 16'sd32767 : (sum_cmp < -17'sd32768) ? -16'sd32768 : sum_wide[15:0]` executes just before the cycle 2 clock edge.",
+    "role": "data",
+    "source": "sum_wide.e0c2.before",
+    "target": "next_acc.e0c2.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0141",
+    "reason": "`sum_cmp = 17'($signed(sum_wide[15:0]))` executes just before the cycle 2 clock edge.",
+    "role": "data",
+    "source": "sum_wide.e0c2.before",
+    "target": "sum_cmp.e0c2.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0142",
+    "reason": "`sum_wide = 17'(acc_q) + 17'(prod)` executes just before the cycle 2 clock edge.",
+    "role": "data",
+    "source": "acc_q.e0c2.before",
+    "target": "sum_wide.e0c2.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0143",
+    "reason": "`sum_wide = 17'(acc_q) + 17'(prod)` executes just before the cycle 2 clock edge.",
+    "role": "data",
+    "source": "prod.e0c2.before",
+    "target": "sum_wide.e0c2.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0144",
+    "reason": "Carry: the value of tb.dut.acc_q settled at the cycle 1 clock edge is unchanged before the cycle 2 clock edge.",
+    "role": "data",
+    "source": "acc_q.e0c1.settled",
+    "target": "acc_q.e0c2.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0145",
+    "reason": "`prod = 16'(a * b)` executes just before the cycle 2 clock edge.",
+    "role": "data",
+    "source": "a.e0c2.before",
+    "target": "prod.e0c2.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0146",
+    "reason": "`prod = 16'(a * b)` executes just before the cycle 2 clock edge.",
+    "role": "data",
+    "source": "b.e0c2.before",
+    "target": "prod.e0c2.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0147",
+    "reason": "`acc_q <= next_acc` executes just before the cycle 1 clock edge.",
+    "role": "data",
+    "source": "next_acc.e0c1.before",
+    "target": "acc_q.e0c1.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0148",
+    "reason": "Condition `!rst_n` is 1'b0 just before the cycle 1 clock edge and decides which assignment to tb.dut.acc_q executes.",
+    "role": "control",
+    "source": "rst_n.e0c1.before",
+    "target": "acc_q.e0c1.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0149",
+    "reason": "Condition `in_valid` is 1'b1 just before the cycle 1 clock edge and decides which assignment to tb.dut.acc_q executes.",
+    "role": "control",
+    "source": "in_valid.e0c1.before",
+    "target": "acc_q.e0c1.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0150",
+    "reason": "`next_acc = (sum_cmp > 17'sd32767) ? 16'sd32767 : (sum_cmp < -17'sd32768) ? -16'sd32768 : sum_wide[15:0]` executes just before the cycle 1 clock edge.",
+    "role": "control",
+    "source": "sum_cmp.e0c1.before",
+    "target": "next_acc.e0c1.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0151",
+    "reason": "`next_acc = (sum_cmp > 17'sd32767) ? 16'sd32767 : (sum_cmp < -17'sd32768) ? -16'sd32768 : sum_wide[15:0]` executes just before the cycle 1 clock edge.",
+    "role": "data",
+    "source": "sum_wide.e0c1.before",
+    "target": "next_acc.e0c1.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0152",
+    "reason": "`sum_cmp = 17'($signed(sum_wide[15:0]))` executes just before the cycle 1 clock edge.",
+    "role": "data",
+    "source": "sum_wide.e0c1.before",
+    "target": "sum_cmp.e0c1.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0153",
+    "reason": "`sum_wide = 17'(acc_q) + 17'(prod)` executes just before the cycle 1 clock edge.",
+    "role": "data",
+    "source": "acc_q.e0c1.before",
+    "target": "sum_wide.e0c1.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0154",
+    "reason": "`sum_wide = 17'(acc_q) + 17'(prod)` executes just before the cycle 1 clock edge.",
+    "role": "data",
+    "source": "prod.e0c1.before",
+    "target": "sum_wide.e0c1.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0155",
+    "reason": "Carry: the value of tb.dut.acc_q settled at the cycle 0 clock edge is unchanged before the cycle 1 clock edge.",
+    "role": "data",
+    "source": "acc_q.e0c0.settled",
+    "target": "acc_q.e0c1.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0156",
+    "reason": "`prod = 16'(a * b)` executes just before the cycle 1 clock edge.",
+    "role": "data",
+    "source": "a.e0c1.before",
+    "target": "prod.e0c1.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0157",
+    "reason": "`prod = 16'(a * b)` executes just before the cycle 1 clock edge.",
+    "role": "data",
+    "source": "b.e0c1.before",
+    "target": "prod.e0c1.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0158",
+    "reason": "`acc_q <= next_acc` executes just before the cycle 0 clock edge.",
+    "role": "data",
+    "source": "next_acc.e0c0.before",
+    "target": "acc_q.e0c0.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0159",
+    "reason": "Condition `!rst_n` is 1'b0 just before the cycle 0 clock edge and decides which assignment to tb.dut.acc_q executes.",
+    "role": "control",
+    "source": "rst_n.e0c0.before",
+    "target": "acc_q.e0c0.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "sequential",
+    "id": "e0160",
+    "reason": "Condition `in_valid` is 1'b1 just before the cycle 0 clock edge and decides which assignment to tb.dut.acc_q executes.",
+    "role": "control",
+    "source": "in_valid.e0c0.before",
+    "target": "acc_q.e0c0.settled"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0161",
+    "reason": "`next_acc = (sum_cmp > 17'sd32767) ? 16'sd32767 : (sum_cmp < -17'sd32768) ? -16'sd32768 : sum_wide[15:0]` executes just before the cycle 0 clock edge.",
+    "role": "control",
+    "source": "sum_cmp.e0c0.before",
+    "target": "next_acc.e0c0.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0162",
+    "reason": "`next_acc = (sum_cmp > 17'sd32767) ? 16'sd32767 : (sum_cmp < -17'sd32768) ? -16'sd32768 : sum_wide[15:0]` executes just before the cycle 0 clock edge.",
+    "role": "data",
+    "source": "sum_wide.e0c0.before",
+    "target": "next_acc.e0c0.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0163",
+    "reason": "`sum_cmp = 17'($signed(sum_wide[15:0]))` executes just before the cycle 0 clock edge.",
+    "role": "data",
+    "source": "sum_wide.e0c0.before",
+    "target": "sum_cmp.e0c0.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0164",
+    "reason": "`sum_wide = 17'(acc_q) + 17'(prod)` executes just before the cycle 0 clock edge.",
+    "role": "data",
+    "source": "acc_q.e0c0.before",
+    "target": "sum_wide.e0c0.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0165",
+    "reason": "`sum_wide = 17'(acc_q) + 17'(prod)` executes just before the cycle 0 clock edge.",
+    "role": "data",
+    "source": "prod.e0c0.before",
+    "target": "sum_wide.e0c0.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0166",
+    "reason": "`prod = 16'(a * b)` executes just before the cycle 0 clock edge.",
+    "role": "data",
+    "source": "a.e0c0.before",
+    "target": "prod.e0c0.before"
+   },
+   {
+    "branch": "retained",
+    "edge_type": "combinational",
+    "id": "e0167",
+    "reason": "`prod = 16'(a * b)` executes just before the cycle 0 clock edge.",
+    "role": "data",
+    "source": "b.e0c0.before",
+    "target": "prod.e0c0.before"
+   }
+  ],
+  "failure": {
+   "actual": {
+    "bits": "0111111111101010",
+    "width": 16
+   },
+   "clock_path": "tb.dut.clk",
+   "detail": "out_data: expected 1000000000000000 but observed 0111111111101010 at epoch 0 cycle 20 (settled, 225000 ps)",
+   "expected": {
+    "bits": "1000000000000000",
+    "width": 16
+   },
+   "kind": "value_mismatch",
+   "mode": "cycle",
+   "observation": {
+    "cycle": 20,
+    "epoch": 0,
+    "phase": "settled",
+    "time_ps": "225000"
+   },
+   "signal_path": "tb.dut.out_data",
+   "transaction_index": null
+  },
+  "nodes": [
+   {
+    "bit_range": null,
+    "id": "out_data.e0c20.settled",
+    "location": {
+     "end_line": 38,
+     "line": 38,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 20,
+     "epoch": 0,
+     "phase": "settled",
+     "time_ps": "225000"
+    },
+    "signal_path": "tb.dut.out_data",
+    "value": {
+     "bits": "0111111111101010",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "acc_q.e0c20.before",
+    "location": {
+     "end_line": 13,
+     "line": 13,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 20,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "225000"
+    },
+    "signal_path": "tb.dut.acc_q",
+    "value": {
+     "bits": "0111111111101010",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "rst_n.e0c20.before",
+    "location": {
+     "end_line": 6,
+     "line": 6,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 20,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "225000"
+    },
+    "signal_path": "tb.dut.rst_n",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "acc_q.e0c19.settled",
+    "location": {
+     "end_line": 35,
+     "line": 35,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 19,
+     "epoch": 0,
+     "phase": "settled",
+     "time_ps": "215000"
+    },
+    "signal_path": "tb.dut.acc_q",
+    "value": {
+     "bits": "0111111111101010",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "next_acc.e0c19.before",
+    "location": {
+     "end_line": 25,
+     "line": 23,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 19,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "215000"
+    },
+    "signal_path": "tb.dut.next_acc",
+    "value": {
+     "bits": "0111111111101010",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "rst_n.e0c19.before",
+    "location": {
+     "end_line": 6,
+     "line": 6,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 19,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "215000"
+    },
+    "signal_path": "tb.dut.rst_n",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "in_valid.e0c19.before",
+    "location": {
+     "end_line": 7,
+     "line": 7,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 19,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "215000"
+    },
+    "signal_path": "tb.dut.in_valid",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "sum_cmp.e0c19.before",
+    "location": {
+     "end_line": 22,
+     "line": 22,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 19,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "215000"
+    },
+    "signal_path": "tb.dut.sum_cmp",
+    "value": {
+     "bits": "00111111111101010",
+     "width": 17
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "sum_wide.e0c19.before",
+    "location": {
+     "end_line": 21,
+     "line": 21,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 19,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "215000"
+    },
+    "signal_path": "tb.dut.sum_wide",
+    "value": {
+     "bits": "10111111111101010",
+     "width": 17
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "acc_q.e0c19.before",
+    "location": {
+     "end_line": 13,
+     "line": 13,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 19,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "215000"
+    },
+    "signal_path": "tb.dut.acc_q",
+    "value": {
+     "bits": "1000101011101010",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "prod.e0c19.before",
+    "location": {
+     "end_line": 20,
+     "line": 20,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 19,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "215000"
+    },
+    "signal_path": "tb.dut.prod",
+    "value": {
+     "bits": "1111010100000000",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "acc_q.e0c18.settled",
+    "location": {
+     "end_line": 35,
+     "line": 35,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 18,
+     "epoch": 0,
+     "phase": "settled",
+     "time_ps": "205000"
+    },
+    "signal_path": "tb.dut.acc_q",
+    "value": {
+     "bits": "1000101011101010",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "a.e0c19.before",
+    "location": {
+     "end_line": 8,
+     "line": 8,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 19,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "215000"
+    },
+    "signal_path": "tb.dut.a",
+    "value": {
+     "bits": "10000000",
+     "width": 8
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "b.e0c19.before",
+    "location": {
+     "end_line": 9,
+     "line": 9,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 19,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "215000"
+    },
+    "signal_path": "tb.dut.b",
+    "value": {
+     "bits": "00010110",
+     "width": 8
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "next_acc.e0c18.before",
+    "location": {
+     "end_line": 25,
+     "line": 23,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 18,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "205000"
+    },
+    "signal_path": "tb.dut.next_acc",
+    "value": {
+     "bits": "1000101011101010",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "rst_n.e0c18.before",
+    "location": {
+     "end_line": 6,
+     "line": 6,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 18,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "205000"
+    },
+    "signal_path": "tb.dut.rst_n",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "in_valid.e0c18.before",
+    "location": {
+     "end_line": 7,
+     "line": 7,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 18,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "205000"
+    },
+    "signal_path": "tb.dut.in_valid",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "sum_cmp.e0c18.before",
+    "location": {
+     "end_line": 22,
+     "line": 22,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 18,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "205000"
+    },
+    "signal_path": "tb.dut.sum_cmp",
+    "value": {
+     "bits": "11000101011101010",
+     "width": 17
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "sum_wide.e0c18.before",
+    "location": {
+     "end_line": 21,
+     "line": 21,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 18,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "205000"
+    },
+    "signal_path": "tb.dut.sum_wide",
+    "value": {
+     "bits": "11000101011101010",
+     "width": 17
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "acc_q.e0c18.before",
+    "location": {
+     "end_line": 13,
+     "line": 13,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 18,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "205000"
+    },
+    "signal_path": "tb.dut.acc_q",
+    "value": {
+     "bits": "1000010101101010",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "prod.e0c18.before",
+    "location": {
+     "end_line": 20,
+     "line": 20,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 18,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "205000"
+    },
+    "signal_path": "tb.dut.prod",
+    "value": {
+     "bits": "0000010110000000",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "acc_q.e0c17.settled",
+    "location": {
+     "end_line": 35,
+     "line": 35,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 17,
+     "epoch": 0,
+     "phase": "settled",
+     "time_ps": "195000"
+    },
+    "signal_path": "tb.dut.acc_q",
+    "value": {
+     "bits": "1000010101101010",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "a.e0c18.before",
+    "location": {
+     "end_line": 8,
+     "line": 8,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 18,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "205000"
+    },
+    "signal_path": "tb.dut.a",
+    "value": {
+     "bits": "10000000",
+     "width": 8
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "b.e0c18.before",
+    "location": {
+     "end_line": 9,
+     "line": 9,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 18,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "205000"
+    },
+    "signal_path": "tb.dut.b",
+    "value": {
+     "bits": "11110101",
+     "width": 8
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "next_acc.e0c17.before",
+    "location": {
+     "end_line": 25,
+     "line": 23,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 17,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "195000"
+    },
+    "signal_path": "tb.dut.next_acc",
+    "value": {
+     "bits": "1000010101101010",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "rst_n.e0c17.before",
+    "location": {
+     "end_line": 6,
+     "line": 6,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 17,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "195000"
+    },
+    "signal_path": "tb.dut.rst_n",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "in_valid.e0c17.before",
+    "location": {
+     "end_line": 7,
+     "line": 7,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 17,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "195000"
+    },
+    "signal_path": "tb.dut.in_valid",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "sum_cmp.e0c17.before",
+    "location": {
+     "end_line": 22,
+     "line": 22,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 17,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "195000"
+    },
+    "signal_path": "tb.dut.sum_cmp",
+    "value": {
+     "bits": "11000010101101010",
+     "width": 17
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "sum_wide.e0c17.before",
+    "location": {
+     "end_line": 21,
+     "line": 21,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 17,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "195000"
+    },
+    "signal_path": "tb.dut.sum_wide",
+    "value": {
+     "bits": "11000010101101010",
+     "width": 17
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "acc_q.e0c17.before",
+    "location": {
+     "end_line": 13,
+     "line": 13,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 17,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "195000"
+    },
+    "signal_path": "tb.dut.acc_q",
+    "value": {
+     "bits": "1010110001111010",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "prod.e0c17.before",
+    "location": {
+     "end_line": 20,
+     "line": 20,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 17,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "195000"
+    },
+    "signal_path": "tb.dut.prod",
+    "value": {
+     "bits": "1101100011110000",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "acc_q.e0c16.settled",
+    "location": {
+     "end_line": 35,
+     "line": 35,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 16,
+     "epoch": 0,
+     "phase": "settled",
+     "time_ps": "185000"
+    },
+    "signal_path": "tb.dut.acc_q",
+    "value": {
+     "bits": "1010110001111010",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "a.e0c17.before",
+    "location": {
+     "end_line": 8,
+     "line": 8,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 17,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "195000"
+    },
+    "signal_path": "tb.dut.a",
+    "value": {
+     "bits": "10110000",
+     "width": 8
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "b.e0c17.before",
+    "location": {
+     "end_line": 9,
+     "line": 9,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 17,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "195000"
+    },
+    "signal_path": "tb.dut.b",
+    "value": {
+     "bits": "01111101",
+     "width": 8
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "next_acc.e0c16.before",
+    "location": {
+     "end_line": 25,
+     "line": 23,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 16,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "185000"
+    },
+    "signal_path": "tb.dut.next_acc",
+    "value": {
+     "bits": "1010110001111010",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "rst_n.e0c16.before",
+    "location": {
+     "end_line": 6,
+     "line": 6,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 16,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "185000"
+    },
+    "signal_path": "tb.dut.rst_n",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "in_valid.e0c16.before",
+    "location": {
+     "end_line": 7,
+     "line": 7,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 16,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "185000"
+    },
+    "signal_path": "tb.dut.in_valid",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "sum_cmp.e0c16.before",
+    "location": {
+     "end_line": 22,
+     "line": 22,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 16,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "185000"
+    },
+    "signal_path": "tb.dut.sum_cmp",
+    "value": {
+     "bits": "11010110001111010",
+     "width": 17
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "sum_wide.e0c16.before",
+    "location": {
+     "end_line": 21,
+     "line": 21,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 16,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "185000"
+    },
+    "signal_path": "tb.dut.sum_wide",
+    "value": {
+     "bits": "11010110001111010",
+     "width": 17
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "acc_q.e0c16.before",
+    "location": {
+     "end_line": 13,
+     "line": 13,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 16,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "185000"
+    },
+    "signal_path": "tb.dut.acc_q",
+    "value": {
+     "bits": "1000010101001001",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "prod.e0c16.before",
+    "location": {
+     "end_line": 20,
+     "line": 20,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 16,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "185000"
+    },
+    "signal_path": "tb.dut.prod",
+    "value": {
+     "bits": "0010011100110001",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "acc_q.e0c15.settled",
+    "location": {
+     "end_line": 35,
+     "line": 35,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 15,
+     "epoch": 0,
+     "phase": "settled",
+     "time_ps": "175000"
+    },
+    "signal_path": "tb.dut.acc_q",
+    "value": {
+     "bits": "1000010101001001",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "a.e0c16.before",
+    "location": {
+     "end_line": 8,
+     "line": 8,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 16,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "185000"
+    },
+    "signal_path": "tb.dut.a",
+    "value": {
+     "bits": "01111111",
+     "width": 8
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "b.e0c16.before",
+    "location": {
+     "end_line": 9,
+     "line": 9,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 16,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "185000"
+    },
+    "signal_path": "tb.dut.b",
+    "value": {
+     "bits": "01001111",
+     "width": 8
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "next_acc.e0c15.before",
+    "location": {
+     "end_line": 25,
+     "line": 23,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 15,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "175000"
+    },
+    "signal_path": "tb.dut.next_acc",
+    "value": {
+     "bits": "1000010101001001",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "rst_n.e0c15.before",
+    "location": {
+     "end_line": 6,
+     "line": 6,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 15,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "175000"
+    },
+    "signal_path": "tb.dut.rst_n",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "in_valid.e0c15.before",
+    "location": {
+     "end_line": 7,
+     "line": 7,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 15,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "175000"
+    },
+    "signal_path": "tb.dut.in_valid",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "sum_cmp.e0c15.before",
+    "location": {
+     "end_line": 22,
+     "line": 22,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 15,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "175000"
+    },
+    "signal_path": "tb.dut.sum_cmp",
+    "value": {
+     "bits": "11000010101001001",
+     "width": 17
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "sum_wide.e0c15.before",
+    "location": {
+     "end_line": 21,
+     "line": 21,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 15,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "175000"
+    },
+    "signal_path": "tb.dut.sum_wide",
+    "value": {
+     "bits": "11000010101001001",
+     "width": 17
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "acc_q.e0c15.before",
+    "location": {
+     "end_line": 13,
+     "line": 13,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 15,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "175000"
+    },
+    "signal_path": "tb.dut.acc_q",
+    "value": {
+     "bits": "1000100100010101",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "prod.e0c15.before",
+    "location": {
+     "end_line": 20,
+     "line": 20,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 15,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "175000"
+    },
+    "signal_path": "tb.dut.prod",
+    "value": {
+     "bits": "1111110000110100",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "acc_q.e0c14.settled",
+    "location": {
+     "end_line": 35,
+     "line": 35,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 14,
+     "epoch": 0,
+     "phase": "settled",
+     "time_ps": "165000"
+    },
+    "signal_path": "tb.dut.acc_q",
+    "value": {
+     "bits": "1000100100010101",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "a.e0c15.before",
+    "location": {
+     "end_line": 8,
+     "line": 8,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 15,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "175000"
+    },
+    "signal_path": "tb.dut.a",
+    "value": {
+     "bits": "01101100",
+     "width": 8
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "b.e0c15.before",
+    "location": {
+     "end_line": 9,
+     "line": 9,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 15,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "175000"
+    },
+    "signal_path": "tb.dut.b",
+    "value": {
+     "bits": "11110111",
+     "width": 8
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "next_acc.e0c14.before",
+    "location": {
+     "end_line": 25,
+     "line": 23,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 14,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "165000"
+    },
+    "signal_path": "tb.dut.next_acc",
+    "value": {
+     "bits": "1000100100010101",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "rst_n.e0c14.before",
+    "location": {
+     "end_line": 6,
+     "line": 6,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 14,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "165000"
+    },
+    "signal_path": "tb.dut.rst_n",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "in_valid.e0c14.before",
+    "location": {
+     "end_line": 7,
+     "line": 7,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 14,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "165000"
+    },
+    "signal_path": "tb.dut.in_valid",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "sum_cmp.e0c14.before",
+    "location": {
+     "end_line": 22,
+     "line": 22,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 14,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "165000"
+    },
+    "signal_path": "tb.dut.sum_cmp",
+    "value": {
+     "bits": "11000100100010101",
+     "width": 17
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "sum_wide.e0c14.before",
+    "location": {
+     "end_line": 21,
+     "line": 21,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 14,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "165000"
+    },
+    "signal_path": "tb.dut.sum_wide",
+    "value": {
+     "bits": "11000100100010101",
+     "width": 17
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "acc_q.e0c14.before",
+    "location": {
+     "end_line": 13,
+     "line": 13,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 14,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "165000"
+    },
+    "signal_path": "tb.dut.acc_q",
+    "value": {
+     "bits": "1100100010010101",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "prod.e0c14.before",
+    "location": {
+     "end_line": 20,
+     "line": 20,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 14,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "165000"
+    },
+    "signal_path": "tb.dut.prod",
+    "value": {
+     "bits": "1100000010000000",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "acc_q.e0c13.settled",
+    "location": {
+     "end_line": 35,
+     "line": 35,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 13,
+     "epoch": 0,
+     "phase": "settled",
+     "time_ps": "155000"
+    },
+    "signal_path": "tb.dut.acc_q",
+    "value": {
+     "bits": "1100100010010101",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "a.e0c14.before",
+    "location": {
+     "end_line": 8,
+     "line": 8,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 14,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "165000"
+    },
+    "signal_path": "tb.dut.a",
+    "value": {
+     "bits": "10000000",
+     "width": 8
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "b.e0c14.before",
+    "location": {
+     "end_line": 9,
+     "line": 9,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 14,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "165000"
+    },
+    "signal_path": "tb.dut.b",
+    "value": {
+     "bits": "01111111",
+     "width": 8
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "next_acc.e0c13.before",
+    "location": {
+     "end_line": 25,
+     "line": 23,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 13,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "155000"
+    },
+    "signal_path": "tb.dut.next_acc",
+    "value": {
+     "bits": "1100100010010101",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "rst_n.e0c13.before",
+    "location": {
+     "end_line": 6,
+     "line": 6,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 13,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "155000"
+    },
+    "signal_path": "tb.dut.rst_n",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "in_valid.e0c13.before",
+    "location": {
+     "end_line": 7,
+     "line": 7,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 13,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "155000"
+    },
+    "signal_path": "tb.dut.in_valid",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "sum_cmp.e0c13.before",
+    "location": {
+     "end_line": 22,
+     "line": 22,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 13,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "155000"
+    },
+    "signal_path": "tb.dut.sum_cmp",
+    "value": {
+     "bits": "11100100010010101",
+     "width": 17
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "sum_wide.e0c13.before",
+    "location": {
+     "end_line": 21,
+     "line": 21,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 13,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "155000"
+    },
+    "signal_path": "tb.dut.sum_wide",
+    "value": {
+     "bits": "11100100010010101",
+     "width": 17
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "acc_q.e0c13.before",
+    "location": {
+     "end_line": 13,
+     "line": 13,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 13,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "155000"
+    },
+    "signal_path": "tb.dut.acc_q",
+    "value": {
+     "bits": "1100001100010101",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "prod.e0c13.before",
+    "location": {
+     "end_line": 20,
+     "line": 20,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 13,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "155000"
+    },
+    "signal_path": "tb.dut.prod",
+    "value": {
+     "bits": "0000010110000000",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "acc_q.e0c12.settled",
+    "location": {
+     "end_line": 35,
+     "line": 35,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 12,
+     "epoch": 0,
+     "phase": "settled",
+     "time_ps": "145000"
+    },
+    "signal_path": "tb.dut.acc_q",
+    "value": {
+     "bits": "1100001100010101",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "a.e0c13.before",
+    "location": {
+     "end_line": 8,
+     "line": 8,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 13,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "155000"
+    },
+    "signal_path": "tb.dut.a",
+    "value": {
+     "bits": "11110101",
+     "width": 8
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "b.e0c13.before",
+    "location": {
+     "end_line": 9,
+     "line": 9,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 13,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "155000"
+    },
+    "signal_path": "tb.dut.b",
+    "value": {
+     "bits": "10000000",
+     "width": 8
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "next_acc.e0c12.before",
+    "location": {
+     "end_line": 25,
+     "line": 23,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 12,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "145000"
+    },
+    "signal_path": "tb.dut.next_acc",
+    "value": {
+     "bits": "1100001100010101",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "rst_n.e0c12.before",
+    "location": {
+     "end_line": 6,
+     "line": 6,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 12,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "145000"
+    },
+    "signal_path": "tb.dut.rst_n",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "in_valid.e0c12.before",
+    "location": {
+     "end_line": 7,
+     "line": 7,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 12,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "145000"
+    },
+    "signal_path": "tb.dut.in_valid",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "sum_cmp.e0c12.before",
+    "location": {
+     "end_line": 22,
+     "line": 22,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 12,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "145000"
+    },
+    "signal_path": "tb.dut.sum_cmp",
+    "value": {
+     "bits": "11100001100010101",
+     "width": 17
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "sum_wide.e0c12.before",
+    "location": {
+     "end_line": 21,
+     "line": 21,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 12,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "145000"
+    },
+    "signal_path": "tb.dut.sum_wide",
+    "value": {
+     "bits": "11100001100010101",
+     "width": 17
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "acc_q.e0c12.before",
+    "location": {
+     "end_line": 13,
+     "line": 13,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 12,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "145000"
+    },
+    "signal_path": "tb.dut.acc_q",
+    "value": {
+     "bits": "1100100100001001",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "prod.e0c12.before",
+    "location": {
+     "end_line": 20,
+     "line": 20,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 12,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "145000"
+    },
+    "signal_path": "tb.dut.prod",
+    "value": {
+     "bits": "1111101000001100",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "acc_q.e0c11.settled",
+    "location": {
+     "end_line": 35,
+     "line": 35,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 11,
+     "epoch": 0,
+     "phase": "settled",
+     "time_ps": "135000"
+    },
+    "signal_path": "tb.dut.acc_q",
+    "value": {
+     "bits": "1100100100001001",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "a.e0c12.before",
+    "location": {
+     "end_line": 8,
+     "line": 8,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 12,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "145000"
+    },
+    "signal_path": "tb.dut.a",
+    "value": {
+     "bits": "11110100",
+     "width": 8
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "b.e0c12.before",
+    "location": {
+     "end_line": 9,
+     "line": 9,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 12,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "145000"
+    },
+    "signal_path": "tb.dut.b",
+    "value": {
+     "bits": "01111111",
+     "width": 8
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "next_acc.e0c11.before",
+    "location": {
+     "end_line": 25,
+     "line": 23,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 11,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "135000"
+    },
+    "signal_path": "tb.dut.next_acc",
+    "value": {
+     "bits": "1100100100001001",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "rst_n.e0c11.before",
+    "location": {
+     "end_line": 6,
+     "line": 6,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 11,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "135000"
+    },
+    "signal_path": "tb.dut.rst_n",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "in_valid.e0c11.before",
+    "location": {
+     "end_line": 7,
+     "line": 7,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 11,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "135000"
+    },
+    "signal_path": "tb.dut.in_valid",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "sum_cmp.e0c11.before",
+    "location": {
+     "end_line": 22,
+     "line": 22,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 11,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "135000"
+    },
+    "signal_path": "tb.dut.sum_cmp",
+    "value": {
+     "bits": "11100100100001001",
+     "width": 17
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "sum_wide.e0c11.before",
+    "location": {
+     "end_line": 21,
+     "line": 21,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 11,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "135000"
+    },
+    "signal_path": "tb.dut.sum_wide",
+    "value": {
+     "bits": "11100100100001001",
+     "width": 17
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "acc_q.e0c11.before",
+    "location": {
+     "end_line": 13,
+     "line": 13,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 11,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "135000"
+    },
+    "signal_path": "tb.dut.acc_q",
+    "value": {
+     "bits": "1101110110101001",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "prod.e0c11.before",
+    "location": {
+     "end_line": 20,
+     "line": 20,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 11,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "135000"
+    },
+    "signal_path": "tb.dut.prod",
+    "value": {
+     "bits": "1110101101100000",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "acc_q.e0c10.settled",
+    "location": {
+     "end_line": 35,
+     "line": 35,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 10,
+     "epoch": 0,
+     "phase": "settled",
+     "time_ps": "125000"
+    },
+    "signal_path": "tb.dut.acc_q",
+    "value": {
+     "bits": "1101110110101001",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "a.e0c11.before",
+    "location": {
+     "end_line": 8,
+     "line": 8,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 11,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "135000"
+    },
+    "signal_path": "tb.dut.a",
+    "value": {
+     "bits": "10101000",
+     "width": 8
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "b.e0c11.before",
+    "location": {
+     "end_line": 9,
+     "line": 9,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 11,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "135000"
+    },
+    "signal_path": "tb.dut.b",
+    "value": {
+     "bits": "00111100",
+     "width": 8
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "next_acc.e0c10.before",
+    "location": {
+     "end_line": 25,
+     "line": 23,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 10,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "125000"
+    },
+    "signal_path": "tb.dut.next_acc",
+    "value": {
+     "bits": "1101110110101001",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "rst_n.e0c10.before",
+    "location": {
+     "end_line": 6,
+     "line": 6,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 10,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "125000"
+    },
+    "signal_path": "tb.dut.rst_n",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "in_valid.e0c10.before",
+    "location": {
+     "end_line": 7,
+     "line": 7,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 10,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "125000"
+    },
+    "signal_path": "tb.dut.in_valid",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "sum_cmp.e0c10.before",
+    "location": {
+     "end_line": 22,
+     "line": 22,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 10,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "125000"
+    },
+    "signal_path": "tb.dut.sum_cmp",
+    "value": {
+     "bits": "11101110110101001",
+     "width": 17
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "sum_wide.e0c10.before",
+    "location": {
+     "end_line": 21,
+     "line": 21,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 10,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "125000"
+    },
+    "signal_path": "tb.dut.sum_wide",
+    "value": {
+     "bits": "11101110110101001",
+     "width": 17
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "acc_q.e0c10.before",
+    "location": {
+     "end_line": 13,
+     "line": 13,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 10,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "125000"
+    },
+    "signal_path": "tb.dut.acc_q",
+    "value": {
+     "bits": "1101111010110101",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "prod.e0c10.before",
+    "location": {
+     "end_line": 20,
+     "line": 20,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 10,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "125000"
+    },
+    "signal_path": "tb.dut.prod",
+    "value": {
+     "bits": "1111111011110100",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "acc_q.e0c9.settled",
+    "location": {
+     "end_line": 35,
+     "line": 35,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 9,
+     "epoch": 0,
+     "phase": "settled",
+     "time_ps": "115000"
+    },
+    "signal_path": "tb.dut.acc_q",
+    "value": {
+     "bits": "1101111010110101",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "a.e0c10.before",
+    "location": {
+     "end_line": 8,
+     "line": 8,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 10,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "125000"
+    },
+    "signal_path": "tb.dut.a",
+    "value": {
+     "bits": "00000100",
+     "width": 8
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "b.e0c10.before",
+    "location": {
+     "end_line": 9,
+     "line": 9,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 10,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "125000"
+    },
+    "signal_path": "tb.dut.b",
+    "value": {
+     "bits": "10111101",
+     "width": 8
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "next_acc.e0c9.before",
+    "location": {
+     "end_line": 25,
+     "line": 23,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 9,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "115000"
+    },
+    "signal_path": "tb.dut.next_acc",
+    "value": {
+     "bits": "1101111010110101",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "rst_n.e0c9.before",
+    "location": {
+     "end_line": 6,
+     "line": 6,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 9,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "115000"
+    },
+    "signal_path": "tb.dut.rst_n",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "in_valid.e0c9.before",
+    "location": {
+     "end_line": 7,
+     "line": 7,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 9,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "115000"
+    },
+    "signal_path": "tb.dut.in_valid",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "sum_cmp.e0c9.before",
+    "location": {
+     "end_line": 22,
+     "line": 22,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 9,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "115000"
+    },
+    "signal_path": "tb.dut.sum_cmp",
+    "value": {
+     "bits": "11101111010110101",
+     "width": 17
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "sum_wide.e0c9.before",
+    "location": {
+     "end_line": 21,
+     "line": 21,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 9,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "115000"
+    },
+    "signal_path": "tb.dut.sum_wide",
+    "value": {
+     "bits": "11101111010110101",
+     "width": 17
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "acc_q.e0c9.before",
+    "location": {
+     "end_line": 13,
+     "line": 13,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 9,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "115000"
+    },
+    "signal_path": "tb.dut.acc_q",
+    "value": {
+     "bits": "0001011011000100",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "prod.e0c9.before",
+    "location": {
+     "end_line": 20,
+     "line": 20,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 9,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "115000"
+    },
+    "signal_path": "tb.dut.prod",
+    "value": {
+     "bits": "1100011111110001",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "acc_q.e0c8.settled",
+    "location": {
+     "end_line": 35,
+     "line": 35,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 8,
+     "epoch": 0,
+     "phase": "settled",
+     "time_ps": "105000"
+    },
+    "signal_path": "tb.dut.acc_q",
+    "value": {
+     "bits": "0001011011000100",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "a.e0c9.before",
+    "location": {
+     "end_line": 8,
+     "line": 8,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 9,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "115000"
+    },
+    "signal_path": "tb.dut.a",
+    "value": {
+     "bits": "10001111",
+     "width": 8
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "b.e0c9.before",
+    "location": {
+     "end_line": 9,
+     "line": 9,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 9,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "115000"
+    },
+    "signal_path": "tb.dut.b",
+    "value": {
+     "bits": "01111111",
+     "width": 8
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "next_acc.e0c8.before",
+    "location": {
+     "end_line": 25,
+     "line": 23,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 8,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "105000"
+    },
+    "signal_path": "tb.dut.next_acc",
+    "value": {
+     "bits": "0001011011000100",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "rst_n.e0c8.before",
+    "location": {
+     "end_line": 6,
+     "line": 6,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 8,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "105000"
+    },
+    "signal_path": "tb.dut.rst_n",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "in_valid.e0c8.before",
+    "location": {
+     "end_line": 7,
+     "line": 7,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 8,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "105000"
+    },
+    "signal_path": "tb.dut.in_valid",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "sum_cmp.e0c8.before",
+    "location": {
+     "end_line": 22,
+     "line": 22,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 8,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "105000"
+    },
+    "signal_path": "tb.dut.sum_cmp",
+    "value": {
+     "bits": "00001011011000100",
+     "width": 17
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "sum_wide.e0c8.before",
+    "location": {
+     "end_line": 21,
+     "line": 21,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 8,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "105000"
+    },
+    "signal_path": "tb.dut.sum_wide",
+    "value": {
+     "bits": "00001011011000100",
+     "width": 17
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "acc_q.e0c8.before",
+    "location": {
+     "end_line": 13,
+     "line": 13,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 8,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "105000"
+    },
+    "signal_path": "tb.dut.acc_q",
+    "value": {
+     "bits": "0001000101001111",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "prod.e0c8.before",
+    "location": {
+     "end_line": 20,
+     "line": 20,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 8,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "105000"
+    },
+    "signal_path": "tb.dut.prod",
+    "value": {
+     "bits": "0000010101110101",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "acc_q.e0c2.settled",
+    "location": {
+     "end_line": 35,
+     "line": 35,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 2,
+     "epoch": 0,
+     "phase": "settled",
+     "time_ps": "45000"
+    },
+    "signal_path": "tb.dut.acc_q",
+    "value": {
+     "bits": "0001000101001111",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "a.e0c8.before",
+    "location": {
+     "end_line": 8,
+     "line": 8,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 8,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "105000"
+    },
+    "signal_path": "tb.dut.a",
+    "value": {
+     "bits": "00001011",
+     "width": 8
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "b.e0c8.before",
+    "location": {
+     "end_line": 9,
+     "line": 9,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 8,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "105000"
+    },
+    "signal_path": "tb.dut.b",
+    "value": {
+     "bits": "01111111",
+     "width": 8
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "next_acc.e0c2.before",
+    "location": {
+     "end_line": 25,
+     "line": 23,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 2,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "45000"
+    },
+    "signal_path": "tb.dut.next_acc",
+    "value": {
+     "bits": "0001000101001111",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "rst_n.e0c2.before",
+    "location": {
+     "end_line": 6,
+     "line": 6,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 2,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "45000"
+    },
+    "signal_path": "tb.dut.rst_n",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "in_valid.e0c2.before",
+    "location": {
+     "end_line": 7,
+     "line": 7,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 2,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "45000"
+    },
+    "signal_path": "tb.dut.in_valid",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "sum_cmp.e0c2.before",
+    "location": {
+     "end_line": 22,
+     "line": 22,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 2,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "45000"
+    },
+    "signal_path": "tb.dut.sum_cmp",
+    "value": {
+     "bits": "00001000101001111",
+     "width": 17
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "sum_wide.e0c2.before",
+    "location": {
+     "end_line": 21,
+     "line": 21,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 2,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "45000"
+    },
+    "signal_path": "tb.dut.sum_wide",
+    "value": {
+     "bits": "00001000101001111",
+     "width": 17
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "acc_q.e0c2.before",
+    "location": {
+     "end_line": 13,
+     "line": 13,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 2,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "45000"
+    },
+    "signal_path": "tb.dut.acc_q",
+    "value": {
+     "bits": "0001000100111011",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "prod.e0c2.before",
+    "location": {
+     "end_line": 20,
+     "line": 20,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 2,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "45000"
+    },
+    "signal_path": "tb.dut.prod",
+    "value": {
+     "bits": "0000000000010100",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "acc_q.e0c1.settled",
+    "location": {
+     "end_line": 35,
+     "line": 35,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 1,
+     "epoch": 0,
+     "phase": "settled",
+     "time_ps": "35000"
+    },
+    "signal_path": "tb.dut.acc_q",
+    "value": {
+     "bits": "0001000100111011",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "a.e0c2.before",
+    "location": {
+     "end_line": 8,
+     "line": 8,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 2,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "45000"
+    },
+    "signal_path": "tb.dut.a",
+    "value": {
+     "bits": "00000101",
+     "width": 8
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "b.e0c2.before",
+    "location": {
+     "end_line": 9,
+     "line": 9,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 2,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "45000"
+    },
+    "signal_path": "tb.dut.b",
+    "value": {
+     "bits": "00000100",
+     "width": 8
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "next_acc.e0c1.before",
+    "location": {
+     "end_line": 25,
+     "line": 23,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 1,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "35000"
+    },
+    "signal_path": "tb.dut.next_acc",
+    "value": {
+     "bits": "0001000100111011",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "rst_n.e0c1.before",
+    "location": {
+     "end_line": 6,
+     "line": 6,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 1,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "35000"
+    },
+    "signal_path": "tb.dut.rst_n",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "in_valid.e0c1.before",
+    "location": {
+     "end_line": 7,
+     "line": 7,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 1,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "35000"
+    },
+    "signal_path": "tb.dut.in_valid",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "sum_cmp.e0c1.before",
+    "location": {
+     "end_line": 22,
+     "line": 22,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 1,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "35000"
+    },
+    "signal_path": "tb.dut.sum_cmp",
+    "value": {
+     "bits": "00001000100111011",
+     "width": 17
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "sum_wide.e0c1.before",
+    "location": {
+     "end_line": 21,
+     "line": 21,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 1,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "35000"
+    },
+    "signal_path": "tb.dut.sum_wide",
+    "value": {
+     "bits": "00001000100111011",
+     "width": 17
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "acc_q.e0c1.before",
+    "location": {
+     "end_line": 13,
+     "line": 13,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 1,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "35000"
+    },
+    "signal_path": "tb.dut.acc_q",
+    "value": {
+     "bits": "0001000111100110",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "prod.e0c1.before",
+    "location": {
+     "end_line": 20,
+     "line": 20,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 1,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "35000"
+    },
+    "signal_path": "tb.dut.prod",
+    "value": {
+     "bits": "1111111101010101",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "acc_q.e0c0.settled",
+    "location": {
+     "end_line": 35,
+     "line": 35,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 0,
+     "epoch": 0,
+     "phase": "settled",
+     "time_ps": "25000"
+    },
+    "signal_path": "tb.dut.acc_q",
+    "value": {
+     "bits": "0001000111100110",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "a.e0c1.before",
+    "location": {
+     "end_line": 8,
+     "line": 8,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 1,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "35000"
+    },
+    "signal_path": "tb.dut.a",
+    "value": {
+     "bits": "00010011",
+     "width": 8
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "b.e0c1.before",
+    "location": {
+     "end_line": 9,
+     "line": 9,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 1,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "35000"
+    },
+    "signal_path": "tb.dut.b",
+    "value": {
+     "bits": "11110111",
+     "width": 8
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "next_acc.e0c0.before",
+    "location": {
+     "end_line": 25,
+     "line": 23,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 0,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "25000"
+    },
+    "signal_path": "tb.dut.next_acc",
+    "value": {
+     "bits": "0001000111100110",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "rst_n.e0c0.before",
+    "location": {
+     "end_line": 6,
+     "line": 6,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 0,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "25000"
+    },
+    "signal_path": "tb.dut.rst_n",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "in_valid.e0c0.before",
+    "location": {
+     "end_line": 7,
+     "line": 7,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 0,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "25000"
+    },
+    "signal_path": "tb.dut.in_valid",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "sum_cmp.e0c0.before",
+    "location": {
+     "end_line": 22,
+     "line": 22,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 0,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "25000"
+    },
+    "signal_path": "tb.dut.sum_cmp",
+    "value": {
+     "bits": "00001000111100110",
+     "width": 17
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "sum_wide.e0c0.before",
+    "location": {
+     "end_line": 21,
+     "line": 21,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 0,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "25000"
+    },
+    "signal_path": "tb.dut.sum_wide",
+    "value": {
+     "bits": "00001000111100110",
+     "width": 17
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "acc_q.e0c0.before",
+    "location": {
+     "end_line": 13,
+     "line": 13,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 0,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "25000"
+    },
+    "signal_path": "tb.dut.acc_q",
+    "value": {
+     "bits": "0000000000000000",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "prod.e0c0.before",
+    "location": {
+     "end_line": 20,
+     "line": 20,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 0,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "25000"
+    },
+    "signal_path": "tb.dut.prod",
+    "value": {
+     "bits": "0001000111100110",
+     "width": 16
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "a.e0c0.before",
+    "location": {
+     "end_line": 8,
+     "line": 8,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 0,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "25000"
+    },
+    "signal_path": "tb.dut.a",
+    "value": {
+     "bits": "00111010",
+     "width": 8
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "b.e0c0.before",
+    "location": {
+     "end_line": 9,
+     "line": 9,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 0,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "25000"
+    },
+    "signal_path": "tb.dut.b",
+    "value": {
+     "bits": "01001111",
+     "width": 8
+    }
+   }
+  ],
+  "provenance": {
+   "case_id": "case_03_mac_overflow",
+   "kind": "analysis",
+   "note": "Backward dependency slice computed by src.causal from the RTL and the trace. Suspects are ranked candidates for investigation, not proof of a root cause."
+  },
+  "schema_version": 1,
+  "sources": [
+   {
+    "id": "src0",
+    "path": "rtl/mutant/mac.sv",
+    "sha256": "2a216b7da8a77717743701eab89b50e8ec53ec3ca3466cee6f8d3636493142d5"
+   }
+  ],
+  "status": "fail",
+  "suspects": [
+   {
+    "evidence_node_ids": [
+     "next_acc.e0c19.before",
+     "acc_q.e0c19.settled",
+     "acc_q.e0c20.before",
+     "out_data.e0c20.settled"
+    ],
+    "id": "s1",
+    "location": {
+     "end_line": 25,
+     "line": 23,
+     "source_id": "src0"
+    },
+    "node_id": "next_acc.e0c19.before",
+    "rank": 1,
+    "reason": "`next_acc = (sum_cmp > 17'sd32767) ? 16'sd32767 : (sum_cmp < -17'sd32768) ? -16'sd32768 : sum_wide[15:0]` drives tb.dut.next_acc to 16'b0111111111101010 just before the cycle 19 clock edge. It is 3 dependency hops and 2 storage boundaries from the failing observation."
+   },
+   {
+    "evidence_node_ids": [
+     "sum_cmp.e0c19.before",
+     "next_acc.e0c19.before",
+     "acc_q.e0c19.settled",
+     "acc_q.e0c20.before",
+     "out_data.e0c20.settled"
+    ],
+    "id": "s2",
+    "location": {
+     "end_line": 22,
+     "line": 22,
+     "source_id": "src0"
+    },
+    "node_id": "sum_cmp.e0c19.before",
+    "rank": 2,
+    "reason": "`sum_cmp = 17'($signed(sum_wide[15:0]))` drives tb.dut.sum_cmp to 17'b00111111111101010 just before the cycle 19 clock edge. It is 4 dependency hops and 2 storage boundaries from the failing observation."
+   },
+   {
+    "evidence_node_ids": [
+     "sum_wide.e0c19.before",
+     "next_acc.e0c19.before",
+     "acc_q.e0c19.settled",
+     "acc_q.e0c20.before",
+     "out_data.e0c20.settled"
+    ],
+    "id": "s3",
+    "location": {
+     "end_line": 21,
+     "line": 21,
+     "source_id": "src0"
+    },
+    "node_id": "sum_wide.e0c19.before",
+    "rank": 3,
+    "reason": "`sum_wide = 17'(acc_q) + 17'(prod)` drives tb.dut.sum_wide to 17'b10111111111101010 just before the cycle 19 clock edge. It is 4 dependency hops and 2 storage boundaries from the failing observation."
+   },
+   {
+    "evidence_node_ids": [
+     "prod.e0c19.before",
+     "sum_wide.e0c19.before",
+     "next_acc.e0c19.before",
+     "acc_q.e0c19.settled",
+     "acc_q.e0c20.before",
+     "out_data.e0c20.settled"
+    ],
+    "id": "s4",
+    "location": {
+     "end_line": 20,
+     "line": 20,
+     "source_id": "src0"
+    },
+    "node_id": "prod.e0c19.before",
+    "rank": 4,
+    "reason": "`prod = 16'(a * b)` drives tb.dut.prod to 16'b1111010100000000 just before the cycle 19 clock edge. It is 5 dependency hops and 2 storage boundaries from the failing observation."
+   },
+   {
+    "evidence_node_ids": [
+     "out_data.e0c20.settled"
+    ],
+    "id": "s5",
+    "location": {
+     "end_line": 38,
+     "line": 38,
+     "source_id": "src0"
+    },
+    "node_id": "out_data.e0c20.settled",
+    "rank": 5,
+    "reason": "`out_data <= acc_q` executed at the cycle 20 clock edge (225000 ps) and changed tb.dut.out_data from 16'b1000101011101010 to 16'b0111111111101010. This is the failing observation itself."
+   },
+   {
+    "evidence_node_ids": [
+     "acc_q.e0c19.settled",
+     "acc_q.e0c20.before",
+     "out_data.e0c20.settled"
+    ],
+    "id": "s6",
+    "location": {
+     "end_line": 35,
+     "line": 35,
+     "source_id": "src0"
+    },
+    "node_id": "acc_q.e0c19.settled",
+    "rank": 6,
+    "reason": "`acc_q <= next_acc` executed at the cycle 19 clock edge (215000 ps) and changed tb.dut.acc_q from 16'b1000101011101010 to 16'b0111111111101010. It is 2 dependency hops and 1 storage boundary from the failing observation."
+   },
+   {
+    "evidence_node_ids": [
+     "rst_n.e0c20.before",
+     "out_data.e0c20.settled"
+    ],
+    "id": "s7",
+    "location": {
+     "end_line": 6,
+     "line": 6,
+     "source_id": "src0"
+    },
+    "node_id": "rst_n.e0c20.before",
+    "rank": 7,
+    "reason": "tb.dut.rst_n is a module input, driven from outside the analyzed RTL; it is 1'b1 just before the cycle 20 clock edge. It is 1 dependency hop and 1 storage boundary from the failing observation."
+   },
+   {
+    "evidence_node_ids": [
+     "in_valid.e0c19.before",
+     "acc_q.e0c19.settled",
+     "acc_q.e0c20.before",
+     "out_data.e0c20.settled"
+    ],
+    "id": "s8",
+    "location": {
+     "end_line": 7,
+     "line": 7,
+     "source_id": "src0"
+    },
+    "node_id": "in_valid.e0c19.before",
+    "rank": 8,
+    "reason": "tb.dut.in_valid is a module input, driven from outside the analyzed RTL; it is 1'b1 just before the cycle 19 clock edge. It is 3 dependency hops and 2 storage boundaries from the failing observation."
+   },
+   {
+    "evidence_node_ids": [
+     "a.e0c19.before",
+     "prod.e0c19.before",
+     "sum_wide.e0c19.before",
+     "next_acc.e0c19.before",
+     "acc_q.e0c19.settled",
+     "acc_q.e0c20.before",
+     "out_data.e0c20.settled"
+    ],
+    "id": "s9",
+    "location": {
+     "end_line": 8,
+     "line": 8,
+     "source_id": "src0"
+    },
+    "node_id": "a.e0c19.before",
+    "rank": 9,
+    "reason": "tb.dut.a is a module input, driven from outside the analyzed RTL; it is 8'b10000000 just before the cycle 19 clock edge. It is 6 dependency hops and 2 storage boundaries from the failing observation."
+   },
+   {
+    "evidence_node_ids": [
+     "b.e0c19.before",
+     "prod.e0c19.before",
+     "sum_wide.e0c19.before",
+     "next_acc.e0c19.before",
+     "acc_q.e0c19.settled",
+     "acc_q.e0c20.before",
+     "out_data.e0c20.settled"
+    ],
+    "id": "s10",
+    "location": {
+     "end_line": 9,
+     "line": 9,
+     "source_id": "src0"
+    },
+    "node_id": "b.e0c19.before",
+    "rank": 10,
+    "reason": "tb.dut.b is a module input, driven from outside the analyzed RTL; it is 8'b00010110 just before the cycle 19 clock edge. It is 6 dependency hops and 2 storage boundaries from the failing observation."
+   }
+  ],
+  "truncated": false,
+  "waveform": null
+ },
+ "note": "Real Track B output from `waveroot analyze --json` (mutant variant), waveform window dropped.",
+ "schedule": "held_out_08",
+ "variant": "mutant"
+}
