@@ -1,0 +1,234 @@
+"""``waveroot cluster`` (src/app/cluster_cli.py): rendering, exit codes, markdown.
+
+Reports here are the hand-authored mock (tests/fixtures/cluster) and reports
+built from the cluster contract models in the tests. None is analysis output;
+building a report from an artifacts directory is Phase 3 Part 2's, and the
+command refuses it until that exists.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+from pathlib import Path
+
+import pytest
+
+from src.app import cli, cluster_cli
+from src.cluster.contracts import (
+    ClusterMember,
+    ClusterReport,
+    DriftStatus,
+    FailureArchetype,
+    FailureCluster,
+    MemberStatus,
+    NormalizedCone,
+    RootCauseSignature,
+    SignatureKind,
+)
+from src.contracts import Provenance, ProvenanceKind
+
+MOCK = Path(__file__).parents[1] / "fixtures" / "cluster" / "mock_cluster_report.json"
+
+
+def run(*argv: str) -> tuple[int, str, str]:
+    out, err = io.StringIO(), io.StringIO()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(cli.sys, "stdout", out)
+        patch.setattr(cli.sys, "stderr", err)
+        code = cli.main(["cluster", *argv])
+    return code, out.getvalue(), err.getvalue()
+
+
+def root_cause(i: int, runs: int = 1, drift: DriftStatus = DriftStatus.UNKNOWN, label: str = "") -> FailureCluster:
+    cone = NormalizedCone(
+        rtl_file="rtl/top.sv", line_start=i, line_end=i, module_name="top", signal_stem=f"dut.s{i}",
+        statement_text=f"assign s{i} = a;", statement_occurrence=0, archetype=FailureArchetype.UNKNOWN,
+    )
+    signature = RootCauseSignature.build(SignatureKind.ROOT_CAUSE, label or f"cause {i} (top.sv:{i})", cone=cone)
+    members = tuple(
+        ClusterMember(
+            test_name=f"test_{i:04d}_{j}", artifact_path=f"runs/{i:04d}/{j}", anchor_source=None, fail_time_ps=None,
+            status=MemberStatus.LOCALIZED, signature_id=signature.signature_id,
+            top_suspect_file="rtl/top.sv", top_suspect_line=i,
+        )
+        for j in range(runs)
+    )
+    return FailureCluster(
+        signature=signature, blast_radius=runs, affected_modules=("top",), drift_status=drift,
+        representative_member=members[0], representative_report_path=f"runs/{i:04d}/0/report.json", members=members,
+    )
+
+
+def report(clusters: list[FailureCluster], scanned: int) -> ClusterReport:
+    clusters = sorted(clusters, key=lambda c: (-c.blast_radius, c.signature.signature_id))
+    total = sum(c.blast_radius for c in clusters)
+    return ClusterReport(
+        schema_version=1, provenance=Provenance(kind=ProvenanceKind.ANALYSIS, note="built in a test"),
+        run_id="nightly", commit_sha=None, created_at_utc="2026-12-08T06:00:00Z", scanned_artifacts=scanned,
+        total_artifacts=total, localized_count=total, unlocalized_count=0, compile_error_count=0, timeout_count=0,
+        clusters=tuple(clusters),
+    )
+
+
+def saved(tmp_path: Path, value: ClusterReport, name: str = "report.json") -> Path:
+    path = tmp_path / name
+    path.write_text(value.model_dump_json())
+    return path
+
+
+# -- rendering the mock report ----------------------------------------------
+
+
+def test_mock_report_text() -> None:
+    code, out, err = run("--report", str(MOCK), "--color", "never")
+    assert code == 1 and not err  # §18.5.5: failing artifacts
+    assert "NOTE: fixture report — hand-authored, not analysis" in out
+    assert "12 failing run(s) of 40 scanned collapsed into 2 root cause(s); 2 run(s) not localized." in out
+    assert "1 new root cause(s) since the last comparable run." in out
+    lines = out.splitlines()
+    first = next(i for i, line in enumerate(lines) if "6d7b64f593559025" in line and "PERSISTENT" in line)
+    second = next(i for i, line in enumerate(lines) if "295e18c41382e6da" in line and "NEW" in line)
+    assert first < second  # ranked by blast radius
+    assert "tests/fixtures/mock_fifo_wrap.sv:37-38" in lines[first]
+    assert "merged    22fc53b24c6f625d (near-duplicate signatures, listed)" in out
+    assert "case_02_axi_skid/seed_2003 (merged)" in out
+    assert "... and 2 more (--json lists every member)" in out  # 7 members, 5 shown
+    assert "suggested assertion  (candidate, not validated)" in out
+    # Fallback buckets are apart from root causes, with each member's reason.
+    not_localized = out.index("Not localized")
+    assert out.index("timeout: 2 run(s)") > not_localized
+    assert "backward slice exceeded the 120 s per-trace limit" in out
+    assert "8b03862f9ac8bd66 MAC wide sum overflow (mac.sv:21)" in out
+    assert "\033[" not in out
+
+
+def test_colour_follows_the_flag_and_no_color(monkeypatch: pytest.MonkeyPatch) -> None:
+    code, out, _ = run("--report", str(MOCK), "--color", "always")
+    assert code == 1 and "\033[31m" in out  # NEW in red
+    monkeypatch.setenv("NO_COLOR", "1")
+    _, auto, _ = run("--report", str(MOCK))
+    assert "\033[" not in auto
+
+
+def test_json_is_the_validated_report(tmp_path: Path) -> None:
+    code, out, _ = run("--report", str(MOCK), "--json")
+    assert code == 1
+    assert ClusterReport.model_validate_json(out) == ClusterReport.model_validate_json(MOCK.read_text())
+
+
+def test_resolved_entry_without_its_signature_is_shown_by_id_and_label(tmp_path: Path) -> None:
+    """#93: the history store may keep no source text."""
+    data = json.loads(MOCK.read_text())
+    data["resolved"][0]["signature"] = None
+    path = tmp_path / "report.json"
+    path.write_text(json.dumps(data))
+    code, out, _ = run("--report", str(path), "--color", "never")
+    assert code == 1
+    assert "8b03862f9ac8bd66 MAC wide sum overflow (mac.sv:21) (root_cause; 4 run(s), last seen at a1b2c3d4e5f6)" in out
+    _ = run("--report", str(path), "--markdown", str(tmp_path / "c.md"))
+    assert "| `8b03862f9ac8bd66` | MAC wide sum overflow (mac.sv:21) | 4 |" in (tmp_path / "c.md").read_text()
+
+
+# -- exit codes (spec §18.5.5) ---------------------------------------------
+
+
+def test_scanned_and_none_failed_is_exit_0(tmp_path: Path) -> None:
+    code, out, _ = run("--report", str(saved(tmp_path, report([], scanned=240))), "--color", "never")
+    assert code == 0 and "0 of 240 scanned runs failed." in out
+
+
+def test_nothing_scanned_is_exit_2_not_a_pass(tmp_path: Path) -> None:
+    code, out, _ = run("--report", str(saved(tmp_path, report([], scanned=0))), "--color", "never")
+    assert code == 2
+    assert "No artifacts were found, so nothing is known about this regression." in out
+
+
+def test_unusable_inputs_are_exit_2(tmp_path: Path) -> None:
+    code, out, err = run("--report", str(tmp_path / "missing.json"))
+    assert code == 2 and not out and "cannot read" in err
+    bad = tmp_path / "bad.json"
+    bad.write_text(json.dumps({**json.loads(MOCK.read_text()), "total_artifacts": 11}))
+    code, _, err = run("--report", str(bad))
+    assert code == 2 and "not a valid cluster report" in err
+    code, _, err = run()
+    assert code == 2 and "exactly one of ARTIFACTS or --report" in err
+    code, _, err = run("--report", str(MOCK), "--top", "tb", "--workers", "4")
+    assert code == 2 and "--top, --workers apply only when clustering ARTIFACTS" in err
+
+
+def test_artifacts_directory_needs_part_2(tmp_path: Path) -> None:
+    code, out, err = run(str(tmp_path), "--color", "never")
+    assert code == 2 and not out
+    assert "needs Phase 3 Part 2's batch runner" in err and "--report" in err
+    code, _, err = run(str(tmp_path / "nowhere"))
+    assert code == 2 and "does not exist" in err
+
+
+def test_artifacts_directory_uses_part_2s_seam(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict[str, object] = {}
+    built = report([root_cause(3, runs=2)], scanned=5)
+
+    def builder(artifacts: Path, options: cluster_cli.BuildOptions) -> ClusterReport:
+        seen.update(artifacts=artifacts, options=options)
+        return built
+
+    monkeypatch.setattr(cluster_cli, "report_builder", lambda: builder)
+    code, out, _ = run(str(tmp_path), "--rtl", "rtl", "--top", "tb", "--workers", "4", "--db", "h.db",
+                       "--commit-sha", "abc1234", "--branch", "main", "--json")
+    assert code == 1 and ClusterReport.model_validate_json(out) == built
+    assert seen["artifacts"] == tmp_path
+    assert seen["options"] == cluster_cli.BuildOptions(
+        (Path("rtl"),), "tb", 4, Path("h.db"), "abc1234", "main")
+    code, _, err = run(str(tmp_path), "--workers", "0")
+    assert code == 2 and "--workers must be at least 1" in err
+
+
+def test_a_broken_part_2_module_is_not_hidden(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(name: str) -> object:
+        raise ModuleNotFoundError("No module named 'pyslang_extra'", name="pyslang_extra")
+
+    monkeypatch.setattr(cluster_cli.importlib, "import_module", broken)
+    with pytest.raises(ModuleNotFoundError):
+        cluster_cli.report_builder()
+
+
+# -- markdown --------------------------------------------------------------
+
+
+def test_markdown_of_the_mock_report(tmp_path: Path) -> None:
+    out_md = tmp_path / "comment.md"
+    code, _, _ = run("--report", str(MOCK), "--markdown", str(out_md), "--json")
+    assert code == 1
+    text = out_md.read_text()
+    assert "> **Fixture report:** hand-authored, not analysis." in text
+    assert "| 1 | `6d7b64f593559025` | PERSISTENT | 7 | `tests/fixtures/mock_fifo_wrap.sv:37-38` |" in text
+    assert "| timeout | 2 | Analysis timed out |" in text
+    assert "Suggested assertions are candidates, not validated." in text
+    assert "http" not in text
+
+
+def test_markdown_stays_under_the_limit_and_says_what_it_dropped() -> None:
+    long_label = "x" * 300
+    big = report([root_cause(i, runs=1, drift=DriftStatus.NEW, label=f"{long_label} {i}") for i in range(1, 121)],
+                 scanned=500)
+    text = cluster_cli.render_markdown(big)
+    assert len(text.encode("utf-8")) <= cluster_cli.MARKDOWN_LIMIT
+    shown = text.count("| NEW |")
+    assert 0 < shown < 120
+    assert f"_{120 - shown} more root cause(s) not shown; see the full report._" in text
+    assert "120 failing run(s) of 500 scanned collapsed into 120 root cause(s)." in text
+
+
+def test_markdown_cells_cannot_break_the_table_or_link_out() -> None:
+    hostile = report([root_cause(1, label="a | b\nc https://example.com/x")], scanned=1)
+    text = cluster_cli.render_markdown(hostile)
+    row = next(line for line in text.splitlines() if line.startswith("| 1 |"))
+    assert row.count(" | ") == 6  # seven columns, the label's pipe escaped
+    assert "a \\| b c https:&#47;&#47;example.com/x" in row
+    assert "https://" not in text
+
+
+def test_markdown_write_failure_is_exit_2(tmp_path: Path) -> None:
+    code, _, err = run("--report", str(MOCK), "--markdown", str(tmp_path / "no" / "such" / "dir.md"))
+    assert code == 2 and "cannot write" in err
