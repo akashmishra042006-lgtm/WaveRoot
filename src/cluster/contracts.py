@@ -197,10 +197,12 @@ class NormalizedCone(ContractModel):
 
     ``rtl_file``/``line_start``/``line_end`` are the top suspect's source span,
     relative to the analysis source root (spec decision 13). ``signal_stem`` is
-    the anchored signal's path with the testbench/simulator root removed
-    (``TOP.``, ``tb.``, ``tb_top.``, an unnamed root); ``module_name`` is the
-    defining module of the top suspect. ``active_predicates`` are the source
-    lines of the active branch conditions on the path to the top suspect.
+    the top suspect's signal path (the signal its node drives, not the
+    observed failing signal, which varies by seed) with the testbench or
+    simulator root removed (``TOP.``, ``tb.``, ``tb_top.``, an unnamed root).
+    ``module_name`` is the defining module of the top suspect.
+    ``active_predicates`` are the source lines of the ``if``/``case``/generate
+    conditions that enclose the top suspect, which held for it to execute.
     """
 
     rtl_file: RelPath

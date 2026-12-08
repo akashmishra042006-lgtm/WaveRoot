@@ -929,10 +929,13 @@ signature); it is not analysis output.
    joins only a signature of its own status's kind. Fallback buckets never mix
    with RTL root causes.
 2. A `root_cause` signature carries a `NormalizedCone`: the top suspect's
-   `rtl_file` and line span, its defining `module_name`, the anchored signal's
-   `signal_stem` with the testbench or simulator root removed, the sorted
-   `active_predicates` (source lines of the active branch conditions on the
-   path to the top suspect), and a `FailureArchetype`. A fallback bucket carries
+   `rtl_file` and line span, its defining `module_name`, the `signal_stem`
+   of the top suspect's signal (the signal its node drives) with the
+   testbench or simulator root removed, the sorted `active_predicates` (source
+   lines of the `if`/`case`/generate conditions enclosing the top suspect), and
+   a `FailureArchetype`. The observed failing signal is deliberately not part
+   of the cone, because different seeds of one bug can fail on different
+   observed signals. A fallback bucket carries
    no cone and may carry a `fallback_key` (for example a diagnostic code) that
    splits it deterministically.
 3. **Identity rule.** `signature_id` is the first 16 lowercase hex digits of
