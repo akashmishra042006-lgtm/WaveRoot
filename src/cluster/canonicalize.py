@@ -11,7 +11,8 @@ RTL source text, never from one run's times, cycles, node ids or data values:
 * ``statement_text``/``statement_occurrence``: the suspect span's normalized
   source and its occurrence index (the hashed stand-ins for line numbers,
   spec §18.2.3);
-* ``signal_stem``: the suspect node's signal with the testbench root removed;
+* ``signal_stem``: the suspect node's signal relative to the declared DUT
+  trace scope (or, explicitly, with named testbench roots removed);
 * ``archetype``: a fixed rule over the suspect statement's text and signal name
   (:func:`classify_archetype`).
 
@@ -53,6 +54,7 @@ __all__ = [
     "canonicalize",
     "classify_archetype",
     "normalize_rtl_path",
+    "relative_to_scope",
     "strip_testbench_root",
     "suspect_profile",
     "top_suspect",
@@ -131,14 +133,34 @@ def normalize_rtl_path(raw: str, source_root: str | None = None) -> str:
     return "/".join(parts)
 
 
+def relative_to_scope(signal_path: str, trace_scope: str) -> str:
+    """``signal_path`` relative to the declared DUT ``trace_scope``:
+    ``tb.dut.wptr`` under ``tb.dut`` -> ``wptr``.
+
+    The scope is what the analysis declared (``analyze``: the recorded trace
+    prefix plus the manifest's top and DUT instance; ``explain``:
+    ``--trace-scope``), never inferred from names (spec §17.2). A signal outside
+    it is refused (``SIGNAL_OUTSIDE_SCOPE``).
+    """
+    prefix = trace_scope + "."
+    if not signal_path.startswith(prefix) or len(signal_path) == len(prefix):
+        raise CanonicalizationError(
+            "SIGNAL_OUTSIDE_SCOPE", f"{signal_path!r} is not inside the declared trace scope {trace_scope!r}"
+        )
+    return signal_path[len(prefix):]
+
+
 def strip_testbench_root(
     signal_path: str, roots: Sequence[str] = DEFAULT_TESTBENCH_ROOTS, *, unnamed_root: str | None = None
 ) -> str:
-    """Remove leading testbench/simulator scopes: ``TOP.tb.dut.x`` -> ``dut.x``.
+    """Explicit fallback when no trace scope is declared: remove leading
+    components named in ``roots`` (and ``unnamed_root``): ``TOP.tb.dut.x`` ->
+    ``dut.x``.
 
-    Only *leading* components are removed, and never the last one, so
-    ``TOP.picorv32_axi.x`` (Verilator 5.020) and ``picorv32_axi.x`` (5.054)
-    agree.
+    Name matching can be wrong (a design instance named ``tb`` loses a level; a
+    testbench top named ``top`` keeps one), so callers pass ``roots`` on
+    purpose; ``sign_report`` strips nothing by name unless asked. Only leading
+    components are removed, and never the last one.
     """
     strip = set(roots) | ({unnamed_root} if unnamed_root else set())
     parts = signal_path.split(".")
@@ -348,9 +370,13 @@ def canonicalize(
     report: CausalReport,
     sources: SourceIndex,
     *,
-    testbench_roots: Iterable[str] = DEFAULT_TESTBENCH_ROOTS,
+    trace_scope: str | None = None,
+    testbench_roots: Iterable[str] = (),
     unnamed_root: str | None = None,
 ) -> NormalizedCone:
+    """``signal_stem`` is relative to ``trace_scope`` when one is declared;
+    otherwise only ``unnamed_root`` and the explicitly passed
+    ``testbench_roots`` are stripped."""
     suspect = top_suspect(report)
     location = suspect.location
     assert location is not None  # checked by top_suspect
@@ -358,7 +384,10 @@ def canonicalize(
     rtl_file = normalize_rtl_path(source.path)
     facts = sources.facts(source.path, source.sha256, location.line, location.end_line)
     node = next(n for n in report.nodes if n.id == suspect.node_id)  # contract-checked
-    stem = strip_testbench_root(node.signal_path, tuple(testbench_roots), unnamed_root=unnamed_root)
+    if trace_scope is not None:
+        stem = relative_to_scope(node.signal_path, trace_scope)
+    else:
+        stem = strip_testbench_root(node.signal_path, tuple(testbench_roots), unnamed_root=unnamed_root)
     archetype = classify_archetype(stem.rsplit(".", 1)[-1], facts.statement_text, is_condition=facts.is_condition)
     return NormalizedCone(
         rtl_file=rtl_file,

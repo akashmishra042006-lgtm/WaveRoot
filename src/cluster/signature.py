@@ -29,7 +29,6 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from src.cluster.canonicalize import (
-    DEFAULT_TESTBENCH_ROOTS,
     CanonicalizationError,
     SourceIndex,
     canonicalize,
@@ -109,7 +108,8 @@ def sign_report(
     report_path: str,
     sources: SourceIndex,
     artifacts_root: str | None = None,
-    testbench_roots: Iterable[str] = DEFAULT_TESTBENCH_ROOTS,
+    trace_scope: str | None = None,
+    testbench_roots: Iterable[str] = (),
     unnamed_root: str | None = None,
     localize_truncated: bool = False,
 ) -> SignedArtifact:
@@ -117,6 +117,11 @@ def sign_report(
 
     ``artifact_path`` and ``report_path`` may be absolute (any OS spelling) when
     ``artifacts_root`` is given; they are stored relative to it.
+
+    Pass the analysis's declared ``trace_scope`` (the DUT instance's trace
+    path) so the signal stem is DUT-relative. Without it, only
+    ``unnamed_root`` and explicitly passed ``testbench_roots`` (for example
+    ``DEFAULT_TESTBENCH_ROOTS``) are stripped.
     """
     if report.status is AnalysisStatus.PASS:
         raise ValueError("a passing report is not a cluster member")
@@ -148,7 +153,9 @@ def sign_report(
             member(MemberStatus.UNLOCALIZED, sig, detail=detail), sig, report_rel, truncated=True
         )
     try:
-        cone = canonicalize(report, sources, testbench_roots=testbench_roots, unnamed_root=unnamed_root)
+        cone = canonicalize(
+            report, sources, trace_scope=trace_scope, testbench_roots=testbench_roots, unnamed_root=unnamed_root
+        )
     except CanonicalizationError as error:
         if error.code == "NOT_LOCALIZED":
             key = _fallback_key(report)

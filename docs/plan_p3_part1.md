@@ -12,7 +12,11 @@ and owns `src/cluster/canonicalize.py`, `signature.py`, `grouper.py` and
   - module name and enclosing `if`/`case`/generate predicate lines come from a
     syntax-only pyslang parse;
   - the source must still match the report's SHA-256;
-  - `signal_stem` strips the testbench/simulator root;
+  - `signal_stem` is relative to the analysis's **declared** trace scope
+    (`analyze`: recorded prefix + manifest top + DUT instance, e.g. `tb.dut`).
+    Stripping `TOP`/`tb`/`tb_top` by name happens only when a caller passes
+    `testbench_roots` explicitly, because name matching can drop a design
+    instance named `tb` or keep a testbench top named `top` (Akash, #91);
   - the archetype comes from a fixed rule;
   - `normalize_rtl_path` folds Windows, WSL and POSIX spellings.
 - **`signature.py`**: `sign_report` and `sign_without_report`, the
@@ -35,6 +39,13 @@ and owns `src/cluster/canonicalize.py`, `signature.py`, `grouper.py` and
 benchmarks (on macOS, Verilator 5.054 / Icarus 13.0). **41 failing schedules →
 5 clusters by default, with no false merges.** The FIFO bug splits in two,
 and the opt-in same-driver rule gives exactly 4 (one per bug).
+
+**This is a development-set result, not an independent one.** The 41
+schedules include the held-out profiles 01–08, and the grouping rules (the
+truncation policy, keeping same-driver opt-in, the Jaccard threshold) were
+chosen while looking at them. Part 3's `benchmarks/regression_suite` grades
+clustering on freshly generated seeds, not these schedules, so that it stays
+an independent check (Akash, #91).
 
 | Bug | Failing schedules | Exact ids | Top suspect(s) | Archetype |
 | --- | --- | --- | --- | --- |

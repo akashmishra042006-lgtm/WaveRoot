@@ -19,11 +19,13 @@ from typing import Any
 import pytest
 
 from src.cluster.canonicalize import (
+    DEFAULT_TESTBENCH_ROOTS,
     CanonicalizationError,
     SourceIndex,
     canonicalize,
     classify_archetype,
     normalize_rtl_path,
+    relative_to_scope,
     strip_testbench_root,
 )
 from src.cluster.contracts import (
@@ -46,6 +48,11 @@ def real(name: str) -> tuple[CausalReport, Path]:
     return CausalReport.model_validate(data["causal"]), REPO / "benchmarks" / data["case_id"]
 
 
+# The scope `waveroot analyze` declared for every V1 report: trace_scope_prefix ""
+# plus the manifests' top "tb" and DUT instance "dut" (src/app/adapters.py).
+V1_SCOPE = "tb.dut"
+
+
 def sign(name: str, *, test: str | None = None, sources: SourceIndex | None = None) -> SignedArtifact:
     report, root = real(name)
     return sign_report(
@@ -55,6 +62,7 @@ def sign(name: str, *, test: str | None = None, sources: SourceIndex | None = No
         anchor_source=AnchorSource.GOLDEN_DIFF,
         report_path=f"runs/{name}/report.json",
         sources=sources or SourceIndex(root),
+        trace_scope=V1_SCOPE,
     )
 
 
@@ -105,6 +113,28 @@ def test_paths_outside_the_root_are_refused(raw: str, root: str | None, code: st
     with pytest.raises(CanonicalizationError) as error:
         normalize_rtl_path(raw, root)
     assert error.value.code == code
+
+
+def test_stem_is_relative_to_the_declared_trace_scope() -> None:
+    """Akash on #91: the declared scope decides, not instance names. A design
+    instance named ``tb`` keeps its level; a testbench top named ``top`` loses it."""
+    assert relative_to_scope("top.u_core.tb.q", "top.u_core") == "tb.q"
+    assert relative_to_scope("TOP.tb.dut.full", "TOP.tb.dut") == "full"
+    for outside in ("tb.other.q", "tb.dutx.q", "tb.dut"):
+        with pytest.raises(CanonicalizationError) as err:
+            relative_to_scope(outside, "tb.dut")
+        assert err.value.code == "SIGNAL_OUTSIDE_SCOPE"
+
+
+def test_name_stripping_happens_only_when_asked() -> None:
+    report, root = real("case_01_fifo_wrap__directed")
+    def stem(**scope: object) -> str | None:
+        a = sign_report(report, test_name="t", artifact_path="a", anchor_source=None, report_path="a/r.json",
+                        sources=SourceIndex(root), **scope)  # type: ignore[arg-type]
+        return a.signature.normalized_cone.signal_stem if a.signature.normalized_cone else None
+
+    assert [stem(), stem(testbench_roots=DEFAULT_TESTBENCH_ROOTS), stem(trace_scope=V1_SCOPE)] == [
+        "tb.dut.wptr", "dut.wptr", "wptr"]
 
 
 def test_testbench_roots_are_stripped_only_at_the_front() -> None:
@@ -200,9 +230,9 @@ def test_archetype_rule(leaf: str, text: str, cond: bool, want: FailureArchetype
 
 def test_real_fifo_cone() -> None:
     report, root = real("case_01_fifo_wrap__directed")
-    cone = canonicalize(report, SourceIndex(root))
+    cone = canonicalize(report, SourceIndex(root), trace_scope=V1_SCOPE)
     assert (cone.rtl_file, cone.line_start, cone.module_name, cone.signal_stem) == (
-        "rtl/mutant/fifo.sv", 38, "fifo", "dut.wptr",
+        "rtl/mutant/fifo.sv", 38, "fifo", "wptr",
     )
     assert [p.line for p in cone.active_predicates] == [31, 35, 37]
     assert cone.archetype is FailureArchetype.COUNTER_OR_PTR_WRAP
@@ -251,7 +281,7 @@ def test_an_unrelated_line_shift_keeps_every_signature() -> None:
     for f in pairs:
         after = CausalReport.model_validate(json.loads(f.read_text())["causal"])
         moved = sign_report(after, test_name="t", artifact_path="a", anchor_source=None, report_path="a/r.json",
-                            sources=SourceIndex(shifted_root))
+                            sources=SourceIndex(shifted_root), trace_scope=V1_SCOPE)
         before = sign(f.stem)
         assert moved.member.top_suspect_line == (before.member.top_suspect_line or 0) + 1
         assert moved.member.signature_id == before.member.signature_id, f.stem
@@ -266,7 +296,7 @@ def test_two_bugs_in_one_file_at_different_lines_never_collide() -> None:
         top["location"] = {**top["location"], "line": target_line, "end_line": target_line}
         ids.add(sign_report(
             CausalReport.model_validate(data), test_name="t", artifact_path="a", anchor_source=None,
-            report_path="a/r.json", sources=SourceIndex(root),
+            report_path="a/r.json", sources=SourceIndex(root), trace_scope=V1_SCOPE,
         ).member.signature_id)
     assert len(ids) == 4
 
@@ -285,7 +315,7 @@ def test_unlocalized_and_changed_sources_go_to_fallback_buckets(tmp_path: Path) 
     data.update(nodes=[], edges=[], suspects=[], assertions=[], anchor_node_id=None, truncated=False,
                 diagnostics=[{"code": "SLICE_LIMIT", "message": "x"}, {"code": "A_FIRST", "message": "y"}])
     b = sign_report(CausalReport.model_validate(data), test_name="t", artifact_path="a", anchor_source=None,
-                    report_path="a/r.json", sources=SourceIndex(root))
+                    report_path="a/r.json", sources=SourceIndex(root), trace_scope=V1_SCOPE)
     assert (b.member.status, b.signature.fallback_key) == (MemberStatus.UNLOCALIZED, "fail:A_FIRST")
 
 
@@ -308,6 +338,7 @@ def pico(bug: str, tmp_path: Path, *, top_prefix: str = "", localize_truncated: 
     return sign_report(
         CausalReport.model_validate(data), test_name=bug, artifact_path=bug, report_path=f"{bug}/r.json",
         anchor_source=AnchorSource.COCOTB_HOOK, sources=SourceIndex(rtl.parent),
+        trace_scope=f"{top_prefix}picorv32_axi",  # the harness's declared scope (run.py)
         localize_truncated=localize_truncated,
     )
 
@@ -342,7 +373,7 @@ def test_truncation_policy_on_a_v1_report() -> None:
     data.update(truncated=True, diagnostics=[{"code": "SLICE_DEPTH_LIMIT", "message": "depth"}])
     truncated = CausalReport.model_validate(data)
     kwargs: dict[str, Any] = dict(test_name="t", artifact_path="a", anchor_source=None, report_path="a/r.json",
-                                  sources=SourceIndex(root))
+                                  sources=SourceIndex(root), trace_scope=V1_SCOPE)
     assert sign_report(truncated, **kwargs).member.status is MemberStatus.UNLOCALIZED
     kept = sign_report(truncated, localize_truncated=True, **kwargs)
     assert kept.member.signature_id == sign("case_01_fifo_wrap__directed").member.signature_id
@@ -441,7 +472,7 @@ def test_two_bugs_in_one_register_characterization() -> None:
     for f in sorted((TWO_BUG / "reports").glob("*.json")):
         report = CausalReport.model_validate(json.loads(f.read_text())["causal"])
         a = sign_report(report, test_name="B", artifact_path=f"B/{f.stem}", report_path=f"B/{f.stem}/r.json",
-                        anchor_source=None, sources=SourceIndex(TWO_BUG))
+                        anchor_source=None, sources=SourceIndex(TWO_BUG), trace_scope=V1_SCOPE)
         assert a.member.status is MemberStatus.LOCALIZED
         signed.append(a)
         truth[a.member.key()] = "B"
@@ -538,7 +569,7 @@ def test_live_analyze_runs_cluster_without_mixing_bugs(tmp_path: Path) -> None:
             report = CausalReport.model_validate(json.loads(proc.stdout)["causal"])
             a = sign_report(report, test_name=case, artifact_path=f"{case}/{schedule}",
                             report_path=f"{case}/{schedule}/report.json", anchor_source=AnchorSource.GOLDEN_DIFF,
-                            sources=SourceIndex(REPO / "benchmarks" / case))
+                            sources=SourceIndex(REPO / "benchmarks" / case), trace_scope=V1_SCOPE)
             assert a.member.status is MemberStatus.LOCALIZED, (case, schedule, a.member.detail)
             signed.append(a)
     per_case = clusters_by_case(group(signed))
