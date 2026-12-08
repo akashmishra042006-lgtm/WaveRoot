@@ -23,7 +23,9 @@ from src.cluster.contracts import (
     NormalizedCone,
     RootCauseSignature,
     SignatureKind,
-    SourceLine,
+    ActivePredicate,
+    normalize_source_text,
+    statement_occurrence,
     canonical_json,
     compute_signature_id,
     kind_for_status,
@@ -45,8 +47,10 @@ def cone(**overrides: Any) -> NormalizedCone:
         line_start=37,
         line_end=38,
         module_name="fifo",
-        signal_stem="dut.out_data",
-        active_predicates=(SourceLine(rtl_file="rtl/fifo.sv", line=35),),
+        signal_stem="dut.wptr",
+        statement_text="wptr <= {wptr[2], 2'b00};",
+        statement_occurrence=0,
+        active_predicates=(ActivePredicate(line=35, text="push"),),
         archetype=FailureArchetype.COUNTER_OR_PTR_WRAP,
     )
     fields.update(overrides)
@@ -100,11 +104,11 @@ def test_signature_hash_is_pinned() -> None:
     c = cone()
     assert canonical_json(signature_identity(SignatureKind.ROOT_CAUSE, c, None)) == (
         '{"cluster_schema_version":1,"fallback_key":null,"kind":"root_cause",'
-        '"normalized_cone":{"active_predicates":[{"line":35,"rtl_file":"rtl/fifo.sv"}],'
-        '"archetype":"counter_or_ptr_wrap","line_end":38,"line_start":37,'
-        '"module_name":"fifo","rtl_file":"rtl/fifo.sv","signal_stem":"dut.out_data"}}'
+        '"normalized_cone":{"archetype":"counter_or_ptr_wrap","module_name":"fifo",'
+        '"predicate_texts":["push"],"rtl_file":"rtl/fifo.sv","signal_stem":"dut.wptr",'
+        '"statement_occurrence":0,"statement_text":"wptr <= {wptr[2], 2\'b00};"}}'
     )
-    assert compute_signature_id(SignatureKind.ROOT_CAUSE, c) == "6548aad17f90a35c"
+    assert compute_signature_id(SignatureKind.ROOT_CAUSE, c) == "56103a1d905690c3"
     assert compute_signature_id(SignatureKind.TIMEOUT, None) == "7beb139604852ae8"
 
 
@@ -117,19 +121,40 @@ def test_label_is_not_part_of_the_identity() -> None:
 @pytest.mark.parametrize(
     "change",
     [
-        {"line_start": 36},
-        {"line_end": 39},
         {"rtl_file": "rtl/fifo2.sv"},
         {"module_name": "fifo2"},
         {"signal_stem": "dut.full"},
+        {"statement_text": "wptr <= {~wptr[2], 2'b00};"},
+        {"statement_occurrence": 1},
         {"active_predicates": ()},
+        {"active_predicates": (ActivePredicate(line=35, text="pop"),)},
         {"archetype": FailureArchetype.UNKNOWN},
     ],
 )
-def test_every_cone_field_is_part_of_the_identity(change: dict[str, Any]) -> None:
+def test_every_hashed_cone_field_is_part_of_the_identity(change: dict[str, Any]) -> None:
     assert compute_signature_id(SignatureKind.ROOT_CAUSE, cone(**change)) != compute_signature_id(
         SignatureKind.ROOT_CAUSE, cone()
     )
+
+
+def test_line_numbers_are_not_part_of_the_identity() -> None:
+    """An unrelated edit above the bug moves every line; the id must not change."""
+    moved = cone(line_start=52, line_end=53, active_predicates=(ActivePredicate(line=50, text="push"),))
+    assert compute_signature_id(SignatureKind.ROOT_CAUSE, moved) == compute_signature_id(
+        SignatureKind.ROOT_CAUSE, cone()
+    )
+
+
+def test_source_text_normalization_and_occurrence() -> None:
+    assert normalize_source_text("  a  <=\n\tb; // note\n /* x\n y */ ") == "a <= b;"
+    with pytest.raises(ValidationError, match="normalized"):
+        cone(statement_text="wptr  <= 0;")
+    with pytest.raises(ValidationError, match="normalized"):
+        ActivePredicate(line=1, text="")
+    text = "q <= 0;\nx_q <= 0;\n// q <= 0;\nq <= 0;\nq <= 0;\n"
+    assert statement_occurrence(text, 1, "q <= 0;") == 0
+    assert statement_occurrence(text, 4, "q <= 0;") == 1  # not x_q (token boundary), not the comment
+    assert statement_occurrence(text, 5, "q <= 0;") == 2
 
 
 def test_fallback_buckets_differ_by_kind_and_key() -> None:
@@ -165,12 +190,10 @@ def test_root_cause_needs_a_cone_and_fallbacks_forbid_one() -> None:
 def test_os_specific_paths_cannot_reach_a_hash(path: str) -> None:
     with pytest.raises(ValidationError, match="relative POSIX"):
         cone(rtl_file=path)
-    with pytest.raises(ValidationError, match="relative POSIX"):
-        SourceLine(rtl_file=path, line=1)
 
 
 def test_cone_rejects_unsorted_predicates_and_inverted_spans() -> None:
-    lines = (SourceLine(rtl_file="rtl/fifo.sv", line=35), SourceLine(rtl_file="rtl/fifo.sv", line=31))
+    lines = (ActivePredicate(line=35, text="push"), ActivePredicate(line=31, text="!rst_n"))
     with pytest.raises(ValidationError, match="sorted and unique"):
         cone(active_predicates=lines)
     with pytest.raises(ValidationError, match="sorted and unique"):

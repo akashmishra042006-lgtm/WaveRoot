@@ -933,33 +933,51 @@ signature); it is not analysis output.
    non-localized status (`unlocalized`, `compile_error`, `timeout`). A member
    joins only a signature of its own status's kind. Fallback buckets never mix
    with RTL root causes.
-2. A `root_cause` signature carries a `NormalizedCone`: the top suspect's
-   `rtl_file` and line span, its defining `module_name`, the `signal_stem`
-   of the top suspect's signal (the signal its node drives) with the
-   testbench or simulator root removed, the sorted `active_predicates` (source
-   lines of the `if`/`case`/generate conditions enclosing the top suspect), and
-   a `FailureArchetype`. The observed failing signal is deliberately not part
-   of the cone, because different seeds of one bug can fail on different
-   observed signals. A fallback bucket carries
-   no cone and may carry a `fallback_key` (for example a diagnostic code) that
-   splits it deterministically.
+2. A `root_cause` signature carries a `NormalizedCone`:
+   - the top suspect's `rtl_file` and line span (`line_start`, `line_end`);
+   - `statement_text`: the span's source, normalized by
+     `normalize_source_text` (comments removed, whitespace runs collapsed,
+     trimmed);
+   - `statement_occurrence`: how many times that text already occurs, at a
+     token boundary, in the normalized file text before `line_start`;
+   - its defining `module_name`;
+   - the `signal_stem` of the top suspect's signal (the signal its node
+     drives), with the testbench or simulator root removed;
+   - the `active_predicates`: the `if`/`case`/generate conditions enclosing
+     the top suspect in the same file, each with its `line` and normalized
+     condition `text`, ordered by line;
+   - a `FailureArchetype`.
+
+   The observed failing signal is deliberately not part of the cone, because
+   different seeds of one bug can fail on different observed signals. A
+   fallback bucket carries no cone and may carry a `fallback_key` (for example
+   a diagnostic code) that splits it deterministically.
 3. **Identity rule.** `signature_id` is the first 16 lowercase hex digits of
    SHA-256 over the ASCII canonical JSON (sorted keys, separators `,` and `:`,
    no whitespace, `ensure_ascii`) of
-   `{cluster_schema_version, kind, normalized_cone, fallback_key}`, with the
-   cone in its JSON form. Nothing else enters the hash: no timestamps, data
-   values, seeds, test names, absolute paths or `human_label`. Validation
-   recomputes the digest and rejects a mismatch. Any change to this rule or
-   to the cone's fields changes every stored id, so it needs a new cluster
-   schema version.
+   `{cluster_schema_version, kind, normalized_cone, fallback_key}`. The cone
+   enters as `NormalizedCone.identity()`: `rtl_file`, `module_name`,
+   `signal_stem`, `statement_text`, `statement_occurrence`, the predicate
+   **texts** in line order, and `archetype`. **Line numbers are not hashed.**
+   They stay in the cone for display and for the member check in §18.3. On
+   the case_01 FIFO, one comment line inserted above the bug kept 0 of 9
+   line-based ids and 9 of 9 text-based ids (Part 1, P1-T2), so drift does not
+   report an untouched bug as resolved plus new. Editing the buggy statement
+   or an enclosing condition changes the id, by design. Nothing else enters
+   the hash: no timestamps, data values, seeds, test names, absolute paths or
+   `human_label`. Validation recomputes the digest and rejects a mismatch. Any
+   change to this rule or to the hashed fields changes every stored id, so it
+   needs a new cluster schema version.
 4. **Portability.** Every path in these models is a normalized relative POSIX
    path (no leading `/`, `\`, `:`, empty, `.` or `..` component). Paths are
    relative to the analysis source root (decision 13). Producers normalize OS
    spellings before building a cone; the contract rejects what is left, so a
    Windows or absolute spelling cannot silently produce a second id.
 5. The archetype is part of the identity, so producers derive it only from
-   seed-invariant facts (RTL structure and the failure kind). When that is not
-   possible they use `unknown` rather than let one seed's values split a bug.
+   the RTL structure of the top suspect, never from run observations. Even
+   the failure kind varies by seed for one bug: case_04 is `unknown_value` on
+   10 schedules and `value_mismatch` on 1 (P1-T4). When the structure does not
+   decide it, producers use `unknown` rather than let one seed split a bug.
    The playbook's `top-5 suspect` similarity is **not** part of the identity;
    it is only used for §18.3 merges.
 
