@@ -23,6 +23,7 @@ from src.contracts import (
     RawFailureEvent,
     UnsupportedPrecisionError,
 )
+from src.private_output import protect_state_dir
 
 _CAPTURE_STARTED_NS = time.time_ns()
 
@@ -227,6 +228,7 @@ def find_waveform(
 
 
 def write_event(event: FailureEvidence, directory: Path) -> Path:
+    protect_state_dir(directory)
     directory.mkdir(parents=True, exist_ok=True)
     test_name = raw_failure(event).test_name
     safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", test_name).strip(".")[:80] or "test"

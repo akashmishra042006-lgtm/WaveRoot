@@ -377,6 +377,14 @@ def test_cancel_during_comparison_stops_before_any_verdict(tmp_path: Path) -> No
     assert SlowComparison.calls == 1  # the second mode was never compared
 
 
+def test_saved_record_is_readable_only_by_the_user(tmp_path: Path) -> None:
+    import os
+    import stat
+
+    path = saved_record(tmp_path)
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+
+
 def test_saved_record_rejects_an_unknown_adapter_kind(tmp_path: Path) -> None:
     runner = StubRunner(tmp_path, RunStatus.TOOL_MISSING)
     outcome = service(runner).analyze(FIFO_MANIFEST, variant="correct", schedule="directed")
