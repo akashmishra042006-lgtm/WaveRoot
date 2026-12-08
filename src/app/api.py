@@ -29,6 +29,11 @@ stop other web pages and other hosts.
   (``serve --dev`` adds the Vite dev/preview origins).
 * Responses are never cached, and errors never carry tracebacks or server
   paths.
+* Cluster reports (Phase 3) are read from the state directory written by
+  ``waveroot cluster`` (layout in ``src/app/cluster_store.py``). A cluster's
+  representative report is served only from its ``representative_report_path``
+  in the latest stored report, resolved inside that run's artifacts root; the
+  client names a signature id, never a path.
 
 Routes::
 
@@ -39,6 +44,9 @@ Routes::
     POST /api/jobs/{id}/cancel
     GET  /api/jobs/{id}/result           the run record (once finished or cancelled)
     GET  /api/jobs/{id}/sources/{source} verified source text
+    GET  /api/clusters/latest            the latest stored ClusterReport
+    GET  /api/clusters/{signature_id}/representative
+                                         that cluster's representative report
 """
 
 from __future__ import annotations
@@ -62,11 +70,13 @@ from pathlib import Path
 from typing import Any, Final, Protocol, cast
 
 from src.app.adapters import SelfCheckComparison, TrackBCausal, WaveformComparison
+from src.app.cluster_store import DEFAULT_STATE_DIR, ClusterStoreError, StoredRun, load_latest
 from src.app.runner import Limits, PathEscapeError, Runner, resolve_inside
 from src.app.service import AnalysisOutcome, AnalysisService, ManifestError, load_manifest
 
 MAX_BODY_BYTES: Final = 4096
 MAX_SOURCE_BYTES: Final = 2_000_000
+MAX_REPRESENTATIVE_BYTES: Final = 16 * 1024 * 1024
 MIN_TOKEN_CHARS: Final = 32
 _LOG: Final = logging.getLogger("waveroot.api")
 #: Vite dev/preview origins. Not trusted by default: ``serve --dev`` adds them.
@@ -79,6 +89,7 @@ _NAME: Final = re.compile(r"^[a-z0-9_]{1,64}$")
 _JOB_ROUTE: Final = re.compile(
     r"^/api/jobs/(?P<id>[0-9a-f]{32})(?:/(?P<action>cancel|result)|/sources/(?P<source>[A-Za-z0-9_.:\-]{1,64}))?$"
 )
+_CLUSTER_ROUTE: Final = re.compile(r"^/api/clusters/(?P<sig>[0-9a-f]{16})/representative$")
 _ACTIVE: Final = frozenset({"queued", "running", "cancelling"})
 
 
@@ -104,6 +115,8 @@ class ApiConfig:
     max_jobs: int = 64
     #: Access token; None generates a random one per server start.
     token: str | None = field(default=None, repr=False)
+    #: Where ``waveroot cluster`` stores its reports (src/app/cluster_store.py).
+    state_dir: Path = DEFAULT_STATE_DIR
 
 
 @dataclass
@@ -154,6 +167,7 @@ class ApiServer:
         self.token: str = config.token if config.token is not None else secrets.token_urlsafe(32)
         self._root = config.root.resolve(strict=True)
         self._artifacts = config.artifacts.resolve()
+        self._state_dir = config.state_dir.resolve()
         self._factory: ServiceFactory = service_factory or self._default_factory
         self._jobs: dict[str, _Job] = {}
         self._lock = threading.Lock()
@@ -346,13 +360,14 @@ class ApiServer:
             with self._lock:
                 job.state = "failed"
 
-    def _scrub(self, record: dict[str, Any]) -> dict[str, Any]:
+    def _scrub(self, record: dict[str, Any], *extra_roots: Path) -> dict[str, Any]:
         """Remove server filesystem paths from a run record."""
         run = record.get("run")
         if isinstance(run, dict) and run.get("run_dir"):
             run["run_dir"] = Path(str(run["run_dir"])).name
         repo = Path(__file__).resolve().parents[2]
-        prefixes = sorted({str(self._artifacts), str(self._root), str(repo)}, key=len, reverse=True)
+        roots = {str(self._artifacts), str(self._root), str(repo), *(str(r) for r in extra_roots)}
+        prefixes = sorted(roots, key=len, reverse=True)
 
         def clean(value: Any) -> Any:
             if isinstance(value, str):
@@ -387,6 +402,44 @@ class ApiServer:
         if hashlib.sha256(data).hexdigest() != entry.get("sha256"):
             raise _Refusal(409, "SOURCE_HASH_MISMATCH", "the file no longer matches the report's SHA-256")
         return data
+
+    # -- clusters -------------------------------------------------------
+
+    def latest_clusters(self) -> StoredRun:
+        try:
+            stored = load_latest(self._state_dir)
+        except ClusterStoreError as error:
+            _LOG.warning("cluster store: %s", error)
+            raise _Refusal(409, "CLUSTER_STORE_INVALID",
+                           "the stored cluster report cannot be used; see the server log") from None
+        if stored is None:
+            raise _Refusal(404, "NO_CLUSTER_REPORT", "no cluster report has been stored yet (run waveroot cluster)")
+        return stored
+
+    def representative_report(self, signature_id: str) -> dict[str, Any]:
+        stored = self.latest_clusters()
+        cluster = next((c for c in stored.report.clusters if c.signature.signature_id == signature_id), None)
+        if cluster is None:
+            raise _Refusal(404, "UNKNOWN_CLUSTER", "the latest cluster report has no cluster with that signature")
+        if cluster.representative_report_path is None:
+            raise _Refusal(404, "NO_REPRESENTATIVE_REPORT",
+                           f"a {cluster.signature.kind.value} bucket links no representative report")
+        try:
+            path = resolve_inside(stored.artifacts_root, Path(cluster.representative_report_path))
+            with path.open("rb") as handle:
+                data = handle.read(MAX_REPRESENTATIVE_BYTES + 1)
+        except (PathEscapeError, OSError):
+            raise _Refusal(404, "REPORT_UNAVAILABLE", "the representative report is not available") from None
+        if len(data) > MAX_REPRESENTATIVE_BYTES:
+            raise _Refusal(413, "REPORT_TOO_LARGE", "the representative report is too large to serve")
+        try:
+            report = json.loads(data)
+        except (ValueError, UnicodeDecodeError):
+            report = None
+        if not isinstance(report, dict):
+            raise _Refusal(422, "REPORT_INVALID", "the representative report is not a JSON object")
+        # Shape only: the viewer validates the document fully, as it does any file.
+        return self._scrub(report, stored.artifacts_root)
 
     def _default_factory(self, comparison: str) -> _Service:
         adapter = WaveformComparison() if comparison == "track-a" else SelfCheckComparison()
@@ -506,6 +559,14 @@ class _Handler(BaseHTTPRequestHandler):
         elif method == "POST" and path == "/api/jobs":
             job = api.create_job(self._read_json())
             self._json(202, job.public(), origin)
+        elif path == "/api/clusters/latest" or _CLUSTER_ROUTE.match(path):
+            if method != "GET":
+                raise _Refusal(405, "METHOD_NOT_ALLOWED", "method not allowed")
+            cluster = _CLUSTER_ROUTE.match(path)
+            if cluster is None:
+                self._send(200, api.latest_clusters().raw, "application/json", origin)
+            else:
+                self._json(200, api.representative_report(cluster.group("sig")), origin)
         else:
             match = _JOB_ROUTE.match(path)
             if match is None:
