@@ -436,19 +436,42 @@ class FailureCluster(ContractModel):
 
 
 class ResolvedSignature(ContractModel):
-    """A signature seen in the previous comparable run and absent from this one."""
+    """A signature seen in the previous comparable run and absent from this one.
 
-    signature: RootCauseSignature
+    ``signature_id``, ``kind`` and ``human_label`` are always present.
+    ``signature`` (with its normalized source text) is present unless the
+    history store was configured to keep no source text (spec §18.4.4); then
+    the entry is identified by id and label only.
+    """
+
+    signature_id: SignatureId
+    kind: SignatureKind
+    human_label: Text
+    signature: RootCauseSignature | None = None
     last_seen_commit: CommitSha | None = None
     last_blast_radius: PositiveInt
+
+    @model_validator(mode="after")
+    def _check_resolved(self) -> Self:
+        sig = self.signature
+        if sig is not None and (sig.signature_id, sig.kind, sig.human_label) != (
+            self.signature_id,
+            self.kind,
+            self.human_label,
+        ):
+            raise ValueError("a resolved entry's signature_id, kind and human_label must match its signature")
+        return self
 
 
 class ClusterReport(ContractModel):
     """The output of ``waveroot cluster`` (spec §18.5).
 
-    ``total_artifacts`` counts failing artifacts only; passing tests are not
-    members. ``clusters`` are sorted by ``blast_radius`` descending, then
-    ``signature_id`` ascending; ``resolved`` by ``signature_id``.
+    ``scanned_artifacts`` counts every artifact discovery examined, passing
+    ones included, so an empty report can say "0 of 240 failed" rather than
+    look the same as a wrong artifacts path. ``total_artifacts`` counts
+    failing artifacts only; passing tests are not members. ``clusters`` are
+    sorted by ``blast_radius`` descending, then ``signature_id`` ascending;
+    ``resolved`` by ``signature_id``.
     """
 
     schema_version: Literal[1]
@@ -457,6 +480,7 @@ class ClusterReport(ContractModel):
     commit_sha: CommitSha | None
     branch: Text | None = None
     created_at_utc: UtcTimestamp
+    scanned_artifacts: Count
     total_artifacts: Count
     localized_count: Count
     unlocalized_count: Count
@@ -481,12 +505,14 @@ class ClusterReport(ContractModel):
             raise ValueError("per-status counts must match the members")
         if self.total_artifacts != len(members):
             raise ValueError("total_artifacts must equal the number of members")
+        if self.scanned_artifacts < self.total_artifacts:
+            raise ValueError("scanned_artifacts must be at least total_artifacts")
         keys = [m.key() for m in members]
         if len(set(keys)) != len(keys):
             raise ValueError("an artifact belongs to exactly one cluster")
         order = [(-c.blast_radius, c.signature.signature_id) for c in self.clusters]
         _require_sorted_unique(order, "clusters (by blast_radius desc, signature_id asc)")
-        _require_sorted_unique([r.signature.signature_id for r in self.resolved], "resolved")
+        _require_sorted_unique([r.signature_id for r in self.resolved], "resolved")
         owned: set[str] = set()
         for cluster in self.clusters:
             ids = {cluster.signature.signature_id, *cluster.merged_signature_ids}
@@ -499,6 +525,6 @@ class ClusterReport(ContractModel):
                 and cluster.first_seen_commit not in (None, self.commit_sha)
             ):
                 raise ValueError("a new cluster is first seen at this report's commit")
-        if owned & {r.signature.signature_id for r in self.resolved}:
+        if owned & {r.signature_id for r in self.resolved}:
             raise ValueError("a resolved signature cannot also be a current cluster")
         return self
