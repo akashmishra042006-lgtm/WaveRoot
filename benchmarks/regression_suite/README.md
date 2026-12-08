@@ -59,12 +59,29 @@ Report the first clustering run on this suite as found, once. Tuning Part 1's
 rules on it afterwards makes it a development set too. To add data, use a new
 namespace (`v2`) rather than re-seeding.
 
+## Grading a cluster report
+
+```sh
+uv run python -m benchmarks.regression_suite.grade REPORT.json DIR/expected_clusters.json [--json]
+```
+
+`grade.py` validates the `ClusterReport` (spec §18) and compares it with the
+ground truth. Member `artifact_path`s are relative to `DIR`. It reports, as found:
+- coverage: failing artifacts the report is missing, and members the suite did
+  not record as failing;
+- adjusted Rand index (ARI) over all members and over root-cause members only;
+- false merges: a root-cause cluster holding more than one truth group;
+- split bugs: a bug whose root-cause members fall in more than one cluster;
+- members per bug in fallback buckets, which count as unlocalized rather than
+  as merges;
+- false positives that share a bug's cluster.
+
+It asserts nothing. Exit 0 when grading ran, 2 for an invalid report or truth
+file.
+
 ## Not yet included
 
 - **PicoRV32.** Its Phase 2 path does not localize the injected bugs (0/3 in
   the top 3; `benchmarks/picorv32/README.md`), and bug 2 produces no anchor.
   Clusters keyed on its top suspects would group runs by the wrong line. Add
   PicoRV32 once Track B ranks its bugs, or as a separately reported row.
-- **Grading a `ClusterReport`** (adjusted Rand index, false merges and split
-  bugs against `expected_clusters.json`). This waits for the cluster contracts
-  (#90).

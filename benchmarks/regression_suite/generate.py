@@ -46,7 +46,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -216,8 +216,8 @@ def is_localized(report: object | None) -> bool:
 
 
 def summarize(artifacts: Sequence[dict[str, object]]) -> dict[str, object]:
-    def count(pred: object) -> int:
-        return sum(1 for a in artifacts if pred(a))  # type: ignore[operator]
+    def count(pred: Callable[[dict[str, object]], object]) -> int:
+        return sum(1 for a in artifacts if pred(a))
 
     by_case: dict[str, dict[str, int]] = {}
     for a in artifacts:
