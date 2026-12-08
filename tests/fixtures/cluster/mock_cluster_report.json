@@ -19,21 +19,23 @@
       "signature": {
         "schema_version": 1,
         "kind": "root_cause",
-        "signature_id": "8edc9ab6869b9e59",
+        "signature_id": "6d7b64f593559025",
         "normalized_cone": {
           "rtl_file": "tests/fixtures/mock_fifo_wrap.sv",
           "line_start": 37,
           "line_end": 38,
           "module_name": "mock_fifo_wrap",
           "signal_stem": "dut.wptr",
+          "statement_text": "if (wptr[1:0] == 2'b11) wptr <= {wptr[2], 2'b00};",
+          "statement_occurrence": 0,
           "active_predicates": [
             {
-              "rtl_file": "tests/fixtures/mock_fifo_wrap.sv",
-              "line": 31
+              "line": 31,
+              "text": "!rst_n"
             },
             {
-              "rtl_file": "tests/fixtures/mock_fifo_wrap.sv",
-              "line": 35
+              "line": 35,
+              "text": "push"
             }
           ],
           "archetype": "counter_or_ptr_wrap"
@@ -53,7 +55,7 @@
         "anchor_source": "golden_diff",
         "fail_time_ps": "85000",
         "status": "localized",
-        "signature_id": "8edc9ab6869b9e59",
+        "signature_id": "6d7b64f593559025",
         "top_suspect_file": "tests/fixtures/mock_fifo_wrap.sv",
         "top_suspect_line": 37,
         "detail": null
@@ -66,7 +68,7 @@
           "anchor_source": "golden_diff",
           "fail_time_ps": "85000",
           "status": "localized",
-          "signature_id": "8edc9ab6869b9e59",
+          "signature_id": "6d7b64f593559025",
           "top_suspect_file": "tests/fixtures/mock_fifo_wrap.sv",
           "top_suspect_line": 37,
           "detail": null
@@ -77,7 +79,7 @@
           "anchor_source": "golden_diff",
           "fail_time_ps": "145000",
           "status": "localized",
-          "signature_id": "8edc9ab6869b9e59",
+          "signature_id": "6d7b64f593559025",
           "top_suspect_file": "tests/fixtures/mock_fifo_wrap.sv",
           "top_suspect_line": 37,
           "detail": null
@@ -88,7 +90,7 @@
           "anchor_source": "golden_diff",
           "fail_time_ps": "205000",
           "status": "localized",
-          "signature_id": "8edc9ab6869b9e59",
+          "signature_id": "6d7b64f593559025",
           "top_suspect_file": "tests/fixtures/mock_fifo_wrap.sv",
           "top_suspect_line": 37,
           "detail": null
@@ -99,7 +101,7 @@
           "anchor_source": "golden_diff",
           "fail_time_ps": "95000",
           "status": "localized",
-          "signature_id": "8edc9ab6869b9e59",
+          "signature_id": "6d7b64f593559025",
           "top_suspect_file": "tests/fixtures/mock_fifo_wrap.sv",
           "top_suspect_line": 37,
           "detail": null
@@ -110,7 +112,7 @@
           "anchor_source": "golden_diff",
           "fail_time_ps": "325000",
           "status": "localized",
-          "signature_id": "8edc9ab6869b9e59",
+          "signature_id": "6d7b64f593559025",
           "top_suspect_file": "tests/fixtures/mock_fifo_wrap.sv",
           "top_suspect_line": 37,
           "detail": null
@@ -121,7 +123,7 @@
           "anchor_source": "golden_diff",
           "fail_time_ps": "115000",
           "status": "localized",
-          "signature_id": "8edc9ab6869b9e59",
+          "signature_id": "6d7b64f593559025",
           "top_suspect_file": "tests/fixtures/mock_fifo_wrap.sv",
           "top_suspect_line": 37,
           "detail": null
@@ -132,7 +134,7 @@
           "anchor_source": "golden_diff",
           "fail_time_ps": "265000",
           "status": "localized",
-          "signature_id": "8edc9ab6869b9e59",
+          "signature_id": "6d7b64f593559025",
           "top_suspect_file": "tests/fixtures/mock_fifo_wrap.sv",
           "top_suspect_line": 37,
           "detail": null
@@ -150,21 +152,23 @@
       "signature": {
         "schema_version": 1,
         "kind": "root_cause",
-        "signature_id": "b15c31648b5cd3c0",
+        "signature_id": "295e18c41382e6da",
         "normalized_cone": {
           "rtl_file": "benchmarks/case_02_axi_skid/rtl/mutant/elastic.sv",
           "line_start": 31,
           "line_end": 31,
           "module_name": "elastic",
           "signal_stem": "dut.full_q",
+          "statement_text": "full_q <= 1'b0;",
+          "statement_occurrence": 1,
           "active_predicates": [
             {
-              "rtl_file": "benchmarks/case_02_axi_skid/rtl/mutant/elastic.sv",
-              "line": 22
+              "line": 22,
+              "text": "!rst_n"
             },
             {
-              "rtl_file": "benchmarks/case_02_axi_skid/rtl/mutant/elastic.sv",
-              "line": 26
+              "line": 26,
+              "text": "s_ready"
             }
           ],
           "archetype": "handshake_drop"
@@ -184,7 +188,7 @@
         "anchor_source": "golden_diff",
         "fail_time_ps": "75000",
         "status": "localized",
-        "signature_id": "b15c31648b5cd3c0",
+        "signature_id": "295e18c41382e6da",
         "top_suspect_file": "benchmarks/case_02_axi_skid/rtl/mutant/elastic.sv",
         "top_suspect_line": 31,
         "detail": null
@@ -197,7 +201,7 @@
           "anchor_source": "golden_diff",
           "fail_time_ps": "75000",
           "status": "localized",
-          "signature_id": "b15c31648b5cd3c0",
+          "signature_id": "295e18c41382e6da",
           "top_suspect_file": "benchmarks/case_02_axi_skid/rtl/mutant/elastic.sv",
           "top_suspect_line": 31,
           "detail": null
@@ -208,7 +212,7 @@
           "anchor_source": "golden_diff",
           "fail_time_ps": "135000",
           "status": "localized",
-          "signature_id": "b15c31648b5cd3c0",
+          "signature_id": "295e18c41382e6da",
           "top_suspect_file": "benchmarks/case_02_axi_skid/rtl/mutant/elastic.sv",
           "top_suspect_line": 31,
           "detail": null
@@ -219,14 +223,14 @@
           "anchor_source": "golden_diff",
           "fail_time_ps": "45000",
           "status": "localized",
-          "signature_id": "c36fe7701b21eddb",
+          "signature_id": "22fc53b24c6f625d",
           "top_suspect_file": "benchmarks/case_02_axi_skid/rtl/mutant/elastic.sv",
           "top_suspect_line": 31,
           "detail": null
         }
       ],
       "merged_signature_ids": [
-        "c36fe7701b21eddb"
+        "22fc53b24c6f625d"
       ],
       "suggested_sva": null
     },
@@ -288,18 +292,20 @@
       "signature": {
         "schema_version": 1,
         "kind": "root_cause",
-        "signature_id": "4c145ead7101b08c",
+        "signature_id": "8b03862f9ac8bd66",
         "normalized_cone": {
           "rtl_file": "benchmarks/case_03_mac_overflow/rtl/mutant/mac.sv",
-          "line_start": 20,
-          "line_end": 20,
+          "line_start": 21,
+          "line_end": 21,
           "module_name": "mac",
-          "signal_stem": "dut.acc_q",
+          "signal_stem": "dut.sum_wide",
+          "statement_text": "assign sum_wide = 17'(acc_q) + 17'(prod);",
+          "statement_occurrence": 0,
           "active_predicates": [],
           "archetype": "arithmetic_overflow"
         },
         "fallback_key": null,
-        "human_label": "MAC accumulator overflow (mac.sv:20)"
+        "human_label": "MAC wide sum overflow (mac.sv:21)"
       },
       "last_seen_commit": "a1b2c3d4e5f6",
       "last_blast_radius": 4

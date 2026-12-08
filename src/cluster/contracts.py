@@ -9,8 +9,9 @@ Conventions (normative text is in ``spec.md`` §18):
 * A ``RootCauseSignature``'s ``signature_id`` is the first 16 hex digits of the
   SHA-256 of the signature's *identity*, serialized as canonical JSON
   (``canonical_json``). The identity is the cluster schema version, the
-  signature kind, the normalized cone and the fallback key, and nothing else:
-  no timestamps, data values, seeds, absolute paths or labels. The models
+  signature kind, the cone's hashed part (``NormalizedCone.identity``: no line
+  numbers) and the fallback key, and nothing else: no timestamps, data values,
+  seeds, line numbers, absolute paths or labels. The models
   recompute the digest and reject a ``signature_id`` that does not match.
 * Every path is a normalized relative POSIX path. Absolute paths, backslashes
   and drive letters are rejected here, so OS-specific spellings cannot reach a
@@ -61,7 +62,9 @@ __all__ = [
     "ResolvedSignature",
     "RootCauseSignature",
     "SignatureKind",
-    "SourceLine",
+    "ActivePredicate",
+    "normalize_source_text",
+    "statement_occurrence",
     "canonical_json",
     "compute_signature_id",
     "kind_for_status",
@@ -184,25 +187,59 @@ def _require_sorted_unique[T: _Ordered](values: Sequence[T], what: str) -> None:
 # --------------------------------------------------------------------------
 
 
-class SourceLine(ContractModel):
-    rtl_file: RelPath
-    line: PositiveInt
+_LINE_COMMENT: Final = re.compile(r"//[^\n]*")
+_BLOCK_COMMENT: Final = re.compile(r"/\*.*?\*/", re.DOTALL)
 
-    def sort_key(self) -> tuple[str, int]:
-        return (self.rtl_file, self.line)
+
+def normalize_source_text(text: str) -> str:
+    """Source text as hashed: comments removed, whitespace runs collapsed to one
+    space, trimmed. ``//`` and ``/* */`` inside string literals are also removed
+    (rare in RTL; deterministic either way)."""
+    text = _BLOCK_COMMENT.sub(" ", text)
+    text = _LINE_COMMENT.sub(" ", text)
+    return " ".join(text.split())
+
+
+def statement_occurrence(file_text: str, line_start: int, statement_text: str) -> int:
+    """How many times ``statement_text`` already occurs, starting at a token
+    boundary, in the normalized text of the file before ``line_start``.
+
+    Separates identical statements in one file without hashing line numbers.
+    """
+    prefix = normalize_source_text("\n".join(file_text.splitlines()[: line_start - 1]))
+    return len(re.findall(rf"(?<![A-Za-z0-9_$]){re.escape(statement_text)}", prefix))
+
+
+def _check_normalized(value: str) -> str:
+    if not value or normalize_source_text(value) != value:
+        raise ValueError("source text must be non-empty and normalized (normalize_source_text)")
+    return value
+
+
+SourceText = Annotated[str, AfterValidator(_check_normalized)]
+
+
+class ActivePredicate(ContractModel):
+    """An enclosing condition: its line (for display) and normalized text (hashed)."""
+
+    line: PositiveInt
+    text: SourceText
 
 
 class NormalizedCone(ContractModel):
-    """Seed-invariant identity of a localized failure's cause.
+    """Seed-invariant identity of a localized failure's cause (spec §18.2).
 
-    ``rtl_file``/``line_start``/``line_end`` are the top suspect's source span,
-    relative to the analysis source root (spec decision 13). ``signal_stem`` is
-    the top suspect's signal path (the signal its node drives, not the
-    observed failing signal, which varies by seed) with the testbench or
-    simulator root removed (``TOP.``, ``tb.``, ``tb_top.``, an unnamed root).
-    ``module_name`` is the defining module of the top suspect.
-    ``active_predicates`` are the source lines of the ``if``/``case``/generate
-    conditions that enclose the top suspect, which held for it to execute.
+    ``rtl_file`` is the top suspect's file, relative to the analysis source root
+    (spec decision 13), and ``line_start``/``line_end`` its span. **Line numbers
+    are for display and are not hashed**, so an unrelated edit above the bug
+    keeps the id; the statement is identified by ``statement_text`` (the span's
+    normalized source) and ``statement_occurrence`` (identical statements
+    earlier in the file). ``signal_stem`` is the top suspect's signal path (the
+    signal its node drives, not the observed failing signal, which varies by
+    seed) with the testbench or simulator root removed (``TOP.``, ``tb.``,
+    ``tb_top.``, an unnamed root). ``module_name`` is the defining module of
+    the top suspect. ``active_predicates`` are the ``if``/``case``/generate
+    conditions that enclose it in the same file, ordered by line.
     """
 
     rtl_file: RelPath
@@ -210,15 +247,29 @@ class NormalizedCone(ContractModel):
     line_end: PositiveInt
     module_name: ModuleName
     signal_stem: SignalPath
-    active_predicates: tuple[SourceLine, ...] = ()
+    statement_text: SourceText
+    statement_occurrence: Count
+    active_predicates: tuple[ActivePredicate, ...] = ()
     archetype: FailureArchetype
 
     @model_validator(mode="after")
     def _check_cone(self) -> Self:
         if self.line_end < self.line_start:
             raise ValueError("line_end must not precede line_start")
-        _require_sorted_unique([p.sort_key() for p in self.active_predicates], "active_predicates")
+        _require_sorted_unique([p.line for p in self.active_predicates], "active_predicates (by line)")
         return self
+
+    def identity(self) -> dict[str, object]:
+        """The hashed part of the cone: everything except line numbers."""
+        return {
+            "rtl_file": self.rtl_file,
+            "module_name": self.module_name,
+            "signal_stem": self.signal_stem,
+            "statement_text": self.statement_text,
+            "statement_occurrence": self.statement_occurrence,
+            "predicate_texts": [p.text for p in self.active_predicates],
+            "archetype": self.archetype.value,
+        }
 
 
 def canonical_json(value: object) -> str:
@@ -233,7 +284,7 @@ def signature_identity(
     return {
         "cluster_schema_version": CLUSTER_SCHEMA_VERSION,
         "kind": kind.value,
-        "normalized_cone": None if cone is None else cone.model_dump(mode="json"),
+        "normalized_cone": None if cone is None else cone.identity(),
         "fallback_key": fallback_key,
     }
 
