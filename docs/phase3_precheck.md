@@ -126,12 +126,11 @@ batch benchmark measures over 1.5 s per trace on real regression traces.
    and `waveroot cluster` exits 0/1/2 (§18.5.5). The playbook's
    "compile error → 2" is replaced: one bad artifact becomes a fallback-bucket
    member instead of failing the batch and hiding the real failures.
-6. **Pending ruling: what `history.db` may store.** The playbook says "zero
-   raw RTL source code". But `ResolvedSignature` carries a full signature,
-   whose cone holds one normalized statement and its enclosing conditions, so
-   emitting `resolved` entries needs the store to keep each signature's
-   canonical JSON. Neil proposes restating the rule as "no RTL files,
-   waveforms or logs; each signature row stores its canonical identity JSON,
-   line numbers and label". The alternative is slimming `ResolvedSignature`
-   to `signature_id` + `human_label`, which is a contract change. Dev 1 to
-   rule before Part 2's store PR.
+6. **Ruled (Dev 1, Dec 8): what `history.db` may store.** The playbook says
+   "zero raw RTL source code", but `ResolvedSignature` carries a full
+   signature whose cone holds one normalized statement and its enclosing
+   conditions. Neil's proposal is adopted (§18.4.4): no RTL files, waveforms
+   or logs; each signature row stores its canonical identity JSON, line
+   numbers and label, plus its cluster schema version. A
+   `--history-without-source` opt-out stores only id, kind and label, and
+   `resolved` entries then carry no signature (the contract allows that).

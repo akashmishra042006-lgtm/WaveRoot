@@ -1010,11 +1010,33 @@ signature); it is not analysis output.
    `first_seen_commit`, when set, is this report's commit.
 2. `resolved` never labels a cluster: a resolved signature has no current
    members, so no representative. It is listed in `ClusterReport.resolved` as
-   a `ResolvedSignature` (signature, `last_seen_commit`, `last_blast_radius`). A
-   signature is never both current and resolved.
+   a `ResolvedSignature`: `signature_id`, `kind`, `human_label`,
+   `last_seen_commit`, `last_blast_radius` and, unless the store keeps no
+   source text (item 4), the full `signature`, which must agree with those
+   fields. A signature is never both current and resolved.
 3. The exact lookback semantics (`new`/`persistent`/`flaky`/`resolved` across
    skipped or aborted runs) are Part 2's to propose in `store.py`, and they get
    reviewed in that PR.
+4. **What the history store keeps** (Dev 1 ruling, Dec 8, on Neil's
+   proposal in the #90 review). This replaces the playbook's "zero raw RTL
+   source code":
+   - The store keeps **no RTL files, waveforms or logs**.
+   - Each signature row stores its canonical identity JSON (§18.2.3), its
+     line numbers and its `human_label`. For a root cause that is one
+     normalized statement and its enclosing conditions, which is the same
+     content every `ClusterReport` already publishes. The store recomputes
+     `signature_id` from the stored JSON when it loads a row and rejects a
+     mismatch.
+   - Each row records its `cluster_schema_version`. Ids are matched only
+     between rows of the same version, so a later schema never reads an old
+     row as the same bug or as a resolved one.
+   - **Opt-out:** a store setting (surfaced by `waveroot cluster` as
+     `--history-without-source`) keeps only `signature_id`, `kind` and
+     `human_label` per signature. Drift works the same, because it compares
+     ids, but `resolved` entries then carry no `signature`. The setting is
+     recorded with the history so a later run cannot silently mix modes.
+   - Treat `history.db` like the reports: it holds source excerpts unless the
+     opt-out is set.
 
 ### 18.5 Report
 

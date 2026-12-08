@@ -290,6 +290,9 @@
   ],
   "resolved": [
     {
+      "signature_id": "8b03862f9ac8bd66",
+      "kind": "root_cause",
+      "human_label": "MAC wide sum overflow (mac.sv:21)",
       "signature": {
         "schema_version": 1,
         "kind": "root_cause",

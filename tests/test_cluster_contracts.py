@@ -347,8 +347,26 @@ def test_an_artifact_belongs_to_one_cluster() -> None:
 
 def test_a_signature_cannot_be_current_and_resolved() -> None:
     data = raw()
-    data["resolved"][0]["signature"] = data["clusters"][0]["signature"]
+    sig = data["clusters"][0]["signature"]
+    data["resolved"][0].update(signature=sig, signature_id=sig["signature_id"], kind=sig["kind"],
+                               human_label=sig["human_label"])
     rejects(data, "cannot also be a current cluster")
+
+
+def test_resolved_entry_without_source_text_is_valid() -> None:
+    """A history store configured to keep no source text (§18.4.4) still
+    reports resolved bugs, by id and label."""
+    data = raw()
+    data["resolved"][0]["signature"] = None
+    entry = ClusterReport.model_validate(data).resolved[0]
+    assert entry.signature is None and entry.human_label
+
+
+def test_resolved_entry_must_agree_with_its_signature() -> None:
+    for field, value in (("signature_id", "0" * 16), ("human_label", "other"), ("kind", "timeout")):
+        data = raw()
+        data["resolved"][0][field] = value
+        rejects(data, "must match its signature")
 
 
 def test_new_cluster_is_first_seen_at_this_commit() -> None:
