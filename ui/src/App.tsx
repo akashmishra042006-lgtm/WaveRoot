@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { ClusterView } from "./components/ClusterView";
 import { Assertions, SourceView, Suspects } from "./components/Evidence";
 import { ApiClient, apiBaseFromLocation } from "./api/client";
 import { Graph } from "./components/Graph";
@@ -8,9 +9,11 @@ import { CopyButton } from "./components/common";
 import { FailureStrip, Header, OutcomePanel, Unlocalized } from "./components/Summary";
 import { Waveform } from "./components/Waveform";
 import { useMediaQuery } from "./components/common";
+import { looksLikeClusterReport, parseClusterReport, type ClusterReport, type FailureCluster } from "./model/cluster";
 import { makeSourceText, type SourceText } from "./model/sources";
 import type { Loaded } from "./model/types";
-import { loadDocument, parseDocumentText, ValidationError } from "./model/validate";
+import { loadDocument, ValidationError } from "./model/validate";
+import { formatTime } from "./model/values";
 import { RADIX_LABELS, type Radix } from "./model/values";
 import { BUNDLED_SOURCES, GROUP_LABELS, SAMPLES } from "./samples";
 import { initialSelection, reduce, type Action, type Selection } from "./state/selection";
@@ -37,21 +40,69 @@ interface State {
   doc: Loaded | null;
   sel: Selection;
   view: View;
+  /** A cluster report, shown when no single report is open. */
+  clusters: ClusterReport | null;
+  /** The cluster whose representative run is open in the debugger. */
+  from: FailureCluster | null;
 }
 
-type AppAction = Action | { type: "loaded"; doc: Loaded } | { type: "view"; view: View };
+type AppAction =
+  | Action
+  | { type: "loaded"; doc: Loaded; from?: FailureCluster }
+  | { type: "clusters"; report: ClusterReport }
+  | { type: "backToClusters" }
+  | { type: "view"; view: View };
+
+const READY: View = { kind: "ready" };
 
 function appReducer(state: State, action: AppAction): State {
   if (action.type === "loaded") {
-    // Rule 5: a new report replaces all selection state.
-    return { doc: action.doc, sel: initialSelection(action.doc), view: { kind: "ready" } };
+    // Rule 5: a new report replaces all selection state. A report opened from a
+    // cluster keeps the cluster report for the way back; any other replaces it.
+    const from = action.from ?? null;
+    return { doc: action.doc, sel: initialSelection(action.doc), view: READY, clusters: from ? state.clusters : null, from };
+  }
+  if (action.type === "clusters") {
+    return { doc: null, sel: initialSelection(null), view: READY, clusters: action.report, from: null };
+  }
+  if (action.type === "backToClusters") {
+    return { ...state, doc: null, sel: initialSelection(null), view: READY, from: null };
   }
   if (action.type === "view") {
     // A failed load clears the previous report so no stale data stays visible.
-    const clear = action.view.kind === "error";
-    return { doc: clear ? null : state.doc, sel: clear ? initialSelection(null) : state.sel, view: action.view };
+    if (action.view.kind === "error") {
+      return { doc: null, sel: initialSelection(null), view: action.view, clusters: null, from: null };
+    }
+    return { ...state, view: action.view };
   }
   return { ...state, sel: reduce(state.doc, state.sel, action) };
+}
+
+/** Parse JSON text, keeping the error message user-facing. */
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new ValidationError("The file is not valid JSON.");
+  }
+}
+
+/** Validate any document the viewer opens. Throws ValidationError. */
+function validated(value: unknown): AppAction {
+  return looksLikeClusterReport(value)
+    ? { type: "clusters", report: parseClusterReport(value) }
+    : { type: "loaded", doc: loadDocument(value) };
+}
+
+/** Why a loaded report is not the cluster's representative run, or null when it is. */
+function notRepresentative(doc: Loaded, cluster: FailureCluster): string | null {
+  const expected = cluster.representative_member.fail_time_ps;
+  if (expected === null) return null;
+  const actual = doc.failure?.observation.time_ps ?? null;
+  if (actual === expected) return null;
+  const found = actual === null ? "has no first failure" : `first fails at ${formatTime(actual)}`;
+  return `That report ${found}, but the representative run of this cluster first fails at ${formatTime(expected)}. ` +
+    `Open ${cluster.representative_report_path ?? "its report"} from the artifacts directory.`;
 }
 
 const TABS = [
@@ -101,7 +152,9 @@ export function App({ client, hosted = HOSTED_BUILD }: { client?: ApiClient; hos
     () => client ?? new ApiClient(apiBaseFromLocation(typeof window === "undefined" ? "" : window.location.search)),
     [client],
   );
-  const [state, dispatch] = useReducer(appReducer, { doc: null, sel: initialSelection(null), view: { kind: "empty" } });
+  const [state, dispatch] = useReducer(appReducer, {
+    doc: null, sel: initialSelection(null), view: { kind: "empty" }, clusters: null, from: null,
+  });
   const [sources, setSources] = useState<SourceText[]>([]);
   const [notice, setNotice] = useState("");
   const [howtoDismissed, setHowtoDismissed] = useState(() => readFlag(HOWTO_KEY));
@@ -116,7 +169,9 @@ export function App({ client, hosted = HOSTED_BUILD }: { client?: ApiClient; hos
   const narrow = useMediaQuery("(max-width: 700px)");
   const fileInput = useRef<HTMLInputElement>(null);
   const sourceInput = useRef<HTMLInputElement>(null);
-  const { doc, sel, view } = state;
+  const inspectInput = useRef<HTMLInputElement>(null);
+  const inspecting = useRef<FailureCluster | null>(null);
+  const { doc, sel, view, clusters, from } = state;
 
   useEffect(() => {
     let live = true;
@@ -131,7 +186,7 @@ export function App({ client, hosted = HOSTED_BUILD }: { client?: ApiClient; hos
   const openDocument = useCallback((value: unknown) => {
     try {
       dispatch({ type: "view", view: { kind: "loading", stage: "Validating schema" } });
-      dispatch({ type: "loaded", doc: loadDocument(value) });
+      dispatch(validated(value));
       setTab("suspects");
     } catch (err) {
       const message = err instanceof ValidationError ? err.message : `Unexpected error: ${String(err)}`;
@@ -153,11 +208,38 @@ export function App({ client, hosted = HOSTED_BUILD }: { client?: ApiClient; hos
     try {
       const text = await readText(file);
       dispatch({ type: "view", view: { kind: "loading", stage: "Validating schema" } });
-      dispatch({ type: "loaded", doc: parseDocumentText(text) });
+      dispatch(validated(parseJson(text)));
       setTab("suspects");
     } catch (err) {
       const message = err instanceof ValidationError ? err.message : `Could not read the file: ${String(err)}`;
       dispatch({ type: "view", view: { kind: "error", message } });
+    }
+  };
+
+  const onInspect = useCallback((cluster: FailureCluster) => {
+    inspecting.current = cluster;
+    inspectInput.current?.click();
+  }, []);
+
+  // The representative's report replaces the cluster view only if it is that run;
+  // anything else leaves the cluster view as it was and says why.
+  const onInspectFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    const cluster = inspecting.current;
+    if (!file || !cluster) return;
+    try {
+      const loaded = loadDocument(parseJson(await readText(file)));
+      const problem = notRepresentative(loaded, cluster);
+      if (problem) {
+        setNotice(problem);
+        return;
+      }
+      dispatch({ type: "loaded", doc: loaded, from: cluster });
+      setTab("suspects");
+    } catch (err) {
+      const message = err instanceof ValidationError ? err.message : String(err);
+      setNotice(`${file.name} cannot be displayed: ${message}`);
     }
   };
 
@@ -200,6 +282,7 @@ export function App({ client, hosted = HOSTED_BUILD }: { client?: ApiClient; hos
       <Header doc={doc}>
         <button type="button" onClick={() => fileInput.current?.click()}>Open report…</button>
         <input ref={fileInput} type="file" accept=".json,application/json" hidden onChange={onFile} data-testid="file-input" />
+        <input ref={inspectInput} type="file" accept=".json,application/json" hidden onChange={onInspectFile} data-testid="inspect-input" />
         <label className="select">
           <span className="sr-only">Load a bundled document</span>
           <select
@@ -281,7 +364,8 @@ export function App({ client, hosted = HOSTED_BUILD }: { client?: ApiClient; hos
             <h1>Open a saved WaveRoot report</h1>
             <p>
               Choose a run record from <code>uv run waveroot analyze … --json</code> (or its saved{" "}
-              <code>report.json</code>), or pick a bundled document. Opening a report never runs a simulation.
+              <code>report.json</code>), a cluster report from <code>uv run waveroot cluster … --json</code>, or pick
+              a bundled document. Opening a report never runs a simulation.
             </p>
             <button type="button" className="primary" onClick={() => fileInput.current?.click()}>Open report…</button>{" "}
             <button type="button" onClick={() => openDocument(SAMPLES[0]?.document)}>Load sample data (mock FIFO)</button>
@@ -297,8 +381,17 @@ export function App({ client, hosted = HOSTED_BUILD }: { client?: ApiClient; hos
             <p>Nothing from it has been rendered.</p>
           </section>
         )}
+        {view.kind === "ready" && !doc && clusters && <ClusterView report={clusters} onInspect={onInspect} />}
         {view.kind === "ready" && doc && (
           <>
+            {from && clusters && (
+              <nav className="breadcrumb" aria-label="Breadcrumb" data-testid="breadcrumb">
+                <button type="button" onClick={() => dispatch({ type: "backToClusters" })} data-testid="back-to-clusters">
+                  ← Back to clusters
+                </button>
+                <span>Representative run of <strong>{from.signature.human_label}</strong></span>
+              </nav>
+            )}
             {doc.fixture && (
               <p className="fixture-note" data-testid="fixture-note">
                 Sample data: {doc.fixtureNote}

@@ -760,3 +760,64 @@ button:hover {
 .react-flow__attribution a { color: var(--attr-ink) !important; }
 /* Phase 5: the selected tab uses the dark text primary buttons use (white on cyan was 1.7:1). */
 .tabs [role="tab"][aria-selected="true"] { color: var(--on-accent); font-weight: 650; }
+
+/* Phase 3 cluster view */
+.clusters { display: flex; flex-direction: column; gap: 0.75rem; min-width: 0; }
+.clusters-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.4rem 0.75rem; }
+.clusters-head h1 { margin: 0; }
+.clusters .panel { padding: 0.6rem 0.75rem; }
+.clusters .panel h2 { margin: 0 0 0.5rem; }
+.clusters .muted { color: var(--muted); }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.5rem; }
+.kpi { display: flex; flex-direction: column; gap: 0.15rem; padding: 0.6rem 0.75rem; border: 1px solid var(--line);
+  border-radius: 8px; background: var(--panel); }
+.kpi-value { font-size: 1.5rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.kpi-label { color: var(--muted); font-size: 0.9em; }
+.kpi-fail .kpi-value { color: var(--fail); }
+.kpi-warn .kpi-value { color: var(--warn); }
+.table-scroll { overflow-x: auto; max-width: 100%; position: relative; }
+.causes, .cluster-members { border-collapse: collapse; width: 100%; font-size: 0.95em; }
+.causes th, .causes td, .cluster-members th, .cluster-members td {
+  text-align: left; vertical-align: top; padding: 0.35rem 0.5rem; border-bottom: 1px solid var(--row-line);
+}
+.causes th, .cluster-members th { color: var(--muted); font-weight: 600; white-space: nowrap; }
+.causes tr.selected > td { background: var(--row-selected); }
+.causes td code, .cluster-members td code { overflow-wrap: anywhere; }
+.cause-label { font-weight: 600; }
+.cause-row > td { background: var(--suspect-bg); }
+.blast { display: block; width: 6rem; height: 0.4rem; margin-bottom: 0.2rem; border-radius: 999px; background: var(--row-line); }
+.blast > span { display: block; height: 100%; border-radius: 999px; background: var(--accent); }
+.drift-new { color: var(--fail); background: var(--fail-soft); }
+.drift-persistent { color: var(--warn); background: var(--warn-soft); }
+.drift-flaky { color: var(--unknown); background: var(--unknown-soft); border-style: dashed; }
+.drift-resolved { color: var(--pass); background: var(--pass-soft); }
+.drift-unknown { color: var(--muted); }
+.badge.rep, .badge.merged { margin-left: 0.4rem; color: var(--muted); font-weight: 500; }
+.badge.merged { color: var(--accent); }
+.cause-detail { display: flex; flex-direction: column; gap: 0.6rem; }
+.cause-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.3rem 1rem; margin: 0; }
+.cause-fields dt { color: var(--muted); font-size: 0.85em; }
+.cause-fields dd { margin: 0; overflow-wrap: anywhere; }
+.cause-fields .pred + .pred::before { content: " and "; color: var(--muted); }
+.cluster-sva pre { margin: 0.3rem 0 0; padding: 0.5rem; background: var(--code-bg); border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sva-candidate, .sva-unsupported { color: var(--warn); background: var(--warn-soft); border-style: dashed; }
+.sva-validated { color: var(--pass); background: var(--pass-soft); }
+.sva-failed { color: var(--fail); background: var(--fail-soft); }
+.clusters details { margin: 0.4rem 0; }
+.clusters details > summary { cursor: pointer; }
+.clusters ul { margin: 0; padding-left: 1.2rem; }
+.inspect { margin: 0; }
+.breadcrumb { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.6rem; margin: 0; }
+.breadcrumb-warn { color: var(--warn); }
+@media (max-width: 700px) {
+  /* Each cause stacks into a card; its members table keeps its own scroller. */
+  .causes > thead { display: none; }
+  .causes, .causes > tbody { display: block; }
+  .causes > tbody > tr { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.6rem; padding: 0.5rem 0.25rem;
+    border-bottom: 1px solid var(--row-line); }
+  .causes > tbody > tr > td { display: block; padding: 0; border: 0; background: none; }
+  .causes > tbody > tr.selected { background: var(--row-selected); }
+  .causes > tbody > tr > td:nth-child(2) { flex: 1 1 80%; }
+  .causes > tbody > tr.cause-row > td { flex: 1 1 100%; min-width: 0; padding: 0.4rem; }
+  .cause-fields { grid-template-columns: 1fr; }
+}
