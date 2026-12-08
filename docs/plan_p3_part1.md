@@ -1,0 +1,98 @@
+# Phase 3 Part 1: signatures and grouping (Dev 1)
+
+Branch `feat/p3-signature`. It builds on the cluster contract (spec §18, PR #90)
+and owns `src/cluster/canonicalize.py`, `signature.py`, `grouper.py` and
+`tests/test_cluster_signature.py`. It does not touch `src/waveform/`,
+`src/causal/` or `src/app/`.
+
+## What landed (core)
+
+- **`canonicalize.py`**: turns a `CausalReport` into a `NormalizedCone`, using
+  only the rank-1 suspect's location and the RTL text:
+  - module name and enclosing `if`/`case`/generate predicate lines come from a
+    syntax-only pyslang parse;
+  - the source must still match the report's SHA-256;
+  - `signal_stem` strips the testbench/simulator root;
+  - the archetype comes from a fixed rule;
+  - `normalize_rtl_path` folds Windows, WSL and POSIX spellings.
+- **`signature.py`**: `sign_report` and `sign_without_report`, the
+  per-artifact seam for Part 2's workers. They produce a `SignedArtifact`
+  (member, signature, report path, top-5 profile, representative-ranking
+  data). Unlocalized reports go to fallback buckets keyed
+  `<status>:<smallest diagnostic code>`, and canonicalization refusals to
+  `canonicalize:<CODE>`.
+- **`grouper.py`**: exact grouping by `signature_id`, then a disclosed
+  near-duplicate pass (same driven register, or top-5 Jaccard ≥ 0.80),
+  comparing against primaries only. The representative is not truncated, has
+  the smallest graph, and is then picked by key. Drift is left `unknown` for
+  Part 2.
+
+## Evidence (real Track B output, committed in `tests/fixtures/cluster/real/`)
+
+`waveroot analyze --json` ran on every mutant schedule of the four V1
+benchmarks (on macOS, Verilator 5.054 / Icarus 13.0). **41 failing schedules →
+4 clusters, one per injected bug, no false merges and no split bugs.**
+
+| Bug | Failing schedules | Exact ids | Cluster top suspect | Archetype |
+| --- | --- | --- | --- | --- |
+| case_01 FIFO wrap (truth `fifo.sv:38`) | 9 | **2** (38 ×5, 40 ×4) | `fifo.sv:38` (40 merged, disclosed) | counter_or_ptr_wrap |
+| case_02 AXI skid (truth `elastic.sv:31`) | 12 | 1 | `elastic.sv:31` | handshake_drop |
+| case_03 MAC overflow | 9 | 1 | `mac.sv:23-25` | arithmetic_overflow |
+| case_04 ALU X-prop | 11 | 1 | `alu.sv:26` | unknown |
+
+Exact ids hold across failure times from 25 ns to 225 ns. **The FIFO split is
+the important finding.** Track B's rank-1 line varies by seed for one bug: 4
+of 9 schedules rank the sibling `wptr <= wptr + 1` (line 40) first, and their
+top-5 sets share only 4 of 6 lines with the rest (Jaccard 0.67). So the
+playbook's top-5 Jaccard rule alone leaves one bug as two clusters. The
+same-driver rule (same file, module, driven register and archetype) joins
+them. It is on by default and always listed in `merged_signature_ids`.
+
+## Polish tickets (Opus 5.5, medium; one commit each)
+
+1. **P1-T1 False-merge check for the same-driver rule.** Build a two-bug
+   FIFO variant (one bug at `fifo.sv:38`, another in the `wptr` increment at
+   line 40, triggered by disjoint schedules). Record whether the rule merges
+   them; it will. Then decide with the team between keeping the rule on
+   (bugs in one register's logic share a cluster, disclosed) and gating it on
+   predicate overlap. Add the result to this doc. *Needs a Dev 2/3 decision*,
+   because it changes `ClusterReport` contents.
+2. **P1-T2 Line-shift robustness across commits.** Signatures hash line
+   numbers, so an unrelated edit above a bug turns a `persistent` cluster
+   into `resolved` plus `new`. Prototype an identity based on the statement's
+   normalized text (plus module and register) and measure it on two commits
+   of one benchmark. Adopting it changes the identity rule, so it needs
+   cluster schema 2 and a spec PR (§18.2.3). Until then, Part 2's drift should
+   note this limitation.
+3. **P1-T3 PicoRV32 / Phase 2 inputs.** Run `sign_report` on the Phase 2
+   PicoRV32 reports (`benchmarks/picorv32/e2e.py`) with the recorded
+   `unnamed_root`. Check that Verilator 5.020 and 5.054 traces give the same
+   ids. Also measure the pyslang parse cost on the ~3,000-line core (cached
+   once per `(path, sha256)` per `SourceIndex`).
+4. **P1-T4 Archetype coverage.** case_04 (an X-propagation bug) classifies as
+   `unknown`: its rank-1 suspect is the downstream `out_data` statement, and
+   the rule refuses to use run values. Consider using the anchor's
+   `FailureKind.UNKNOWN_VALUE`. That is seed-dependent in principle, so
+   measure it on the held-out schedules first. Keep `unknown` rather than
+   guess.
+5. **P1-T5 Integration test.** Add an `integration`-marked test that reruns
+   `waveroot analyze` on a few schedules per case and asserts one cluster per
+   bug, so Track B ranking changes show up in CI rather than only through the
+   committed fixtures. Refresh the fixtures with
+   `tests/fixtures/cluster/real/` regenerated the same way.
+6. **P1-T6 Representative confidence.** Track B has no localization
+   confidence score; today's proxy is not-truncated plus the smallest graph.
+   If Track B adds a score, use it first.
+
+## Interfaces for Parts 2 and 3
+
+- **Part 2 (batch):** call `sign_report(report, test_name=…, artifact_path=…,
+  report_path=…, anchor_source=…, sources=SourceIndex(analysis_root),
+  artifacts_root=…)` per artifact, in the worker. Use `sign_without_report`
+  for compile errors and timeouts. Return `SignedArtifact`s (picklable; no
+  pyslang objects) to the parent, which calls `group(...)`. Then set
+  `drift_status` and `first_seen_commit` with `model_copy`, and assemble
+  `ClusterReport` counts from the members.
+- **Part 3 (CLI):** `--fuzzy-threshold` maps to `group(fuzzy_threshold=…)`,
+  with `None` meaning off. Expose `merge_same_driver` as
+  `--no-same-driver-merge`.
