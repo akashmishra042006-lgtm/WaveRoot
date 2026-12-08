@@ -10,6 +10,9 @@ from __future__ import annotations
 import hashlib
 import json
 import random
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -270,6 +273,65 @@ def test_unlocalized_and_changed_sources_go_to_fallback_buckets(tmp_path: Path) 
     assert (b.member.status, b.signature.fallback_key) == (MemberStatus.UNLOCALIZED, "fail:A_FIRST")
 
 
+PICO = REPO / "tests/fixtures/cluster/picorv32"
+PICO_BUGS = ("bug_01_branch_bgeu_signed", "bug_03_alu_slt_unsigned")
+
+
+def pico(bug: str, tmp_path: Path, *, top_prefix: str = "", localize_truncated: bool = False) -> SignedArtifact:
+    """A real (slimmed) PicoRV32 Phase 2 report, signed against the patched core
+    rebuilt with the benchmark's own ``prepare`` (byte-identical to the analyzed one)."""
+    from benchmarks.picorv32 import run
+
+    rtl = run.prepare(bug, tmp_path / bug)
+    data = json.loads((PICO / f"{bug}__0.json").read_text())["causal"]
+    if top_prefix:  # Verilator 5.020 maps the unnamed root to TOP; 5.054 writes none
+        for node in data["nodes"]:
+            node["signal_path"] = top_prefix + node["signal_path"]
+        for key in ("signal_path", "clock_path"):
+            data["failure"][key] = top_prefix + data["failure"][key]
+    return sign_report(
+        CausalReport.model_validate(data), test_name=bug, artifact_path=bug, report_path=f"{bug}/r.json",
+        anchor_source=AnchorSource.COCOTB_HOOK, sources=SourceIndex(rtl.parent),
+        localize_truncated=localize_truncated,
+    )
+
+
+def test_truncated_picorv32_reports_are_not_root_causes(tmp_path: Path) -> None:
+    """P1-T3: both bugs' truncated slices (SLICE_NODE_LIMIT) rank the same
+    downstream line first; treating that as a root cause merges two bugs."""
+    signed = [pico(b, tmp_path) for b in PICO_BUGS]
+    for a in signed:
+        assert a.member.status is MemberStatus.UNLOCALIZED
+        assert a.signature.fallback_key == "fail:truncated"
+        assert a.member.detail and "SLICE_NODE_LIMIT" in a.member.detail and "picorv32.v:1961" in a.member.detail
+    (bucket,) = group(signed)
+    assert bucket.signature.kind is SignatureKind.UNLOCALIZED
+
+    forced = [pico(b, tmp_path, localize_truncated=True) for b in PICO_BUGS]
+    assert forced[0].member.signature_id == forced[1].member.signature_id  # the false merge, characterized
+    assert forced[0].member.top_suspect_line == 1961
+
+
+def test_verilator_5020_and_5054_naming_sign_identically(tmp_path: Path) -> None:
+    for bug in PICO_BUGS:
+        a = pico(bug, tmp_path, localize_truncated=True)
+        b = pico(bug, tmp_path, top_prefix="TOP.", localize_truncated=True)
+        assert a.signature == b.signature
+        assert a.signature.normalized_cone and a.signature.normalized_cone.module_name == "picorv32"
+
+
+def test_truncation_policy_on_a_v1_report() -> None:
+    report, root = real("case_01_fifo_wrap__directed")
+    data = report.model_dump(mode="json")
+    data.update(truncated=True, diagnostics=[{"code": "SLICE_DEPTH_LIMIT", "message": "depth"}])
+    truncated = CausalReport.model_validate(data)
+    kwargs: dict[str, Any] = dict(test_name="t", artifact_path="a", anchor_source=None, report_path="a/r.json",
+                                  sources=SourceIndex(root))
+    assert sign_report(truncated, **kwargs).member.status is MemberStatus.UNLOCALIZED
+    kept = sign_report(truncated, localize_truncated=True, **kwargs)
+    assert kept.member.signature_id == sign("case_01_fifo_wrap__directed").member.signature_id
+
+
 def test_pass_reports_are_not_members() -> None:
     report, root = real("case_01_fifo_wrap__directed")
     passing = CausalReport.model_validate({"schema_version": 1, "provenance": report.provenance.model_dump(),
@@ -416,3 +478,43 @@ def test_jaccard_merge_is_disclosed_and_not_chained() -> None:
         group(a, fuzzy_threshold=0.0)
     with pytest.raises(ValueError, match="only once"):
         group(a + a)
+
+
+# --------------------------------------------------------------------------
+# Live pipeline (P1-T5): Track B ranking changes show up here, not only in
+# the committed fixtures.
+# --------------------------------------------------------------------------
+
+LIVE = {
+    "case_01_fifo_wrap": ("directed", "held_out_01", "held_out_05"),  # held_out_01: rank-1 at line 40
+    "case_02_axi_skid": ("directed", "held_out_01", "long_stall"),
+    "case_03_mac_overflow": ("directed", "held_out_03", "neg_boundary"),
+    "case_04_alu_xprop": ("directed", "held_out_01", "reset_midway"),
+}
+
+
+@pytest.mark.integration
+def test_live_analyze_runs_cluster_without_mixing_bugs(tmp_path: Path) -> None:
+    for tool in ("verilator", "iverilog"):
+        if shutil.which(tool) is None:
+            pytest.fail(f"{tool} is required (hard gate, not a skip)")
+    signed = []
+    for case, schedules in LIVE.items():
+        for schedule in schedules:
+            proc = subprocess.run(
+                [sys.executable, "-m", "src.app.cli", "analyze", f"benchmarks/{case}/manifest.json",
+                 "--variant", "mutant", "--schedule", schedule, "--json", "--artifacts", str(tmp_path)],
+                cwd=REPO, capture_output=True, text=True, timeout=600, check=False,
+            )
+            assert proc.returncode == 1, (case, schedule, proc.stderr[-2000:])
+            report = CausalReport.model_validate(json.loads(proc.stdout)["causal"])
+            a = sign_report(report, test_name=case, artifact_path=f"{case}/{schedule}",
+                            report_path=f"{case}/{schedule}/report.json", anchor_source=AnchorSource.GOLDEN_DIFF,
+                            sources=SourceIndex(REPO / "benchmarks" / case))
+            assert a.member.status is MemberStatus.LOCALIZED, (case, schedule, a.member.detail)
+            signed.append(a)
+    per_case = clusters_by_case(group(signed))
+    print("clusters per case (default):", per_case)
+    assert per_case["case_01_fifo_wrap"] in (1, 2)  # 2 when Track B's rank-1 splits it (P1-T1)
+    assert all(per_case[c] == 1 for c in LIVE if c != "case_01_fifo_wrap"), per_case
+    assert set(clusters_by_case(group(signed, merge_same_driver=True)).values()) == {1}

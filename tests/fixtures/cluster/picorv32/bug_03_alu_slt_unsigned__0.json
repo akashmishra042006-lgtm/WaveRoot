@@ -1,0 +1,657 @@
+{
+ "bug": "bug_03_alu_slt_unsigned",
+ "causal": {
+  "anchor_node_id": "mem_axi_wdata.e0c532.before",
+  "assertions": [
+   {
+    "id": "a1",
+    "text": "// WaveRoot candidate assertion a1. Not validated: it restates one\n// trace observation and the golden expected value. Review before relying on it.\n// Failure: picorv32_axi.mem_axi_wdata expected 32'b00000000000000000000000000000000, observed 32'b00000000000000000000000000000001 at 5370000 ps\n//   (epoch 0, cycle 532, before).\n// Top suspect: picorv32_axi.picorv32_core.mem_do_wdata (picorv32.v:1961).\n// Cause terms (operands the suspect consumed): picorv32_core.resetn, picorv32_core.mem_done.\n// Context terms (remaining pre-edge state of the sink): picorv32_core.cpu_state, picorv32_core.mem_do_prefetch, picorv32_core.mem_do_wdata, picorv32_core.instr_sb, picorv32_core.instr_sh, picorv32_core.instr_sw, picorv32_core.mem_do_rinst, picorv32_core.mem_do_rdata, picorv32_core.trap, picorv32_core.mem_state, picorv32_core.mem_xfer, picorv32_core.mem_la_read.\n// The consequent is checked 2 clock edges after the antecedent; enables and holds in the intermediate cycles are not encoded.\nmodule waveroot_chk_a1 (\n  input logic clk,\n  input logic resetn,\n  input logic picorv32_core__resetn,\n  input logic picorv32_core__mem_done,\n  input logic [7:0] picorv32_core__cpu_state,\n  input logic picorv32_core__mem_do_prefetch,\n  input logic picorv32_core__mem_do_wdata,\n  input logic picorv32_core__instr_sb,\n  input logic picorv32_core__instr_sh,\n  input logic picorv32_core__instr_sw,\n  input logic picorv32_core__mem_do_rinst,\n  input logic picorv32_core__mem_do_rdata,\n  input logic picorv32_core__trap,\n  input logic [1:0] picorv32_core__mem_state,\n  input logic picorv32_core__mem_xfer,\n  input logic picorv32_core__mem_la_read,\n  input logic [31:0] mem_axi_wdata\n);\n  property p_waveroot_a1;\n    @(posedge clk) disable iff (resetn !== 1'b1)\n    ((picorv32_core__resetn === 1'b1) && (picorv32_core__mem_done === 1'b1) && (picorv32_core__cpu_state === 8'b00000010) && (picorv32_core__mem_do_prefetch === 1'b1) && (picorv32_core__mem_do_wdata === 1'b0) && (picorv32_core__instr_sb === 1'b0) && (picorv32_core__instr_sh === 1'b0) && (picorv32_core__instr_sw === 1'b1) && (picorv32_core__mem_do_rinst === 1'b1) && (picorv32_core__mem_do_rdata === 1'b0) && (picorv32_core__trap === 1'b0) && (picorv32_core__mem_state === 2'b01) && (picorv32_core__mem_xfer === 1'b1) && (picorv32_core__mem_la_read === 1'b0))\n    |-> ##2 (!$isunknown(mem_axi_wdata) && (mem_axi_wdata == 32'b00000000000000000000000000000000));\n  endproperty\n  a_waveroot_a1: assert property (p_waveroot_a1);\n  c_waveroot_a1: cover property (@(posedge clk) disable iff (resetn !== 1'b1) ((picorv32_core__resetn === 1'b1) && (picorv32_core__mem_done === 1'b1) && (picorv32_core__cpu_state === 8'b00000010) && (picorv32_core__mem_do_prefetch === 1'b1) && (picorv32_core__mem_do_wdata === 1'b0) && (picorv32_core__instr_sb === 1'b0) && (picorv32_core__instr_sh === 1'b0) && (picorv32_core__instr_sw === 1'b1) && (picorv32_core__mem_do_rinst === 1'b1) && (picorv32_core__mem_do_rdata === 1'b0) && (picorv32_core__trap === 1'b0) && (picorv32_core__mem_state === 2'b01) && (picorv32_core__mem_xfer === 1'b1) && (picorv32_core__mem_la_read === 1'b0)));\nendmodule\nbind picorv32_axi waveroot_chk_a1 u_waveroot_chk_a1 (.clk(clk), .resetn(resetn), .picorv32_core__resetn(picorv32_core.resetn), .picorv32_core__mem_done(picorv32_core.mem_done), .picorv32_core__cpu_state(picorv32_core.cpu_state), .picorv32_core__mem_do_prefetch(picorv32_core.mem_do_prefetch), .picorv32_core__mem_do_wdata(picorv32_core.mem_do_wdata), .picorv32_core__instr_sb(picorv32_core.instr_sb), .picorv32_core__instr_sh(picorv32_core.instr_sh), .picorv32_core__instr_sw(picorv32_core.instr_sw), .picorv32_core__mem_do_rinst(picorv32_core.mem_do_rinst), .picorv32_core__mem_do_rdata(picorv32_core.mem_do_rdata), .picorv32_core__trap(picorv32_core.trap), .picorv32_core__mem_state(picorv32_core.mem_state), .picorv32_core__mem_xfer(picorv32_core.mem_xfer), .picorv32_core__mem_la_read(picorv32_core.mem_la_read), .mem_axi_wdata(mem_axi_wdata));\n",
+    "tool": null,
+    "validation": "candidate"
+   }
+  ],
+  "diagnostics": [
+   {
+    "code": "UNSUPPORTED_SCOPE",
+    "message": "GenerateBlock genblk1 at picorv32.v:298 is not traversed; the module signals it may drive (picorv32_core.pcpi_mul_wr, picorv32_core.pcpi_mul_rd, picorv32_core.pcpi_mul_wait, picorv32_core.pcpi_mul_ready) end the slice."
+   },
+   {
+    "code": "UNSUPPORTED_SCOPE",
+    "message": "GenerateBlock genblk2 at picorv32.v:318 is not traversed; the module signals it may drive (picorv32_core.pcpi_div_wr, picorv32_core.pcpi_div_rd, picorv32_core.pcpi_div_wait, picorv32_core.pcpi_div_ready) end the slice."
+   },
+   {
+    "code": "UNSUPPORTED_SCOPE",
+    "message": "GenerateBlock genblk3 at picorv32.v:1238 is not traversed; the module signals it may drive (picorv32_core.alu_add_sub, picorv32_core.alu_eq, picorv32_core.alu_lts, picorv32_core.alu_ltu, picorv32_core.alu_shl, picorv32_core.alu_shr) end the slice."
+   },
+   {
+    "code": "IMPRECISE_DRIVER",
+    "message": "picorv32_axi.picorv32_core.mem_wdata: calls that change no signal were skipped: task empty_statement (empty body) (8 calls, first at picorv32.v:596)."
+   },
+   {
+    "code": "IMPRECISE_DRIVER",
+    "message": "picorv32_axi.picorv32_core.mem_state: calls that change no signal were skipped: task empty_statement (empty body) (8 calls, first at picorv32.v:596)."
+   },
+   {
+    "code": "IMPRECISE_DRIVER",
+    "message": "picorv32_axi.picorv32_core.mem_do_wdata: picorv32_core.set_mem_do_wdata is read by `mem_do_wdata <= 1` after a blocking assignment to it in the same clocked process; the value read is an intermediate that the trace does not record."
+   },
+   {
+    "code": "INTERMEDIATE_VALUE",
+    "message": "picorv32_axi.picorv32_core.mem_do_wdata reads picorv32_axi.picorv32_core.set_mem_do_wdata at an intermediate point of its process, where the trace does not record the value; those reads are treated as unknown, no branch is pruned on them, and the slice does not follow them."
+   },
+   {
+    "code": "SIGNAL_NOT_OBSERVED",
+    "message": "picorv32_axi.picorv32_core.cpuregs[0] is not present in the trace; its value is unknown and every branch that depends on it is kept."
+   },
+   {
+    "code": "SIGNAL_NOT_OBSERVED",
+    "message": "picorv32_axi.picorv32_core.cpuregs[1] is not present in the trace; its value is unknown and every branch that depends on it is kept."
+   },
+   {
+    "code": "SIGNAL_NOT_OBSERVED",
+    "message": "picorv32_axi.picorv32_core.cpuregs[2] is not present in the trace; its value is unknown and every branch that depends on it is kept."
+   },
+   {
+    "code": "SIGNAL_NOT_OBSERVED",
+    "message": "picorv32_axi.picorv32_core.cpuregs[3] is not present in the trace; its value is unknown and every branch that depends on it is kept."
+   },
+   {
+    "code": "SIGNAL_NOT_OBSERVED",
+    "message": "picorv32_axi.picorv32_core.cpuregs[4] is not present in the trace; its value is unknown and every branch that depends on it is kept."
+   },
+   {
+    "code": "SIGNAL_NOT_OBSERVED",
+    "message": "picorv32_axi.picorv32_core.cpuregs[5] is not present in the trace; its value is unknown and every branch that depends on it is kept."
+   },
+   {
+    "code": "SIGNAL_NOT_OBSERVED",
+    "message": "picorv32_axi.picorv32_core.cpuregs[6] is not present in the trace; its value is unknown and every branch that depends on it is kept."
+   },
+   {
+    "code": "SIGNAL_NOT_OBSERVED",
+    "message": "picorv32_axi.picorv32_core.cpuregs[7] is not present in the trace; its value is unknown and every branch that depends on it is kept."
+   },
+   {
+    "code": "SIGNAL_NOT_OBSERVED",
+    "message": "picorv32_axi.picorv32_core.cpuregs[8] is not present in the trace; its value is unknown and every branch that depends on it is kept."
+   },
+   {
+    "code": "SIGNAL_NOT_OBSERVED",
+    "message": "picorv32_axi.picorv32_core.cpuregs[9] is not present in the trace; its value is unknown and every branch that depends on it is kept."
+   },
+   {
+    "code": "SIGNAL_NOT_OBSERVED",
+    "message": "picorv32_axi.picorv32_core.cpuregs[10] is not present in the trace; its value is unknown and every branch that depends on it is kept."
+   },
+   {
+    "code": "SIGNAL_NOT_OBSERVED",
+    "message": "picorv32_axi.picorv32_core.cpuregs[11] is not present in the trace; its value is unknown and every branch that depends on it is kept."
+   },
+   {
+    "code": "SIGNAL_NOT_OBSERVED",
+    "message": "picorv32_axi.picorv32_core.cpuregs[12] is not present in the trace; its value is unknown and every branch that depends on it is kept."
+   },
+   {
+    "code": "SIGNAL_NOT_OBSERVED",
+    "message": "picorv32_axi.picorv32_core.cpuregs[13] is not present in the trace; its value is unknown and every branch that depends on it is kept."
+   },
+   {
+    "code": "SIGNAL_NOT_OBSERVED",
+    "message": "picorv32_axi.picorv32_core.cpuregs[14] is not present in the trace; its value is unknown and every branch that depends on it is kept."
+   },
+   {
+    "code": "SIGNAL_NOT_OBSERVED",
+    "message": "picorv32_axi.picorv32_core.cpuregs[15] is not present in the trace; its value is unknown and every branch that depends on it is kept."
+   },
+   {
+    "code": "SIGNAL_NOT_OBSERVED",
+    "message": "picorv32_axi.picorv32_core.cpuregs[16] is not present in the trace; its value is unknown and every branch that depends on it is kept."
+   },
+   {
+    "code": "SIGNAL_NOT_OBSERVED",
+    "message": "picorv32_axi.picorv32_core.cpuregs[17] is not present in the trace; its value is unknown and every branch that depends on it is kept."
+   },
+   {
+    "code": "SIGNAL_NOT_OBSERVED",
+    "message": "picorv32_axi.picorv32_core.cpuregs[18] is not present in the trace; its value is unknown and every branch that depends on it is kept."
+   },
+   {
+    "code": "SIGNAL_NOT_OBSERVED",
+    "message": "picorv32_axi.picorv32_core.cpuregs[19] is not present in the trace; its value is unknown and every branch that depends on it is kept."
+   },
+   {
+    "code": "SIGNAL_NOT_OBSERVED",
+    "message": "picorv32_axi.picorv32_core.cpuregs[20] is not present in the trace; its value is unknown and every branch that depends on it is kept."
+   },
+   {
+    "code": "SIGNAL_NOT_OBSERVED",
+    "message": "picorv32_axi.picorv32_core.cpuregs[21] is not present in the trace; its value is unknown and every branch that depends on it is kept."
+   },
+   {
+    "code": "SIGNAL_NOT_OBSERVED",
+    "message": "picorv32_axi.picorv32_core.cpuregs[22] is not present in the trace; its value is unknown and every branch that depends on it is kept."
+   },
+   {
+    "code": "SIGNAL_NOT_OBSERVED",
+    "message": "picorv32_axi.picorv32_core.cpuregs[23] is not present in the trace; its value is unknown and every branch that depends on it is kept."
+   },
+   {
+    "code": "SIGNAL_NOT_OBSERVED",
+    "message": "picorv32_axi.picorv32_core.cpuregs[24] is not present in the trace; its value is unknown and every branch that depends on it is kept."
+   },
+   {
+    "code": "SIGNAL_NOT_OBSERVED",
+    "message": "picorv32_axi.picorv32_core.cpuregs[25] is not present in the trace; its value is unknown and every branch that depends on it is kept."
+   },
+   {
+    "code": "SIGNAL_NOT_OBSERVED",
+    "message": "picorv32_axi.picorv32_core.cpuregs[26] is not present in the trace; its value is unknown and every branch that depends on it is kept."
+   },
+   {
+    "code": "SIGNAL_NOT_OBSERVED",
+    "message": "picorv32_axi.picorv32_core.cpuregs[27] is not present in the trace; its value is unknown and every branch that depends on it is kept."
+   },
+   {
+    "code": "SIGNAL_NOT_OBSERVED",
+    "message": "picorv32_axi.picorv32_core.cpuregs[28] is not present in the trace; its value is unknown and every branch that depends on it is kept."
+   },
+   {
+    "code": "SIGNAL_NOT_OBSERVED",
+    "message": "picorv32_axi.picorv32_core.cpuregs[29] is not present in the trace; its value is unknown and every branch that depends on it is kept."
+   },
+   {
+    "code": "SIGNAL_NOT_OBSERVED",
+    "message": "picorv32_axi.picorv32_core.cpuregs[30] is not present in the trace; its value is unknown and every branch that depends on it is kept."
+   },
+   {
+    "code": "SIGNAL_NOT_OBSERVED",
+    "message": "picorv32_axi.picorv32_core.cpuregs[31] is not present in the trace; its value is unknown and every branch that depends on it is kept."
+   },
+   {
+    "code": "IMPRECISE_DRIVER",
+    "message": "picorv32_axi.picorv32_core.mem_do_rinst: picorv32_core.set_mem_do_rinst is read by `mem_do_rinst <= 1` after a blocking assignment to it in the same clocked process; the value read is an intermediate that the trace does not record."
+   },
+   {
+    "code": "INTERMEDIATE_VALUE",
+    "message": "picorv32_axi.picorv32_core.mem_do_rinst reads picorv32_axi.picorv32_core.set_mem_do_rinst at an intermediate point of its process, where the trace does not record the value; those reads are treated as unknown, no branch is pruned on them, and the slice does not follow them."
+   },
+   {
+    "code": "IMPRECISE_DRIVER",
+    "message": "picorv32_axi.picorv32_core.mem_do_rdata: picorv32_core.set_mem_do_rdata is read by `mem_do_rdata <= 1` after a blocking assignment to it in the same clocked process; the value read is an intermediate that the trace does not record."
+   },
+   {
+    "code": "INTERMEDIATE_VALUE",
+    "message": "picorv32_axi.picorv32_core.mem_do_rdata reads picorv32_axi.picorv32_core.set_mem_do_rdata at an intermediate point of its process, where the trace does not record the value; those reads are treated as unknown, no branch is pruned on them, and the slice does not follow them."
+   },
+   {
+    "code": "IMPRECISE_DRIVER",
+    "message": "picorv32_axi.picorv32_core.reg_pc: picorv32_core.current_pc is read by `reg_pc <= current_pc` after a blocking assignment to it in the same clocked process; the value read is an intermediate that the trace does not record."
+   },
+   {
+    "code": "INTERMEDIATE_VALUE",
+    "message": "picorv32_axi.picorv32_core.reg_pc reads picorv32_axi.picorv32_core.current_pc at an intermediate point of its process, where the trace does not record the value; those reads are treated as unknown, no branch is pruned on them, and the slice does not follow them."
+   },
+   {
+    "code": "IMPRECISE_DRIVER",
+    "message": "picorv32_axi.picorv32_core.mem_valid: calls that change no signal were skipped: task empty_statement (empty body) (8 calls, first at picorv32.v:596)."
+   },
+   {
+    "code": "IMPRECISE_DRIVER",
+    "message": "picorv32_axi.picorv32_core.mem_la_secondword: calls that change no signal were skipped: task empty_statement (empty body) (8 calls, first at picorv32.v:596)."
+   },
+   {
+    "code": "IMPRECISE_DRIVER",
+    "message": "picorv32_axi.picorv32_core.irq_pending: picorv32_core.next_irq_pending is read by `irq_pending <= next_irq_pending & ~MASKED_IRQ` after a blocking assignment to it in the same clocked process; the value read is an intermediate that the trace does not record."
+   },
+   {
+    "code": "INTERMEDIATE_VALUE",
+    "message": "picorv32_axi.picorv32_core.irq_pending reads picorv32_axi.picorv32_core.next_irq_pending at an intermediate point of its process, where the trace does not record the value; those reads are treated as unknown, no branch is pruned on them, and the slice does not follow them."
+   },
+   {
+    "code": "IMPRECISE_DRIVER",
+    "message": "picorv32_axi.picorv32_core.reg_next_pc: picorv32_core.current_pc is read by `reg_next_pc <= current_pc` after a blocking assignment to it in the same clocked process; the value read is an intermediate that the trace does not record."
+   },
+   {
+    "code": "INTERMEDIATE_VALUE",
+    "message": "picorv32_axi.picorv32_core.reg_next_pc reads picorv32_axi.picorv32_core.current_pc at an intermediate point of its process, where the trace does not record the value; those reads are treated as unknown, no branch is pruned on them, and the slice does not follow them."
+   },
+   {
+    "code": "UNSUPPORTED_DRIVER",
+    "message": "picorv32_axi.picorv32_core.alu_ltu is not traced further: driven from GenerateBlock genblk3, which is not traversed."
+   },
+   {
+    "code": "UNSUPPORTED_DRIVER",
+    "message": "picorv32_axi.picorv32_core.alu_add_sub is not traced further: driven from GenerateBlock genblk3, which is not traversed."
+   },
+   {
+    "code": "SLICE_NODE_LIMIT",
+    "message": "The slice reached the limit of 5000 nodes; nodes beyond it were not added or expanded."
+   },
+   {
+    "code": "SVA_LATENCY_ASSUMED",
+    "message": "The candidate assertion assumes a fixed latency of 2 cycles; conditions in the intermediate cycles are not encoded."
+   }
+  ],
+  "edges": [],
+  "failure": {
+   "actual": {
+    "bits": "00000000000000000000000000000001",
+    "width": 32
+   },
+   "clock_path": "picorv32_axi.clk",
+   "detail": "Monitor check 'compare.store[24].wdata' in test_picorv32.test_compare (monitor-declared, unauthenticated; expectation origin: 'rv32.run_reference store #24 of program compare'). picorv32_axi.mem_axi_wdata maps to picorv32_axi.mem_axi_wdata and picorv32_axi.clk to picorv32_axi.clk by consumer declaration. Sampled 00000000000000000000000000000001 at 5365000 ps (settled); rising edge at 5370000 ps (before); Python failure at 5380000 ps. Expected 00000000000000000000000000000000. The waveform reproduces the sample and edge values, and the value, clock and reset were stable and available in between.",
+   "expected": {
+    "bits": "00000000000000000000000000000000",
+    "width": 32
+   },
+   "kind": "value_mismatch",
+   "mode": "cycle",
+   "observation": {
+    "cycle": 532,
+    "epoch": 0,
+    "phase": "before",
+    "time_ps": "5370000"
+   },
+   "signal_path": "picorv32_axi.mem_axi_wdata",
+   "transaction_index": null
+  },
+  "nodes": [
+   {
+    "bit_range": null,
+    "id": "mem_axi_wdata.e0c532.before",
+    "location": {
+     "end_line": 2628,
+     "line": 2628,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 532,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "5370000"
+    },
+    "signal_path": "picorv32_axi.mem_axi_wdata",
+    "value": {
+     "bits": "00000000000000000000000000000001",
+     "width": 32
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "picorv32_core.mem_la_write.e0c531.before",
+    "location": {
+     "end_line": 379,
+     "line": 379,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 531,
+     "epoch": 0,
+     "phase": "before",
+     "time_ps": "5360000"
+    },
+    "signal_path": "picorv32_axi.picorv32_core.mem_la_write",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "picorv32_core.trap.e0c530.settled",
+    "location": {
+     "end_line": 1403,
+     "line": 1403,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 530,
+     "epoch": 0,
+     "phase": "settled",
+     "time_ps": "5350000"
+    },
+    "signal_path": "picorv32_axi.picorv32_core.trap",
+    "value": {
+     "bits": "0",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "picorv32_core.mem_wordsize.e0c530.settled",
+    "location": {
+     "end_line": 1863,
+     "line": 1863,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 530,
+     "epoch": 0,
+     "phase": "settled",
+     "time_ps": "5350000"
+    },
+    "signal_path": "picorv32_axi.picorv32_core.mem_wordsize",
+    "value": {
+     "bits": "00",
+     "width": 2
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "picorv32_core.mem_state.e0c530.settled",
+    "location": {
+     "end_line": 617,
+     "line": 617,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 530,
+     "epoch": 0,
+     "phase": "settled",
+     "time_ps": "5350000"
+    },
+    "signal_path": "picorv32_axi.picorv32_core.mem_state",
+    "value": {
+     "bits": "00",
+     "width": 2
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "picorv32_core.mem_do_wdata.e0c530.settled",
+    "location": {
+     "end_line": 1961,
+     "line": 1961,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 530,
+     "epoch": 0,
+     "phase": "settled",
+     "time_ps": "5350000"
+    },
+    "signal_path": "picorv32_axi.picorv32_core.mem_do_wdata",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "picorv32_core.cpu_state.e0c528.settled",
+    "location": {
+     "end_line": 1738,
+     "line": 1738,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 528,
+     "epoch": 0,
+     "phase": "settled",
+     "time_ps": "5330000"
+    },
+    "signal_path": "picorv32_axi.picorv32_core.cpu_state",
+    "value": {
+     "bits": "00000010",
+     "width": 8
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "picorv32_core.cpu_state.e0c527.settled",
+    "location": {
+     "end_line": 1574,
+     "line": 1574,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 527,
+     "epoch": 0,
+     "phase": "settled",
+     "time_ps": "5320000"
+    },
+    "signal_path": "picorv32_axi.picorv32_core.cpu_state",
+    "value": {
+     "bits": "00100000",
+     "width": 8
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "picorv32_core.mem_do_prefetch.e0c527.settled",
+    "location": {
+     "end_line": 1573,
+     "line": 1573,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 527,
+     "epoch": 0,
+     "phase": "settled",
+     "time_ps": "5320000"
+    },
+    "signal_path": "picorv32_axi.picorv32_core.mem_do_prefetch",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "picorv32_core.instr_sw.e0c527.settled",
+    "location": {
+     "end_line": 1055,
+     "line": 1055,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 527,
+     "epoch": 0,
+     "phase": "settled",
+     "time_ps": "5320000"
+    },
+    "signal_path": "picorv32_axi.picorv32_core.instr_sw",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   },
+   {
+    "bit_range": null,
+    "id": "picorv32_core.mem_do_rinst.e0c528.settled",
+    "location": {
+     "end_line": 1957,
+     "line": 1957,
+     "source_id": "src0"
+    },
+    "observation": {
+     "cycle": 528,
+     "epoch": 0,
+     "phase": "settled",
+     "time_ps": "5330000"
+    },
+    "signal_path": "picorv32_axi.picorv32_core.mem_do_rinst",
+    "value": {
+     "bits": "1",
+     "width": 1
+    }
+   }
+  ],
+  "provenance": {
+   "case_id": null,
+   "kind": "analysis",
+   "note": "Backward dependency slice computed by src.causal from the RTL and the trace. Suspects are ranked candidates for investigation, not proof of a root cause."
+  },
+  "schema_version": 1,
+  "sources": [
+   {
+    "id": "src0",
+    "path": "picorv32.v",
+    "sha256": "f418689cbe3aefff4857e04fe594f0a19941f58af0d6dfb304dcee9187e1ba59"
+   }
+  ],
+  "status": "fail",
+  "suspects": [
+   {
+    "evidence_node_ids": [
+     "picorv32_core.mem_do_wdata.e0c530.settled",
+     "picorv32_core.mem_la_write.e0c531.before",
+     "mem_axi_wdata.e0c532.before"
+    ],
+    "id": "s1",
+    "location": {
+     "end_line": 1961,
+     "line": 1961,
+     "source_id": "src0"
+    },
+    "node_id": "picorv32_core.mem_do_wdata.e0c530.settled",
+    "rank": 1,
+    "reason": "`mem_do_wdata <= 1` may have executed at the cycle 530 clock edge (5350000 ps) and changed picorv32_axi.picorv32_core.mem_do_wdata from 1'b0 to 1'b1. It is 8 dependency hops and 1 storage boundary from the failing observation."
+   },
+   {
+    "evidence_node_ids": [
+     "picorv32_core.mem_state.e0c530.settled",
+     "picorv32_core.mem_la_write.e0c531.before",
+     "mem_axi_wdata.e0c532.before"
+    ],
+    "id": "s2",
+    "location": {
+     "end_line": 617,
+     "line": 617,
+     "source_id": "src0"
+    },
+    "node_id": "picorv32_core.mem_state.e0c530.settled",
+    "rank": 2,
+    "reason": "`mem_state <= mem_do_rinst || mem_do_rdata ? 0 : 3` executed at the cycle 530 clock edge (5350000 ps) and changed picorv32_axi.picorv32_core.mem_state from 2'b01 to 2'b00. It is 8 dependency hops and 1 storage boundary from the failing observation."
+   },
+   {
+    "evidence_node_ids": [
+     "picorv32_core.mem_la_write.e0c531.before",
+     "mem_axi_wdata.e0c532.before"
+    ],
+    "id": "s3",
+    "location": {
+     "end_line": 379,
+     "line": 379,
+     "source_id": "src0"
+    },
+    "node_id": "picorv32_core.mem_la_write.e0c531.before",
+    "rank": 3,
+    "reason": "`mem_la_write = resetn && !mem_state && mem_do_wdata` drives picorv32_axi.picorv32_core.mem_la_write to 1'b1 just before the cycle 531 clock edge. It is 6 dependency hops and 1 storage boundary from the failing observation."
+   },
+   {
+    "evidence_node_ids": [
+     "picorv32_core.trap.e0c530.settled",
+     "mem_axi_wdata.e0c532.before"
+    ],
+    "id": "s4",
+    "location": {
+     "end_line": 1403,
+     "line": 1403,
+     "source_id": "src0"
+    },
+    "node_id": "picorv32_core.trap.e0c530.settled",
+    "rank": 4,
+    "reason": "`trap <= 0` executed at the cycle 530 clock edge (5350000 ps) and left picorv32_axi.picorv32_core.trap at 1'b0. It is 7 dependency hops and 1 storage boundary from the failing observation."
+   },
+   {
+    "evidence_node_ids": [
+     "picorv32_core.mem_wordsize.e0c530.settled",
+     "mem_axi_wdata.e0c532.before"
+    ],
+    "id": "s5",
+    "location": {
+     "end_line": 1863,
+     "line": 1863,
+     "source_id": "src0"
+    },
+    "node_id": "picorv32_core.mem_wordsize.e0c530.settled",
+    "rank": 5,
+    "reason": "`mem_wordsize <= 0` executed at the cycle 530 clock edge (5350000 ps) and left picorv32_axi.picorv32_core.mem_wordsize at 2'b00. It is 8 dependency hops and 1 storage boundary from the failing observation."
+   },
+   {
+    "evidence_node_ids": [
+     "picorv32_core.cpu_state.e0c528.settled",
+     "picorv32_core.trap.e0c530.settled",
+     "mem_axi_wdata.e0c532.before"
+    ],
+    "id": "s6",
+    "location": {
+     "end_line": 1738,
+     "line": 1738,
+     "source_id": "src0"
+    },
+    "node_id": "picorv32_core.cpu_state.e0c528.settled",
+    "rank": 6,
+    "reason": "`cpu_state <= cpu_state_stmem` executed at the cycle 528 clock edge (5330000 ps) and changed picorv32_axi.picorv32_core.cpu_state from 8'b00100000 to 8'b00000010. It is 9 dependency hops and 2 storage boundaries from the failing observation."
+   },
+   {
+    "evidence_node_ids": [
+     "picorv32_core.cpu_state.e0c527.settled",
+     "mem_axi_wdata.e0c532.before"
+    ],
+    "id": "s7",
+    "location": {
+     "end_line": 1574,
+     "line": 1574,
+     "source_id": "src0"
+    },
+    "node_id": "picorv32_core.cpu_state.e0c527.settled",
+    "rank": 7,
+    "reason": "`cpu_state <= cpu_state_ld_rs1` executed at the cycle 527 clock edge (5320000 ps) and changed picorv32_axi.picorv32_core.cpu_state from 8'b01000000 to 8'b00100000. It is 10 dependency hops and 2 storage boundaries from the failing observation."
+   },
+   {
+    "evidence_node_ids": [
+     "picorv32_core.instr_sw.e0c527.settled",
+     "picorv32_core.mem_wordsize.e0c530.settled",
+     "mem_axi_wdata.e0c532.before"
+    ],
+    "id": "s8",
+    "location": {
+     "end_line": 1055,
+     "line": 1055,
+     "source_id": "src0"
+    },
+    "node_id": "picorv32_core.instr_sw.e0c527.settled",
+    "rank": 8,
+    "reason": "`instr_sw <= is_sb_sh_sw && mem_rdata_q[14:12] == 3'b010` executed at the cycle 527 clock edge (5320000 ps) and changed picorv32_axi.picorv32_core.instr_sw from 1'b0 to 1'b1. It is 10 dependency hops and 2 storage boundaries from the failing observation."
+   },
+   {
+    "evidence_node_ids": [
+     "picorv32_core.mem_do_prefetch.e0c527.settled",
+     "picorv32_core.mem_wordsize.e0c530.settled",
+     "mem_axi_wdata.e0c532.before"
+    ],
+    "id": "s9",
+    "location": {
+     "end_line": 1573,
+     "line": 1573,
+     "source_id": "src0"
+    },
+    "node_id": "picorv32_core.mem_do_prefetch.e0c527.settled",
+    "rank": 9,
+    "reason": "`mem_do_prefetch <= !instr_jalr && !instr_retirq` executed at the cycle 527 clock edge (5320000 ps) and changed picorv32_axi.picorv32_core.mem_do_prefetch from 1'b0 to 1'b1. It is 10 dependency hops and 2 storage boundaries from the failing observation."
+   },
+   {
+    "evidence_node_ids": [
+     "picorv32_core.mem_do_rinst.e0c528.settled",
+     "picorv32_core.mem_state.e0c530.settled",
+     "picorv32_core.mem_la_write.e0c531.before",
+     "mem_axi_wdata.e0c532.before"
+    ],
+    "id": "s10",
+    "location": {
+     "end_line": 1957,
+     "line": 1957,
+     "source_id": "src0"
+    },
+    "node_id": "picorv32_core.mem_do_rinst.e0c528.settled",
+    "rank": 10,
+    "reason": "`mem_do_rinst <= 1` may have executed at the cycle 528 clock edge (5330000 ps) and changed picorv32_axi.picorv32_core.mem_do_rinst from 1'b0 to 1'b1. It is 10 dependency hops and 2 storage boundaries from the failing observation."
+   }
+  ],
+  "truncated": true,
+  "waveform": null
+ },
+ "note": "Real Track B output from `waveroot explain --anchor --json` on the PicoRV32 Phase 2 capture (Verilator 5.054, macOS), slimmed: anchor plus top-10 suspects and their nodes; edges and waveform dropped. Truncation, diagnostics and sources are unchanged."
+}

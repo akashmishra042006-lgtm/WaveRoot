@@ -10,6 +10,13 @@ reads clocks, history or other artifacts.
   ``<status>:<code>``. The code is the smallest diagnostic code (or the
   canonicalization refusal code), so the bucket does not depend on diagnostic
   order.
+* A **truncated** ``fail`` report is ``unlocalized`` by default, keyed
+  ``fail:truncated``, with Track B's rank-1 line kept in ``detail``. A
+  truncated slice's missing nodes are not evidence of irrelevance (spec §12),
+  so its rank-1 is only the nearest site to the failure. On PicoRV32, bugs 1
+  and 3 both rank ``picorv32.v:1961`` (a downstream store path) first in
+  5,000-node truncated slices, and clustering them as one root cause merged two
+  bugs (P1-T3). ``localize_truncated=True`` keeps such reports localized.
 * ``compile_error`` and ``timeout`` artifacts have no report
   (:func:`sign_without_report`).
 
@@ -104,6 +111,7 @@ def sign_report(
     artifacts_root: str | None = None,
     testbench_roots: Iterable[str] = DEFAULT_TESTBENCH_ROOTS,
     unnamed_root: str | None = None,
+    localize_truncated: bool = False,
 ) -> SignedArtifact:
     """Sign an artifact that has a ``CausalReport``.
 
@@ -129,6 +137,16 @@ def sign_report(
             )
         )
 
+    if report.truncated and not localize_truncated and report.suspects:
+        sig = fallback_signature(MemberStatus.UNLOCALIZED, "fail:truncated")
+        top = min(report.suspects, key=lambda s: s.rank)
+        paths = {s.id: s.path for s in report.sources}
+        where = f"{paths[top.location.source_id]}:{top.location.line}" if top.location else "no location"
+        codes = ", ".join(sorted({d.code for d in report.diagnostics}))
+        detail = f"slice truncated ({codes}); Track B's rank-1 suspect {where} is not used as a root cause"
+        return SignedArtifact(
+            member(MemberStatus.UNLOCALIZED, sig, detail=detail), sig, report_rel, truncated=True
+        )
     try:
         cone = canonicalize(report, sources, testbench_roots=testbench_roots, unnamed_root=unnamed_root)
     except CanonicalizationError as error:

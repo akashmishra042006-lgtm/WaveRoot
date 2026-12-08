@@ -90,22 +90,48 @@ join them, but P1-T1 shows it is unsafe as a default.
    of one benchmark. Adopting it changes the identity rule, so it needs
    cluster schema 2 and a spec PR (§18.2.3). Until then, Part 2's drift should
    note this limitation.
-3. **P1-T3 PicoRV32 / Phase 2 inputs.** Run `sign_report` on the Phase 2
-   PicoRV32 reports (`benchmarks/picorv32/e2e.py`) with the recorded
-   `unnamed_root`. Check that Verilator 5.020 and 5.054 traces give the same
-   ids. Also measure the pyslang parse cost on the ~3,000-line core (cached
-   once per `(path, sha256)` per `SourceIndex`).
+3. **P1-T3 PicoRV32 / Phase 2 inputs. DONE (Dec 8).** Ran `run.py
+   --waveroot` on all three bugs, then `explain --anchor --json` and
+   `sign_report` (Verilator 5.054, macOS).
+   - **Bugs 1 and 3 got the same signature.** Both reports are truncated
+     (`SLICE_NODE_LIMIT`, 5,000 nodes, plus `UNSUPPORTED_SCOPE`/`_DRIVER`
+     caveats). Both rank `picorv32.v:1961` (`mem_do_wdata`, the downstream
+     store-data path) first, so a root-cause cluster would merge two distinct
+     bugs under the wrong line.
+   - **Decision (Dev 1):** a truncated `fail` report is `unlocalized` by
+     default (bucket `fail:truncated`). Its detail names the caveat codes and
+     Track B's rank-1 line, so nothing is hidden. A truncated slice's missing
+     nodes are not evidence of irrelevance (spec §12).
+     `sign_report(localize_truncated=True)` keeps the old behavior. None of
+     the 53 V1 reports is truncated, so their results are unchanged.
+   - Bug 2: `explain` refuses both captures (exit 2, the known protocol
+     refusal), so Part 2 should record them with
+     `sign_without_report(UNLOCALIZED, …)`.
+   - Verilator 5.020 naming (`TOP.` wrapper) and 5.054 naming (none) give the
+     same signature (test). This is simulated by renaming the 5.054 report;
+     a real 5.020 run happens only in CI.
+   - pyslang parse of the 3,049-line core: 14 ms first, 0.1 ms cached.
+   - Fixtures: `tests/fixtures/cluster/picorv32/` (slimmed: anchor plus
+     top-10 suspects). Tests rebuild the patched cores with
+     `benchmarks/picorv32/run.py:prepare`, byte-identical (SHA-256 checked).
 4. **P1-T4 Archetype coverage.** case_04 (an X-propagation bug) classifies as
    `unknown`: its rank-1 suspect is the downstream `out_data` statement, and
    the rule refuses to use run values. Consider using the anchor's
    `FailureKind.UNKNOWN_VALUE`. That is seed-dependent in principle, so
    measure it on the held-out schedules first. Keep `unknown` rather than
    guess.
-5. **P1-T5 Integration test.** Add an `integration`-marked test that reruns
-   `waveroot analyze` on a few schedules per case and asserts one cluster per
-   bug, so Track B ranking changes show up in CI rather than only through the
-   committed fixtures. Refresh the fixtures with
-   `tests/fixtures/cluster/real/` regenerated the same way.
+5. **P1-T5 Integration test. DONE (Dec 8).**
+   `test_live_analyze_runs_cluster_without_mixing_bugs` (integration, about
+   50 s) reruns `waveroot analyze --json` through the CLI on 3 schedules per
+   case, including FIFO `held_out_01` (rank-1 at line 40). It asserts:
+   - every run is localized;
+   - no cluster mixes two bugs;
+   - cases 2–4 get one cluster each, and the FIFO gets 1 or 2;
+   - the opt-in same-driver rule gives one cluster per bug.
+
+   Local result: FIFO 2, others 1. Regenerating the committed fixtures uses
+   the same CLI (`waveroot analyze <manifest> --variant mutant --schedule <s>
+   --json`, waveform window dropped).
 6. **P1-T6 Representative confidence.** Track B has no localization
    confidence score; today's proxy is not-truncated plus the smallest graph.
    If Track B adds a score, use it first.
