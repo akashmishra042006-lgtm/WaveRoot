@@ -5,7 +5,7 @@
    (descending), then id. A group joins the first earlier *primary* group that
    either
 
-   * drives the same register (``merge_same_driver``, default on): equal
+   * drives the same register (``merge_same_driver``, **default off**): equal
      ``rtl_file``, ``module_name``, ``signal_stem`` and ``archetype``, differing
      only in line span or predicates; or
    * has a representative whose top-5 suspect set has Jaccard similarity at
@@ -16,12 +16,16 @@
    chaining), and fallback buckets are never merged. Merged members keep their
    own ``signature_id`` and the cluster lists them in ``merged_signature_ids``.
 
-   Why the same-driver rule exists: Track B's rank-1 line for one bug varies
-   by seed. On ``case_01_fifo_wrap`` (bug at ``fifo.sv:38``), 4 of 9 failing
-   schedules rank the sibling ``wptr <= wptr + 1`` (line 40) first, and their
-   top-5 sets share only 4 of 6 lines with the others (Jaccard 0.67). Without
-   the rule, one bug becomes two clusters. The cost: two different bugs in the
-   logic of one register would share a cluster, visibly.
+   Why the same-driver rule exists, and why it is off by default: Track B's
+   rank-1 line for one bug varies by seed. On ``case_01_fifo_wrap`` (bug at
+   ``fifo.sv:38``), 4 of 9 failing schedules rank the sibling
+   ``wptr <= wptr + 1`` (line 40) first (Jaccard 0.67 with the rest), so one
+   bug becomes two clusters; the rule joins them (ARI 0.0 -> 1.0). But with a
+   second, real bug at line 40, the rule grows the mixed cluster from 12 to 17
+   runs and points its representative at the wrong bug (ARI 0.195 -> 0.019;
+   ``docs/plan_p3_part1.md``, P1-T1). Splitting is the safer error, so the rule
+   is opt-in and :func:`related_by_driver` lets displays link such clusters
+   without merging them.
 3. **Representative.** Within the primary's own-signature members: not
    truncated first, then the smallest causal graph (nodes plus edges), then
    ``(test_name, artifact_path)``.
@@ -41,7 +45,7 @@ from src.cluster.signature import SignedArtifact
 
 DEFAULT_FUZZY_THRESHOLD: Final = 0.80
 
-__all__ = ["DEFAULT_FUZZY_THRESHOLD", "group", "jaccard"]
+__all__ = ["DEFAULT_FUZZY_THRESHOLD", "group", "jaccard", "related_by_driver"]
 
 
 def jaccard(a: frozenset[tuple[str, int]], b: frozenset[tuple[str, int]]) -> float:
@@ -78,7 +82,7 @@ def group(
     artifacts: Sequence[SignedArtifact],
     *,
     fuzzy_threshold: float | None = DEFAULT_FUZZY_THRESHOLD,
-    merge_same_driver: bool = True,
+    merge_same_driver: bool = False,
 ) -> tuple[FailureCluster, ...]:
     """Cluster ``artifacts``. ``fuzzy_threshold=None`` and ``merge_same_driver=False``
     together give exact-signature clusters only."""
@@ -135,3 +139,21 @@ def _cluster(g: _Group) -> FailureCluster:
         merged_signature_ids=tuple(sorted({a.signature.signature_id for a in g.merged})),
         suggested_sva=rep.assertion,
     )
+
+
+def related_by_driver(clusters: Sequence[FailureCluster]) -> dict[str, tuple[str, ...]]:
+    """For each ``root_cause`` cluster, the other clusters whose signature drives
+    the same register (same file, module, signal and archetype), sorted by id.
+
+    A display hint ("same register as ..."), never a merge: the clusters may be
+    one bug that Track B ranked differently by seed, or two bugs.
+    """
+    keys: dict[str, tuple[str, str, str, str]] = {}
+    for c in clusters:
+        cone = c.signature.normalized_cone
+        if cone is not None:
+            keys[c.signature.signature_id] = (cone.rtl_file, cone.module_name, cone.signal_stem, cone.archetype.value)
+    return {
+        sid: tuple(sorted(other for other, k in keys.items() if k == key and other != sid))
+        for sid, key in keys.items()
+    }

@@ -22,8 +22,10 @@ and owns `src/cluster/canonicalize.py`, `signature.py`, `grouper.py` and
   `<status>:<smallest diagnostic code>`, and canonicalization refusals to
   `canonicalize:<CODE>`.
 - **`grouper.py`**: exact grouping by `signature_id`, then a disclosed
-  near-duplicate pass (same driven register, or top-5 Jaccard ≥ 0.80),
-  comparing against primaries only. The representative is not truncated, has
+  near-duplicate pass (top-5 Jaccard ≥ 0.80; the same-driven-register rule
+  is opt-in after P1-T1), comparing against primaries only.
+  `related_by_driver` links same-register clusters for displays without
+  merging them. The representative is not truncated, has
   the smallest graph, and is then picked by key. Drift is left `unknown` for
   Part 2.
 
@@ -31,11 +33,12 @@ and owns `src/cluster/canonicalize.py`, `signature.py`, `grouper.py` and
 
 `waveroot analyze --json` ran on every mutant schedule of the four V1
 benchmarks (on macOS, Verilator 5.054 / Icarus 13.0). **41 failing schedules →
-4 clusters, one per injected bug, no false merges and no split bugs.**
+5 clusters by default, with no false merges.** The FIFO bug splits in two,
+and the opt-in same-driver rule gives exactly 4 (one per bug).
 
-| Bug | Failing schedules | Exact ids | Cluster top suspect | Archetype |
+| Bug | Failing schedules | Exact ids | Top suspect(s) | Archetype |
 | --- | --- | --- | --- | --- |
-| case_01 FIFO wrap (truth `fifo.sv:38`) | 9 | **2** (38 ×5, 40 ×4) | `fifo.sv:38` (40 merged, disclosed) | counter_or_ptr_wrap |
+| case_01 FIFO wrap (truth `fifo.sv:38`) | 9 | **2** (38 ×5, 40 ×4) | `fifo.sv:38`, `fifo.sv:40` (linked by `related_by_driver`) | counter_or_ptr_wrap |
 | case_02 AXI skid (truth `elastic.sv:31`) | 12 | 1 | `elastic.sv:31` | handshake_drop |
 | case_03 MAC overflow | 9 | 1 | `mac.sv:23-25` | arithmetic_overflow |
 | case_04 ALU X-prop | 11 | 1 | `alu.sv:26` | unknown |
@@ -45,18 +48,41 @@ the important finding.** Track B's rank-1 line varies by seed for one bug: 4
 of 9 schedules rank the sibling `wptr <= wptr + 1` (line 40) first, and their
 top-5 sets share only 4 of 6 lines with the rest (Jaccard 0.67). So the
 playbook's top-5 Jaccard rule alone leaves one bug as two clusters. The
-same-driver rule (same file, module, driven register and archetype) joins
-them. It is on by default and always listed in `merged_signature_ids`.
+same-driver rule (same file, module, driven register and archetype) would
+join them, but P1-T1 shows it is unsafe as a default.
 
 ## Polish tickets (Opus 5.5, medium; one commit each)
 
-1. **P1-T1 False-merge check for the same-driver rule.** Build a two-bug
-   FIFO variant (one bug at `fifo.sv:38`, another in the `wptr` increment at
-   line 40, triggered by disjoint schedules). Record whether the rule merges
-   them; it will. Then decide with the team between keeping the rule on
-   (bugs in one register's logic share a cluster, disclosed) and gating it on
-   predicate overlap. Add the result to this doc. *Needs a Dev 2/3 decision*,
-   because it changes `ClusterReport` contents.
+1. **P1-T1 False-merge check for the same-driver rule. DONE (Dec 8).**
+   Fixture `tests/fixtures/cluster/two_bug/`: the case_01 FIFO with the
+   shipped bug fixed and a **different** bug at line 40 (`wptr + 3'd2`). Real
+   Track B reports on all 12 schedules. Grouped together with the shipped
+   bug's 9 runs:
+
+   | Suite | exact / Jaccard | same-driver |
+   | --- | --- | --- |
+   | Bug A only (9 runs) | 2 clusters, ARI 0.000 | 1 cluster, ARI 1.000 |
+   | Bugs A + B (21 runs) | 3 clusters (A 5 · A 4 + B 8 · B 4 on `rptr:46`), ARI 0.195 | 2 clusters (A 9 + B 8 · B 4), ARI 0.019 |
+
+   Findings:
+   - **No rank-1 identity can separate these bugs.** Track B ranks line 40
+     first for 4 of bug A's runs, so they carry the same evidence as bug B's
+     runs and share an exact signature.
+   - The same-driver rule grows that mix from 12 to 17 runs, and the
+     representative points at line 40 (bug B) for all 9 of bug A's runs.
+   - Bug B also splits across registers (`wptr:40` and `rptr:46`), which no
+     driver rule fixes.
+
+   **Decision (Dev 1): the same-driver rule is opt-in (`merge_same_driver=
+   False` by default).** Splitting is the safer error: a split shows a bug
+   twice, while a merge hides one behind the wrong representative.
+   `related_by_driver(clusters)` gives displays a "same register as …" link
+   instead. **Consequence for the Phase 3 gate:** "ARI = 1.0, zero false
+   merges" on the regression suite cannot be met by grouping alone while
+   Track B's rank-1 line varies by seed. The lever is Track B ranking (the
+   0.3.0 work, #67/#88), not this module. Dev 3's `expected_clusters.json`
+   should record the expected split for case_01 rather than assume one
+   cluster per bug.
 2. **P1-T2 Line-shift robustness across commits.** Signatures hash line
    numbers, so an unrelated edit above a bug turns a `persistent` cluster
    into `resolved` plus `new`. Prototype an identity based on the statement's
@@ -94,5 +120,5 @@ them. It is on by default and always listed in `merged_signature_ids`.
   `drift_status` and `first_seen_commit` with `model_copy`, and assemble
   `ClusterReport` counts from the members.
 - **Part 3 (CLI):** `--fuzzy-threshold` maps to `group(fuzzy_threshold=…)`,
-  with `None` meaning off. Expose `merge_same_driver` as
-  `--no-same-driver-merge`.
+  with `None` meaning off. Expose `merge_same_driver` as an opt-in
+  `--merge-same-driver`, and show `related_by_driver` links in the table.

@@ -29,7 +29,7 @@ from src.cluster.contracts import (
     MemberStatus,
     SignatureKind,
 )
-from src.cluster.grouper import group, jaccard
+from src.cluster.grouper import group, jaccard, related_by_driver
 from src.cluster.signature import SignedArtifact, sign_report, sign_without_report
 from src.contracts import AnchorSource, CausalReport
 
@@ -297,32 +297,74 @@ def timeout(test: str, seed: int) -> SignedArtifact:
                                detail="worker exceeded 120 s")
 
 
-def test_all_real_reports_cluster_one_per_bug() -> None:
-    """Every real failing schedule of the four benchmarks: one cluster per
-    injected bug, no split and no false merge, with the documented merges."""
-    names = all_real()
-    clusters = group([sign(n, test=n.split("__")[0]) for n in names])
-    by_case: dict[str, set[str]] = {}
+def clusters_by_case(clusters: Any) -> dict[str, int]:
+    """Clusters per benchmark case; asserts no cluster mixes two cases."""
+    per_case: dict[str, int] = {}
     for c in clusters:
         cases = {m.test_name for m in c.members}
         assert len(cases) == 1, f"false merge: {cases}"
         case = cases.pop()
-        assert case not in by_case, f"split bug: {case}"
-        by_case[case] = {m.signature_id for m in c.members}
-    assert set(by_case) == {n.split("__")[0] for n in names}
+        per_case[case] = per_case.get(case, 0) + 1
+    return per_case
 
 
-def test_same_driver_rule_is_what_joins_the_fifo_split() -> None:
+def test_all_real_reports_never_mix_bugs() -> None:
+    """Every real failing schedule of the four benchmarks. Default grouping
+    never mixes two bugs; it splits the FIFO bug in two because Track B's
+    rank-1 line varies by seed (P1-T1). The opt-in same-driver rule gives one
+    cluster per bug on this suite."""
+    names = all_real()
+    signed = [sign(n, test=n.split("__")[0]) for n in names]
+    assert clusters_by_case(group(signed)) == {
+        "case_01_fifo_wrap": 2, "case_02_axi_skid": 1, "case_03_mac_overflow": 1, "case_04_alu_xprop": 1,
+    }
+    assert set(clusters_by_case(group(signed, merge_same_driver=True)).values()) == {1}
+
+
+def test_same_driver_rule_joins_the_fifo_split_only_when_asked() -> None:
     names = [n for n in all_real() if n.startswith("case_01")]
     signed = [sign(n, test=n.split("__")[0]) for n in names]
     assert len({a.member.signature_id for a in signed}) == 2  # Track B's rank-1 varies by seed
-    exact = group(signed, fuzzy_threshold=None, merge_same_driver=False)
-    jaccard_only = group(signed, merge_same_driver=False)
-    merged = group(signed)
-    assert len(exact) == len(jaccard_only) == 2
+    exact = group(signed, fuzzy_threshold=None)
+    assert len(exact) == len(group(signed)) == 2
+    related = related_by_driver(exact)
+    assert related[exact[0].signature.signature_id] == (exact[1].signature.signature_id,)  # linked, not merged
+    merged = group(signed, merge_same_driver=True)
     assert len(merged) == 1 and len(merged[0].merged_signature_ids) == 1
     rep = merged[0].representative_member
     assert (rep.top_suspect_file, rep.top_suspect_line) == ("rtl/mutant/fifo.sv", 38)  # the larger group
+
+
+TWO_BUG = REPO / "tests/fixtures/cluster/two_bug"
+
+
+def test_two_bugs_in_one_register_characterization() -> None:
+    """P1-T1, measured: bug A (shipped, line 38) and bug B (line 40, fixture).
+    Track B ranks line 40 first for 4 of A's runs, so those runs carry the
+    same evidence as B's and share an exact signature: no rank-1 identity can
+    separate them. The same-driver rule makes the mix larger, which is why
+    it is off by default."""
+    signed, truth = [], {}
+    for n in [n for n in all_real() if n.startswith("case_01")]:
+        a = sign(n, test="A")
+        signed.append(a)
+        truth[a.member.key()] = "A"
+    for f in sorted((TWO_BUG / "reports").glob("*.json")):
+        report = CausalReport.model_validate(json.loads(f.read_text())["causal"])
+        a = sign_report(report, test_name="B", artifact_path=f"B/{f.stem}", report_path=f"B/{f.stem}/r.json",
+                        anchor_source=None, sources=SourceIndex(TWO_BUG))
+        assert a.member.status is MemberStatus.LOCALIZED
+        signed.append(a)
+        truth[a.member.key()] = "B"
+
+    def mix(clusters: Any) -> list[tuple[int, int]]:
+        return sorted(
+            (sum(truth[m.key()] == "A" for m in c.members), sum(truth[m.key()] == "B" for m in c.members))
+            for c in clusters
+        )
+
+    assert mix(group(signed)) == [(0, 4), (4, 8), (5, 0)]  # rptr:46 (B), wptr:40 (mixed), wptr:38 (A)
+    assert mix(group(signed, merge_same_driver=True)) == [(0, 4), (9, 8)]
 
 
 def test_grouping_is_independent_of_input_order() -> None:
