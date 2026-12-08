@@ -1,0 +1,176 @@
+# Phase 3, Part 2: discovery, batch runner and history store (Dev 2 / Track B)
+
+Part 2 of `docs/PHASE3_PLAYBOOK.md` (Step 1B), on `feat/p3-batch-store`.
+Spec §18 and `src/cluster/contracts.py` are the source of truth; the playbook
+is background, and where they differ the spec wins. December 8, 2026.
+
+## Dependencies
+
+| Needs | From | State |
+| --- | --- | --- |
+| Cluster contracts, `scanned_artifacts`, exit codes, store ruling (§18, §18.4.4, §18.5.5) | Dev 1 | Merged (#90, #93) |
+| `sign_report` / `sign_without_report` / `group` | Part 1, Dev 1 | #91, open. This branch merges it in, so it is stacked on #91 until #91 lands; then rebase on `main`. |
+| `waveroot cluster` calls `build_cluster_report(artifacts_dir, BuildOptions)` | Part 3, Dev 3 | #94, open; asked to import `BuildOptions` from `src/cluster/options.py` |
+| Regression suite (`runs/<case>/<schedule>/<variant>/report.json`) | Part 3, Dev 3 | Merged (#92) |
+
+## Done in Step 1B (core)
+
+- `src/cluster/options.py`: `BuildOptions`, keeping the first six fields in
+  #94's positional order. Also `BatchUnusableError`, and `HistoryStoreError`
+  as its subclass (both are exit 2).
+- `src/cluster/discovery.py`: walks the artifacts root and classifies run
+  records, saved bare `CausalReport`s and cocotb anchor captures.
+  - It counts passing artifacts as scanned.
+  - A recognized but unreadable file is a failing artifact with a `problem`
+    code. This includes a 0-byte `report.json`.
+  - Copies are deduplicated deterministically.
+  - Our own `.waveroot/cluster/` output, anchor sidecars and other hidden
+    directories are skipped.
+- `src/cluster/batch.py`: `build_cluster_report`. It discovers, signs with
+  `options.workers` threads, groups and classifies drift.
+  - Every bad artifact becomes a fallback member and never aborts the batch:
+    build failure, simulation or Track B timeout, unknown case, invalid
+    capture, or an internal error.
+  - A run record's trace scope is built from its own `trace_scope_prefix`
+    plus the manifest's top and DUT instance, as `src/app/adapters.py` does.
+    So Verilator 5.020's `TOP.` signs like no prefix.
+  - An anchor's representative report is written under
+    `.waveroot/cluster/reports/<run_id>/`.
+- `src/cluster/store.py`: `HistoryStore`, using SQLite in WAL mode with a busy
+  timeout and one `BEGIN IMMEDIATE` per run, plus `save_report` and
+  `load_latest` with a per-branch `latest` pointer.
+  - It stores what §18.4.4 allows. Each loaded signature is re-validated
+    (its id is recomputed).
+  - It records the source mode and refuses to mix modes.
+  - Ids are matched only within one schema version and one branch.
+  - Drift rules (for §18.4.3 review) are in its module docstring. In short:
+    absent is not passed. A signature is `resolved`, and a gap counts toward
+    `flaky`, only when every test that hit it was scanned again and passed.
+- `tests/test_cluster_batch.py`: 21 tests. Run records wrap Part 1's committed
+  real Track B reports. Anchors use a mocked resolver. Each store test uses
+  its own temporary SQLite database. The tests cover:
+  - the drift transitions;
+  - the lookback window;
+  - branch isolation;
+  - the source-mode refusal and a tampered row;
+  - a garbage database file and a duplicate run id;
+  - 4 concurrent runs on one database;
+  - output that is the same with 1 or 6 workers.
+
+## Deviations from the playbook (to confirm in review)
+
+1. **Threads with bounded subprocesses, not `ProcessPoolExecutor`.**
+   `src/app/bounded.py` already runs Track B in a fresh interpreter that is
+   killed at its deadline (`subprocess`, deliberately not `fork` or
+   `multiprocessing` spawn). Batch workers are threads that each wait on one
+   such child. The benefits:
+   - a stuck trace is killed rather than leaving a pool worker running;
+   - no pyslang object ever crosses a process boundary, which meets that
+     Phase 3 gate by construction;
+   - Part 1's `SourceIndex`, which doesn't pickle once warm (#91 review A), is
+     never pickled.
+
+   Signing shares one `SourceIndex` per source root, behind a lock.
+2. **Single elaboration is not done yet** (P2-T1). Run records and saved
+   reports are already analyzed, so the batch elaborates nothing for them.
+   Anchor captures go through Track C's `resolve_anchor`, which elaborates
+   once per capture inside its child process. Reusing one graph needs a seam
+   in `src/app/anchor.py`, which is Track C's file.
+3. **`representative_report_path` of a run-record cluster names the run
+   record itself.** That record contains the `CausalReport`, and
+   `src.app.explain.load` already reads both kinds. Track C's representative
+   route (P3C-04) should use that loader. Anchor clusters name the extracted
+   report that the batch writes.
+4. **Log + waveform pairs are not discovered yet** (P2-T4). They need
+   per-regression clock and reset declarations, which a directory scan can't
+   guess.
+5. **Ticket 0 (pywellen)** is formally triggered by the precheck ("shells
+   out"), but measured at 0.10 s per trace. It goes last and is done only if
+   P2-T7 measures over 1.5 s.
+
+## Tickets (sequential; Opus 5.5 at `/effort medium`)
+
+Each ticket: stay inside Part 2's files unless the ticket says it
+coordinates; add tests; `uv run mypy src/` and `uv run pytest` green; one
+commit. Never modify `src/cluster/contracts.py` on this branch.
+
+### P2-T1 Single elaboration for anchor captures (coordinate with Dev 3)
+Propose to Track C an optional `design_graph: Path | None` on `AnalysisInputs`.
+When it is set, `AnchorCausal.analyze` would:
+- load the graph with `load_design_graph(text, root=...)`, which re-hashes its
+  sources (`verify_sources`) so a stale graph is never sliced silently;
+- call `slice_failure` instead of `analyze_failure`.
+
+Batch side, which is ours:
+- group failing anchors by the key `sha256(sorted (relpath, sha256) of the
+  RTL files, top)`;
+- build each graph once with `build_design_graph`, in a bounded child, so an
+  elaboration that hangs is killed too;
+- write it with `dump_design_graph` to
+  `.waveroot/cluster/graphs/<key>.json`, and pass the path.
+
+Test: across a 24-capture batch of 2 designs, `build_design_graph` is called
+exactly twice (count it with a monkeypatch in the child or with a marker
+file). This meets the gate "pyslang elaborates once per unique RTL design".
+
+### P2-T2 CLI flags for the extra options (Track C wires `src/app/cli.py`)
+Hand Dev 3 the flag list. Each maps to a `BuildOptions` field:
+- `--rtl-root`, `--trace-scope`, `--unnamed-root`, `--trace-timeout`;
+- `--case-dir` (repeatable), `--localize-truncated`;
+- `--history-without-source`, `--lookback`;
+- `--fuzzy-threshold` / `--no-fuzzy`, `--merge-same-driver`.
+
+Check that #94 catches `BatchUnusableError` and its subclass as exit 2 (our
+#94 review A).
+
+### P2-T3 Report storage for the API
+Default reports directory: `.waveroot/clusters/`, next to `--db`. The CLI
+calls `save_report` after a successful build, and the API (P3C-04) calls
+`load_latest(dir, branch)`. Agree the default location with Dev 3. Then add a
+test that a half-written pointer is never observed: concurrent
+`save_report`/`load_latest` in two threads.
+
+### P2-T4 Log + waveform pairs
+Discover `(sim.log, *.fst|*.vcd)` directories. Read clock and reset from an
+explicit `.waveroot.yml` passed with `--config`, never looked up implicitly.
+Then call Track C's `resolve_log`, with the same fallback mapping as anchors:
+`CAUSAL_TIMEOUT` is a timeout, a refusal is `log:<status>:<code>`. A 0-byte
+`.fst` or a compile-error `.log` must become one member and leave the rest of
+the batch alone (gate "corrupted artifact isolation").
+
+### P2-T5 Passing tests for cocotb regressions
+A cocotb regression writes captures only for failures. Without its passing
+tests, drift can never clear a signature, so it never reports `resolved` or
+`flaky`. Read cocotb's `results.xml` (JUnit) beside the captures so passing
+tests count as scanned outcomes. Until then, anchor-only regressions report
+honestly, if conservatively: `persistent`, never `resolved`.
+
+### P2-T6 Use Part 1's scope helper
+#91 review B asks Part 1 for one public helper that builds the declared trace
+scope from a run record. When it lands, replace the inline
+`f"{prefix}{top}.{dut_instance}"` in `_sign_run_record`, and keep
+`test_verilator_top_prefix_signs_like_no_prefix`.
+
+### P2-T7 Regression suite run (integration; with Dev 3's P3C-07)
+An integration test that:
+- runs `generate.py` on a small `--seeds`;
+- runs `build_cluster_report` across two simulated commits with a temporary
+  database;
+- times each trace, which decides Ticket 0.
+
+**Don't tune** the batch or drift logic on the suite before P3C-07 records
+its first grade (Dev 3's request on #94).
+
+### P2-T8 Two processes, one database
+The gate asks for two concurrent `waveroot cluster --db` runs. The unit test
+uses threads, so add an integration test with two OS processes
+(`subprocess`), on Linux CI and WSL.
+
+### P2-T9 Drift rules into the spec (coordinate with Dev 1)
+After the Part 2 PR's review settles §18.4.3, Dev 1 folds the rules from
+`store.py`'s docstring into `spec.md` §18.4 in a contract PR.
+
+### Ticket 0 (last, conditional) Native FST reader
+Only if P2-T7 measures over 1.5 s per trace: a `pywellen` reader in Track A's
+`src/waveform/`. That is Track A's directory, so it's a proposal to Track A,
+not a change from this branch.

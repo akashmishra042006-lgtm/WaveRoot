@@ -1,0 +1,430 @@
+"""Cluster a regression's artifacts into a ``ClusterReport`` (spec §18; Phase 3 Part 2).
+
+``build_cluster_report(artifacts_dir, options)`` is the seam ``waveroot cluster
+ARTIFACTS_DIR`` calls (#94):
+
+1. **Discover** every artifact (``src.cluster.discovery``). Nothing scanned is
+   ``BatchUnusableError`` (exit 2).
+2. **Sign** each failing artifact through Part 1's seam (``sign_report`` /
+   ``sign_without_report``), ``options.workers`` at a time:
+
+   * a run record carries its own ``CausalReport``; it is signed against its
+     case directory (``ARTIFACTS_DIR/cases/<case_id>`` or ``options.case_dirs``)
+     with the trace scope the analysis declared (the record's trace prefix,
+     the manifest's top and DUT instance, as ``src/app/adapters.py`` built it);
+   * a saved bare ``CausalReport`` is signed against ``options.rtl``'s source
+     root and ``options.trace_scope``;
+   * an anchor capture is resolved and analyzed with Track C's
+     ``resolve_anchor``, which runs Track B in a killable child process bounded
+     by ``options.trace_timeout_s`` (``src/app/bounded.py``). Its report is
+     written under ``ARTIFACTS_DIR/.waveroot/cluster/reports/<run_id>/`` when it
+     is a cluster's representative, so ``representative_report_path`` names a
+     file inside the artifacts root.
+
+   One artifact that is unreadable, fails to build, times out or raises
+   becomes a member of its fallback bucket with a ``detail``; it never aborts
+   the batch (spec §18.5.5).
+3. **Group** with Part 1's ``group``.
+4. **Drift**: with ``options.db``, classify against and record into the
+   history store in one transaction (``src.cluster.store``); without it every
+   cluster's drift is ``unknown``.
+
+Workers are threads. Track B's expensive work already runs in a separate,
+killable interpreter per artifact (the ``src/app/bounded.py`` convention:
+``subprocess``, never ``fork`` or ``multiprocessing``), so no pyslang object
+crosses a process boundary and a stuck analysis is killed at its deadline
+rather than leaving a zombie pool worker. Signing (a syntax-only parse of each
+source file, cached per source root) is cheap and runs under a lock.
+
+Track B elaborates once per anchor capture inside its child process. Building
+the design graph once per ``(rtl_files, top)`` and handing it to every child
+needs a Track C seam in ``src/app/anchor.py``; it is ticket P2-T1 in
+``docs/plan_p3_part2.md``. Run records and saved reports need no elaboration.
+"""
+
+from __future__ import annotations
+
+import json
+import secrets
+import threading
+from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Final
+
+from src.app.anchor import AnalysisInputs, AnchorInputError, AnchorOutcome, resolve_anchor, rtl_sources
+from src.app.service import CaseManifest, ManifestError, load_manifest
+from src.cluster.canonicalize import SourceFacts, SourceIndex
+from src.cluster.contracts import (
+    CLUSTER_SCHEMA_VERSION,
+    ClusterMember,
+    ClusterReport,
+    FailureCluster,
+    MemberStatus,
+    ResolvedSignature,
+    RootCauseSignature,
+)
+from src.cluster.discovery import OUTPUT_DIR, Artifact, ArtifactKind, Discovery, discover
+from src.cluster.grouper import group
+from src.cluster.options import BatchUnusableError, BuildOptions
+from src.cluster.signature import SignedArtifact, sign_report, sign_without_report
+from src.cluster.store import HistoryStore, TestOutcome
+from src.contracts import AnchorSource, CausalReport, Provenance, ProvenanceKind
+
+__all__ = ["BuildOptions", "build_cluster_report", "sign_artifact", "signed_batch"]
+
+_COMMIT_CHARS: Final = frozenset("0123456789abcdef")
+# Track C's analysis diagnostic for a Track B run stopped at its time limit.
+CAUSAL_TIMEOUT: Final = "CAUSAL_TIMEOUT"
+
+
+class _LockedSourceIndex(SourceIndex):
+    """Part 1's ``SourceIndex``, safe to share between worker threads."""
+
+    def __init__(self, source_root: Path) -> None:
+        super().__init__(source_root)
+        self._lock = threading.Lock()
+
+    def facts(self, path: str, sha256: str, line_start: int, line_end: int) -> SourceFacts:
+        with self._lock:
+            return super().facts(path, sha256, line_start, line_end)
+
+
+@dataclass(frozen=True)
+class _CaseContext:
+    directory: Path
+    manifest: CaseManifest
+
+
+class _Context:
+    """Shared, thread-safe state for one batch."""
+
+    def __init__(self, root: Path, options: BuildOptions, run_id: str) -> None:
+        self.root = root
+        self.options = options
+        self.run_id = run_id
+        self._lock = threading.Lock()
+        self._indexes: dict[Path, _LockedSourceIndex] = {}
+        self._cases: dict[str, _CaseContext | None] = {}
+        self.analyzed: dict[str, CausalReport] = {}  # planned report path -> report (anchors)
+
+    def remember(self, report_path: str, report: CausalReport) -> None:
+        with self._lock:
+            self.analyzed[report_path] = report
+
+    def index(self, source_root: Path) -> _LockedSourceIndex:
+        key = source_root.resolve()
+        with self._lock:
+            if key not in self._indexes:
+                self._indexes[key] = _LockedSourceIndex(key)
+            return self._indexes[key]
+
+    def case(self, case_id: str) -> _CaseContext | None:
+        with self._lock:
+            if case_id in self._cases:
+                return self._cases[case_id]
+        found: _CaseContext | None = None
+        for base in (self.root / "cases", *self.options.case_dirs):
+            manifest_path = base / case_id / "manifest.json"
+            if manifest_path.is_file():
+                try:
+                    found = _CaseContext(manifest_path.parent.resolve(), load_manifest(manifest_path))
+                except (OSError, ValueError, ManifestError):
+                    found = None
+                break
+        with self._lock:
+            self._cases[case_id] = found
+        return found
+
+
+# --------------------------------------------------------------------------
+# Signing one artifact
+# --------------------------------------------------------------------------
+
+
+def _fallback(
+    artifact: Artifact,
+    status: MemberStatus,
+    key: str,
+    detail: str,
+    *,
+    anchor_source: AnchorSource | None = None,
+    fail_time_ps: int | None = None,
+) -> SignedArtifact:
+    return sign_without_report(
+        status,
+        test_name=artifact.test_name,
+        artifact_path=artifact.rel_path,
+        detail=detail,
+        anchor_source=anchor_source,
+        fail_time_ps=fail_time_ps,
+        fallback_key=key,
+    )
+
+
+def _sign_causal(
+    artifact: Artifact,
+    report: CausalReport,
+    ctx: _Context,
+    *,
+    source_root: Path,
+    trace_scope: str | None,
+    report_path: str,
+    anchor_source: AnchorSource | None,
+    key_prefix: str,
+) -> SignedArtifact:
+    try:
+        return sign_report(
+            report,
+            test_name=artifact.test_name,
+            artifact_path=artifact.rel_path,
+            anchor_source=anchor_source,
+            report_path=report_path,
+            sources=ctx.index(source_root),
+            trace_scope=trace_scope,
+            unnamed_root=ctx.options.unnamed_root if trace_scope is None else None,
+            localize_truncated=ctx.options.localize_truncated,
+        )
+    except ValueError as error:  # a pass report under a failing artifact
+        return _fallback(artifact, MemberStatus.UNLOCALIZED, f"{key_prefix}:causal_{report.status.value}",
+                         str(error), anchor_source=anchor_source)
+
+
+def _diagnostic_codes(data: Mapping[str, Any]) -> list[tuple[str, str]]:
+    found = []
+    for item in data.get("diagnostics") or []:
+        if isinstance(item, dict) and isinstance(item.get("code"), str):
+            found.append((item["code"], str(item.get("message", ""))))
+    return found
+
+
+def _sign_run_record(artifact: Artifact, ctx: _Context) -> SignedArtifact:
+    data = json.loads(artifact.path.read_text(encoding="utf-8"))
+    status = str(data.get("status"))
+    run = data.get("run") if isinstance(data.get("run"), dict) else None
+    run_status = run.get("status") if run else None
+    message = str(run.get("message")) if run else ""
+    diagnostics = _diagnostic_codes(data)
+    detail = "; ".join(f"{c}: {m}" for c, m in diagnostics) or message or f"run record status {status}"
+    src = AnchorSource.GOLDEN_DIFF
+    if run_status == "build_failed":
+        return _fallback(artifact, MemberStatus.COMPILE_ERROR, "record:build_failed", message or detail,
+                         anchor_source=src)
+    if run_status == "timeout":
+        return _fallback(artifact, MemberStatus.TIMEOUT, "simulation", message or detail, anchor_source=src)
+    causal = data.get("causal")
+    if causal is None:
+        codes = sorted(c for c, _ in diagnostics)
+        if CAUSAL_TIMEOUT in codes:
+            return _fallback(artifact, MemberStatus.TIMEOUT, "causal", detail, anchor_source=src)
+        key = f"record:{status}:{codes[0]}" if codes else f"record:{status}"
+        return _fallback(artifact, MemberStatus.UNLOCALIZED, key, detail, anchor_source=src)
+    report = CausalReport.model_validate(causal)
+    case_id = data.get("case_id")
+    case = ctx.case(case_id) if isinstance(case_id, str) else None
+    if case is None:
+        return _fallback(artifact, MemberStatus.UNLOCALIZED, "record:CASE_NOT_FOUND",
+                         f"no manifest for case {case_id!r} under cases/ or the given case directories",
+                         anchor_source=src)
+    prefix = run.get("trace_scope_prefix") if run else None
+    manifest = case.manifest
+    if not isinstance(prefix, str) or not manifest.top or not manifest.dut_instance:
+        return _fallback(artifact, MemberStatus.UNLOCALIZED, "record:NO_TRACE_SCOPE",
+                         "the record's trace prefix or the manifest's top/dut_instance is missing",
+                         anchor_source=src)
+    scope = f"{prefix}{manifest.top}.{manifest.dut_instance}"
+    return _sign_causal(artifact, report, ctx, source_root=case.directory, trace_scope=scope,
+                        report_path=artifact.rel_path, anchor_source=src, key_prefix="record")
+
+
+def _rtl_root(options: BuildOptions) -> Path | None:
+    if options.rtl_root is not None:
+        return options.rtl_root
+    if not options.rtl:
+        return None
+    try:
+        return rtl_sources(options.rtl)[1]
+    except AnchorInputError:
+        return None
+
+
+def _sign_causal_report(artifact: Artifact, ctx: _Context) -> SignedArtifact:
+    report = CausalReport.model_validate_json(artifact.path.read_text(encoding="utf-8"))
+    root = _rtl_root(ctx.options)
+    if root is None:
+        return _fallback(artifact, MemberStatus.UNLOCALIZED, "report:NO_RTL",
+                         "a saved causal report needs --rtl to read its sources")
+    return _sign_causal(artifact, report, ctx, source_root=root, trace_scope=ctx.options.trace_scope,
+                        report_path=artifact.rel_path, anchor_source=None, key_prefix="report")
+
+
+def _planned_report_path(ctx: _Context, artifact: Artifact) -> str:
+    flat = artifact.rel_path.removesuffix(".json").replace("/", "__")
+    return f"{OUTPUT_DIR}/reports/{ctx.run_id}/{flat}.json"
+
+
+def _resolve(path: Path, inputs: AnalysisInputs) -> AnchorOutcome:
+    return resolve_anchor(path, inputs)
+
+
+# Swappable in tests (mocked workers); production uses Track C's resolver.
+ANCHOR_RESOLVER: Callable[[Path, AnalysisInputs], AnchorOutcome] = _resolve
+
+
+def _sign_anchor(artifact: Artifact, ctx: _Context) -> SignedArtifact:
+    options = ctx.options
+    src = AnchorSource.COCOTB_HOOK
+    inputs = AnalysisInputs(
+        rtl=options.rtl,
+        rtl_root=options.rtl_root,
+        trace_scope=options.trace_scope,
+        top=options.top,
+        unnamed_root=options.unnamed_root,
+        causal_timeout_s=options.trace_timeout_s,
+    )
+    try:
+        outcome = ANCHOR_RESOLVER(artifact.path, inputs)
+    except AnchorInputError as error:
+        return _fallback(artifact, MemberStatus.UNLOCALIZED, "anchor:INVALID_INPUT", str(error), anchor_source=src)
+    fail_time = outcome.evidence.failure_time_ps
+    report = outcome.report if isinstance(outcome.report, CausalReport) else None
+    if report is not None:
+        root = _rtl_root(options)
+        if root is None:
+            return _fallback(artifact, MemberStatus.UNLOCALIZED, "anchor:NO_RTL_ROOT",
+                             "the analysis's source root cannot be determined from --rtl", anchor_source=src,
+                             fail_time_ps=fail_time)
+        planned = _planned_report_path(ctx, artifact)
+        signed = _sign_causal(artifact, report, ctx, source_root=root, trace_scope=options.trace_scope,
+                              report_path=planned, anchor_source=src, key_prefix="anchor")
+        ctx.remember(planned, report)
+        return signed
+    codes = sorted(code for code, _ in outcome.diagnostics)
+    detail = "; ".join(f"{c}: {m}" for c, m in outcome.diagnostics) or " ".join(outcome.notes) or (
+        f"anchor outcome {outcome.status.value}"
+    )
+    if CAUSAL_TIMEOUT in codes:
+        return _fallback(artifact, MemberStatus.TIMEOUT, "causal", detail, anchor_source=src, fail_time_ps=fail_time)
+    key = f"anchor:{outcome.status.value}:{codes[0]}" if codes else f"anchor:{outcome.status.value}"
+    return _fallback(artifact, MemberStatus.UNLOCALIZED, key, detail, anchor_source=src, fail_time_ps=fail_time)
+
+
+_SIGNERS: Final[dict[ArtifactKind, Callable[[Artifact, _Context], SignedArtifact]]] = {
+    ArtifactKind.RUN_RECORD: _sign_run_record,
+    ArtifactKind.CAUSAL_REPORT: _sign_causal_report,
+    ArtifactKind.ANCHOR: _sign_anchor,
+}
+
+
+def sign_artifact(artifact: Artifact, ctx: _Context) -> SignedArtifact:
+    """Sign one failing artifact; never raises for a bad artifact (spec §18.5.5)."""
+    if artifact.problem is not None:
+        return _fallback(artifact, MemberStatus.UNLOCALIZED, f"discovery:{artifact.problem}",
+                         artifact.detail or artifact.problem)
+    try:
+        return _SIGNERS[artifact.kind](artifact, ctx)
+    except Exception as error:  # noqa: BLE001 - isolated to this artifact and reported in its detail
+        return _fallback(artifact, MemberStatus.UNLOCALIZED, "batch:INTERNAL_ERROR",
+                         f"{type(error).__name__}: {error}")
+
+
+def signed_batch(found: Discovery, ctx: _Context) -> list[SignedArtifact]:
+    """Sign every failing artifact, ``ctx.options.workers`` at a time, in discovery order."""
+    failing = found.failing
+    if ctx.options.workers == 1 or len(failing) <= 1:
+        return [sign_artifact(a, ctx) for a in failing]
+    with ThreadPoolExecutor(max_workers=ctx.options.workers, thread_name_prefix="waveroot-cluster") as pool:
+        return list(pool.map(lambda a: sign_artifact(a, ctx), failing))
+
+
+# --------------------------------------------------------------------------
+# The report
+# --------------------------------------------------------------------------
+
+
+def _now_utc() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _commit(sha: str | None) -> str | None:
+    if sha is None:
+        return None
+    value = sha.strip().lower()
+    if not 7 <= len(value) <= 64 or not set(value) <= _COMMIT_CHARS:
+        raise BatchUnusableError(f"commit SHA {sha!r} must be 7 to 64 hex digits")
+    return value
+
+
+def _write_representatives(root: Path, clusters: tuple[FailureCluster, ...], ctx: _Context) -> None:
+    for cluster in clusters:
+        path = cluster.representative_report_path
+        if path is None or path not in ctx.analyzed:
+            continue
+        target = root / path
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(ctx.analyzed[path].model_dump_json(indent=2) + "\n", encoding="utf-8")
+        except OSError as error:
+            raise BatchUnusableError(f"cannot write representative report {target}: {error}") from None
+
+
+def build_cluster_report(artifacts_dir: Path, options: BuildOptions) -> ClusterReport:
+    """Discover, sign, group and (with ``options.db``) classify drift. Spec §18.
+
+    Raises ``BatchUnusableError`` (exit 2) for a missing artifacts directory,
+    nothing scanned, or a bad commit SHA, and ``HistoryStoreError`` (a subclass)
+    for an unusable history database. A single bad artifact never raises.
+    """
+    if not artifacts_dir.is_dir():
+        raise BatchUnusableError(f"artifacts directory {artifacts_dir} does not exist")
+    root = artifacts_dir.resolve()
+    commit_sha = _commit(options.commit_sha)
+    created = options.created_at_utc or _now_utc()
+    run_id = options.run_id or f"{created.replace('-', '').replace(':', '')}-{secrets.token_hex(4)}"
+
+    found = discover(root)
+    if found.scanned == 0:
+        raise BatchUnusableError(
+            f"no artifacts found under {artifacts_dir} (run records, causal reports or anchor captures)"
+        )
+    ctx = _Context(root, options, run_id)
+    signed = signed_batch(found, ctx)
+    clusters = group(signed, fuzzy_threshold=options.fuzzy_threshold, merge_same_driver=options.merge_same_driver)
+
+    _write_representatives(root, clusters, ctx)
+    resolved: tuple[ResolvedSignature, ...] = ()
+    if options.db is not None:
+        outcomes = [TestOutcome(s.member.test_name, s.member.signature_id) for s in signed]
+        outcomes += [TestOutcome(a.test_name, None) for a in found.passing]
+        signatures: dict[str, RootCauseSignature] = {s.signature.signature_id: s.signature for s in signed}
+        with HistoryStore.open(options.db, without_source=options.history_without_source) as store:
+            drift = store.classify_and_record(
+                clusters, outcomes, signatures, run_id=run_id, branch=options.branch, commit_sha=commit_sha,
+                created_at_utc=created, scanned=found.scanned, lookback_runs=options.lookback_runs,
+            )
+        clusters, resolved = drift.clusters, drift.resolved
+
+    members: list[ClusterMember] = [m for c in clusters for m in c.members]
+    count = {status: sum(1 for m in members if m.status is status) for status in MemberStatus}
+    report = ClusterReport(
+        schema_version=CLUSTER_SCHEMA_VERSION,
+        provenance=Provenance(
+            kind=ProvenanceKind.ANALYSIS,
+            note=f"waveroot cluster over {found.scanned} scanned artifact(s) under the artifacts root",
+        ),
+        run_id=run_id,
+        commit_sha=commit_sha,
+        branch=options.branch,
+        created_at_utc=created,
+        scanned_artifacts=found.scanned,
+        total_artifacts=len(members),
+        localized_count=count[MemberStatus.LOCALIZED],
+        unlocalized_count=count[MemberStatus.UNLOCALIZED],
+        compile_error_count=count[MemberStatus.COMPILE_ERROR],
+        timeout_count=count[MemberStatus.TIMEOUT],
+        clusters=clusters,
+        resolved=resolved,
+    )
+    return report
