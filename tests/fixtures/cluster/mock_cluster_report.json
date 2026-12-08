@@ -9,6 +9,7 @@
   "commit_sha": "3f9e2b7c41d0",
   "branch": "main",
   "created_at_utc": "2026-12-07T06:00:00Z",
+  "scanned_artifacts": 40,
   "total_artifacts": 12,
   "localized_count": 10,
   "unlocalized_count": 0,

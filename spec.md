@@ -905,14 +905,17 @@ signature); it is not analysis output.
 | Owner | Paths | Produces | Consumes |
 | --- | --- | --- | --- |
 | Dev 1 (Part 1) | `src/cluster/canonicalize.py`, `signature.py`, `grouper.py` | `RootCauseSignature`, `FailureCluster` groups | `CausalReport`, `ClusterMember` |
-| Dev 2 (Part 2) | `src/cluster/discovery.py`, `batch.py`, `store.py` | `ClusterMember`s, `DriftStatus`, `ResolvedSignature` | artifacts, signatures |
+| Dev 2 (Part 2) | `src/cluster/discovery.py`, `batch.py`, `store.py` | `SignedArtifact`s via Part 1's `signature.py` seam (`sign_report`, `sign_without_report`), `scanned_artifacts`, `DriftStatus`, `ResolvedSignature` | artifacts, signatures |
 | Dev 3 (Part 3) | `src/app/cluster_cli.py`, cluster API routes, `ui/`, `benchmarks/regression_suite/` | CLI/API/UI, `ClusterReport` JSON | `ClusterReport` |
 
 ### 18.1 Members
 
 1. A `ClusterMember` is one **failing** artifact. Passing tests are never
    members, so `ClusterReport.total_artifacts` counts failing artifacts only
-   and equals the number of members.
+   and equals the number of members. `ClusterReport.scanned_artifacts` counts
+   every artifact discovery examined, passing ones included, and is at least
+   `total_artifacts`. An empty report with `scanned_artifacts` 0 means nothing
+   was found, which is not evidence that the regression passed.
 2. `status` is `localized` (Track B produced a complete, untruncated fail
    report with a ranked, located top suspect), `unlocalized` (a fail report
    without one, a **truncated** fail report, or an inconclusive or unsupported
@@ -1029,3 +1032,14 @@ signature); it is not analysis output.
 4. Models are immutable and reject unknown fields. A serialized report is
    byte-identical across runs and platforms for the same inputs and
    `created_at_utc`.
+5. **`waveroot cluster` exit codes** (in line with §8.4):
+   - `0`: at least one artifact was scanned and none failed;
+   - `1`: at least one failing artifact, localized or not (the failures are
+     real even without a root cause);
+   - `2`: the batch itself is unusable: a missing artifacts directory, no
+     artifacts at all (`scanned_artifacts` 0), or an unreadable history
+     database.
+
+   One artifact that fails to compile, times out or cannot be analyzed
+   becomes a member of its fallback bucket. It never fails the whole batch,
+   so it cannot hide the other failures.

@@ -446,8 +446,10 @@ class ResolvedSignature(ContractModel):
 class ClusterReport(ContractModel):
     """The output of ``waveroot cluster`` (spec §18.5).
 
-    ``total_artifacts`` counts failing artifacts only; passing tests are not
-    members. ``clusters`` are sorted by ``blast_radius`` descending, then
+    ``scanned_artifacts`` counts every artifact discovery examined, passing
+    ones included, so an empty report can say "0 of 240 failed" rather than
+    look the same as a wrong artifacts path. ``total_artifacts`` counts
+    failing artifacts only; passing tests are not members. ``clusters`` are sorted by ``blast_radius`` descending, then
     ``signature_id`` ascending; ``resolved`` by ``signature_id``.
     """
 
@@ -457,6 +459,7 @@ class ClusterReport(ContractModel):
     commit_sha: CommitSha | None
     branch: Text | None = None
     created_at_utc: UtcTimestamp
+    scanned_artifacts: Count
     total_artifacts: Count
     localized_count: Count
     unlocalized_count: Count
@@ -481,6 +484,8 @@ class ClusterReport(ContractModel):
             raise ValueError("per-status counts must match the members")
         if self.total_artifacts != len(members):
             raise ValueError("total_artifacts must equal the number of members")
+        if self.scanned_artifacts < self.total_artifacts:
+            raise ValueError("scanned_artifacts must be at least total_artifacts")
         keys = [m.key() for m in members]
         if len(set(keys)) != len(keys):
             raise ValueError("an artifact belongs to exactly one cluster")

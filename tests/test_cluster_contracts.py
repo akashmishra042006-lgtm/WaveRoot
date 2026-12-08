@@ -69,7 +69,7 @@ def rejects(data: dict[str, Any], match: str) -> None:
 
 def test_fixture_is_twelve_runs_in_three_clusters() -> None:
     report = ClusterReport.model_validate_json(FIXTURE.read_text())
-    assert report.total_artifacts == 12
+    assert (report.scanned_artifacts, report.total_artifacts) == (40, 12)
     assert [c.blast_radius for c in report.clusters] == [7, 3, 2]
     kinds = [c.signature.kind for c in report.clusters]
     assert kinds == [SignatureKind.ROOT_CAUSE, SignatureKind.ROOT_CAUSE, SignatureKind.TIMEOUT]
@@ -330,6 +330,14 @@ def test_counts_must_match_members() -> None:
         rejects(data, "must (match|equal)")
 
 
+def test_scanned_artifacts_cover_the_failing_ones() -> None:
+    data = raw()
+    data["scanned_artifacts"] = 11
+    rejects(data, "scanned_artifacts must be at least total_artifacts")
+    del data["scanned_artifacts"]
+    rejects(data, "scanned_artifacts")
+
+
 def test_an_artifact_belongs_to_one_cluster() -> None:
     data = raw()
     dup = copy.deepcopy(data["clusters"][2]["members"][0])
@@ -356,9 +364,12 @@ def test_created_at_is_utc_iso(stamp: str) -> None:
     rejects(data, "ISO 8601 UTC|valid date|month")
 
 
-def test_empty_report_is_valid() -> None:
+def test_empty_report_is_valid_and_says_what_was_scanned() -> None:
+    """Nothing failed (scanned 40) and nothing found (scanned 0) are different reports."""
     data = raw()
     data.update(clusters=[], resolved=[], total_artifacts=0, localized_count=0, timeout_count=0)
+    assert ClusterReport.model_validate(data).scanned_artifacts == 40
+    data["scanned_artifacts"] = 0
     assert ClusterReport.model_validate(data).clusters == ()
 
 
