@@ -400,6 +400,10 @@ def test_repeated_runner_keeps_each_waveform(tmp_path, monkeypatch):
         )
         assert Path(event.waveform_path).read_text() == str(index)
         assert Path(event.waveform_path).is_relative_to(run.anchors.parent)
+    # The state folder keeps itself out of the user's git repository.
+    from src.private_output import STATE_GITIGNORE
+
+    assert (tmp_path / ".waveroot" / ".gitignore").read_text() == STATE_GITIGNORE
 
 
 def test_runner_propagates_custom_wave_path(tmp_path, monkeypatch):

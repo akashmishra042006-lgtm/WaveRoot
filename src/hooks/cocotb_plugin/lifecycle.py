@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from src.contracts import AnchorSource, RawFailureEvent
+from src.private_output import protect_state_dir
 
 from .capture import (
     find_waveform,
@@ -158,6 +159,7 @@ def watch_runner(
         run = Run(
             root.resolve() / "runs" / uuid.uuid4().hex / "anchors", time.time_ns()
         )
+        protect_state_dir(run.anchors)
         run.anchors.mkdir(parents=True)
         runs.append(run)
         extra = dict(bound.arguments.get("extra_env", {}))
