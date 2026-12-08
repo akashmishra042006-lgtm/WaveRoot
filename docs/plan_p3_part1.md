@@ -83,13 +83,34 @@ join them, but P1-T1 shows it is unsafe as a default.
    0.3.0 work, #67/#88), not this module. Dev 3's `expected_clusters.json`
    should record the expected split for case_01 rather than assume one
    cluster per bug.
-2. **P1-T2 Line-shift robustness across commits.** Signatures hash line
-   numbers, so an unrelated edit above a bug turns a `persistent` cluster
-   into `resolved` plus `new`. Prototype an identity based on the statement's
-   normalized text (plus module and register) and measure it on two commits
-   of one benchmark. Adopting it changes the identity rule, so it needs
-   cluster schema 2 and a spec PR (§18.2.3). Until then, Part 2's drift should
-   note this limitation.
+2. **P1-T2 Line-shift robustness across commits. MEASURED (Dec 8);
+   decision pending.** A second "commit" of the FIFO mutant adds one comment
+   line at line 3. Real `analyze` ran on the same 9 failing schedules.
+   - **Today's line-based ids: 0 of 9 stable.** Every run's rank-1 moves by
+     one line (38→39, 40→41), so drift would report the still-present bug as
+     `resolved` plus `new`.
+   - **Prototype text identity: 9 of 9 stable.** It hashes the file, module,
+     driven register, archetype, the suspect statement's normalized text
+     (comments and whitespace stripped), the normalized texts of its
+     enclosing predicates, and an occurrence index among identical statements
+     above it in the file. It keeps `fifo.sv:38` and `:40` distinct.
+   - **Duplicate statement texts:** none in the V1 benchmarks except 2 lines
+     in `elastic.sv`, but **332 of 1,057** assignment lines in `picorv32.v`
+     share their text with another line. For those, the predicate texts and
+     the occurrence index carry the identity, and inserting a duplicate above
+     still shifts the index.
+   - A text identity changes when the buggy line itself is edited (for
+     example a partial fix). That reads as `resolved` plus `new`, which is
+     arguably right.
+
+   **Recommendation:** adopt the text identity **before** #90 merges, so that
+   cluster schema 1 never ships with line-number hashing. No stored history
+   exists yet, so no schema bump is needed. It changes `NormalizedCone`
+   (statement and predicate texts and an occurrence index replace line
+   numbers in the hash; spans stay for display), spec §18.2.3, the pinned-hash
+   test and the fixture. **Needs the user's go-ahead** as coordinator,
+   because #90 is under review. If declined, Part 2's drift docs must state
+   the limitation.
 3. **P1-T3 PicoRV32 / Phase 2 inputs. DONE (Dec 8).** Ran `run.py
    --waveroot` on all three bugs, then `explain --anchor --json` and
    `sign_report` (Verilator 5.054, macOS).
@@ -137,9 +158,12 @@ join them, but P1-T1 shows it is unsafe as a default.
    Local result: FIFO 2, others 1. Regenerating the committed fixtures uses
    the same CLI (`waveroot analyze <manifest> --variant mutant --schedule <s>
    --json`, waveform window dropped).
-6. **P1-T6 Representative confidence.** Track B has no localization
-   confidence score; today's proxy is not-truncated plus the smallest graph.
-   If Track B adds a score, use it first.
+6. **P1-T6 Representative confidence. DEFERRED (depends on Track B).**
+   Track B reports carry no localization confidence score, so the
+   representative stays "not truncated, then smallest graph, then key". After
+   P1-T3, truncated reports never reach a root-cause cluster by default, so
+   "not truncated" matters only with `localize_truncated=True`. Revisit if
+   Track B's 0.3.0 ranking work adds a score.
 
 ## Interfaces for Parts 2 and 3
 
