@@ -47,11 +47,11 @@ const EXIT_CODES: Record<Status, number> = {
 
 type Obj = Record<string, unknown>;
 
-function fail(where: string, message: string): never {
+export function fail(where: string, message: string): never {
   throw new ValidationError(`${where}: ${message}`);
 }
 
-function object(value: unknown, where: string, required: readonly string[], optional: readonly string[] = []): Obj {
+export function object(value: unknown, where: string, required: readonly string[], optional: readonly string[] = []): Obj {
   if (typeof value !== "object" || value === null || Array.isArray(value)) fail(where, "expected an object");
   const obj = value as Obj;
   for (const key of required) if (!(key in obj)) fail(where, `missing field "${key}"`);
@@ -60,24 +60,24 @@ function object(value: unknown, where: string, required: readonly string[], opti
   return obj;
 }
 
-function array(value: unknown, where: string): unknown[] {
+export function array(value: unknown, where: string): unknown[] {
   if (!Array.isArray(value)) fail(where, "expected a list");
   return value;
 }
 
-function str(value: unknown, where: string): string {
+export function str(value: unknown, where: string): string {
   if (typeof value !== "string" || value.length === 0) fail(where, "expected a non-empty string");
   return value;
 }
 
-function count(value: unknown, where: string, min = 0): number {
+export function count(value: unknown, where: string, min = 0): number {
   if (typeof value !== "number" || !Number.isInteger(value) || value < min) {
     fail(where, `expected an integer >= ${min}`);
   }
   return value;
 }
 
-function oneOf<T extends string>(value: unknown, options: readonly T[], where: string): T {
+export function oneOf<T extends string>(value: unknown, options: readonly T[], where: string): T {
   if (typeof value !== "string" || !(options as readonly string[]).includes(value)) {
     fail(where, `expected one of ${options.join(", ")}`);
   }

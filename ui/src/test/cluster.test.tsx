@@ -1,0 +1,225 @@
+// Phase 3 cluster view (P3C-05). Data: the hand-authored cluster fixture in
+// tests/fixtures/cluster (synthetic, as the view labels it), and the bundled
+// real FIFO run record as an example of a single-failure report.
+
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import axe from "axe-core";
+import { describe, expect, it } from "vitest";
+import { App } from "../App";
+import { parseClusterReport } from "../model/cluster";
+import { ValidationError } from "../model/validate";
+import mockClusters from "../../../tests/fixtures/cluster/mock_cluster_report.json";
+import realFifoFail from "../../fixtures/real_fifo_fail.json";
+
+type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+const fixture = (): Json => structuredClone(mockClusters) as Json;
+
+function rejects(doc: Json, message: RegExp) {
+  expect(() => parseClusterReport(doc)).toThrow(ValidationError);
+  expect(() => parseClusterReport(doc)).toThrow(message);
+}
+
+async function openClusters(user: ReturnType<typeof userEvent.setup>, doc: Json = fixture()) {
+  const file = new File([JSON.stringify(doc)], "clusters.json", { type: "application/json" });
+  await user.upload(screen.getByTestId("file-input"), file);
+  return screen.findByTestId("cluster-view");
+}
+
+describe("cluster report validation", () => {
+  it("accepts the contract fixture", () => {
+    const report = parseClusterReport(fixture());
+    expect(report.clusters.map((c) => c.blast_radius)).toEqual([7, 3, 2]);
+    expect(report.clusters[0]!.members[0]!.fail_time_ps).toBe(85000n); // exact, as BigInt
+    expect(report.resolved[0]!.signature_id).toBe("8b03862f9ac8bd66");
+  });
+
+  it("refuses another cluster schema version", () => {
+    const doc = fixture();
+    doc.schema_version = 2;
+    rejects(doc, /unsupported cluster schema_version 2/);
+  });
+
+  it("refuses counts that do not add up", () => {
+    const doc = fixture();
+    doc.timeout_count = 1;
+    rejects(doc, /per-status counts must match/);
+    const scanned = fixture();
+    scanned.scanned_artifacts = 11;
+    rejects(scanned, /scanned_artifacts must be at least total_artifacts/);
+  });
+
+  it("refuses a blast radius that is not the member count", () => {
+    const doc = fixture();
+    doc.clusters[0].blast_radius = 8;
+    rejects(doc, /blast_radius must equal the number of members/);
+  });
+
+  it("refuses clusters out of rank order", () => {
+    const doc = fixture();
+    [doc.clusters[0], doc.clusters[1]] = [doc.clusters[1], doc.clusters[0]];
+    rejects(doc, /sorted by blast_radius descending/);
+  });
+
+  it("refuses a member that does not fit its cluster", () => {
+    const doc = fixture();
+    const m = doc.clusters[2].members[0];
+    Object.assign(m, { status: "localized", top_suspect_file: "a.sv", top_suspect_line: 1, detail: null });
+    doc.localized_count += 1;
+    doc.timeout_count -= 1;
+    rejects(doc, /localized member cannot join a timeout cluster|representative_member must be one of the members/);
+  });
+
+  it("refuses merged ids that do not match the members", () => {
+    const doc = fixture();
+    doc.clusters[1].merged_signature_ids = [];
+    rejects(doc, /merged_signature_ids must list exactly/);
+  });
+
+  it("refuses malformed ids, paths and unknown fields", () => {
+    const id = fixture();
+    id.clusters[0].signature.signature_id = "6D7B64F593559025";
+    rejects(id, /16-digit lowercase hex/);
+    const path = fixture();
+    path.clusters[0].representative_report_path = "/abs/causal_report.json";
+    rejects(path, /normalized relative POSIX path/);
+    const extra = fixture();
+    extra.clusters[0].confidence = 0.9;
+    rejects(extra, /unknown field "confidence"/);
+  });
+
+  it("refuses a resolved entry that is also a current cluster", () => {
+    const doc = fixture();
+    doc.resolved[0].signature_id = doc.clusters[0].signature.signature_id;
+    doc.resolved[0].signature = null;
+    rejects(doc, /resolved signature cannot also be a current cluster/);
+  });
+});
+
+describe("cluster view", () => {
+  it("opens from the bundled samples, labeled as synthetic", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    const select = screen.getByTestId("sample-select");
+    const option = within(select).getByRole("option", { name: /Mock regression clusters/ }) as HTMLOptionElement;
+    await user.selectOptions(select, option.value);
+    const view = await screen.findByTestId("cluster-view");
+    expect(within(view).getByTestId("sample-badge")).toHaveTextContent("phase3_mock_cluster");
+    expect(within(view).getByTestId("fixture-note")).toHaveTextContent("Not analysis output");
+  });
+
+  it("summarizes the batch and ranks root causes by blast radius", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    const view = await openClusters(user);
+    expect(within(view).getByTestId("kpi-failing")).toHaveTextContent("12 of 40");
+    expect(within(view).getByTestId("kpi-causes")).toHaveTextContent("2root causes");
+    expect(within(view).getByTestId("kpi-new")).toHaveTextContent("1new since the last run (3 runs)");
+    expect(within(view).getByTestId("kpi-unlocalized")).toHaveTextContent("2runs not localized");
+    const causes = within(view).getAllByTestId("cause");
+    expect(causes).toHaveLength(2); // the timeout bucket is not a root cause
+    expect(causes[0]).toHaveTextContent("FIFO write pointer drops its wrap bit");
+    expect(within(causes[0]!).getByTestId("drift")).toHaveTextContent("Persistent");
+    expect(within(causes[0]!).getByTestId("blast")).toHaveTextContent("7 runs");
+    expect(causes[0]).toHaveTextContent("tests/fixtures/mock_fifo_wrap.sv:37");
+    expect(within(causes[1]!).getByTestId("drift")).toHaveTextContent("New");
+    expect(causes[1]).toHaveTextContent("1 near-duplicate merged");
+  });
+
+  it("shows unlocalized runs apart, with their reason, and the resolved signatures", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    const view = await openClusters(user);
+    const buckets = within(view).getByTestId("buckets");
+    expect(buckets).toHaveTextContent("Not localized (2 runs)");
+    expect(buckets).toHaveTextContent("Analysis timed out");
+    expect(within(buckets).getAllByTestId("member")[0]).toHaveTextContent("backward slice exceeded the 120 s per-trace limit");
+    expect(within(view).getByTestId("resolved-item")).toHaveTextContent("MAC wide sum overflow (mac.sv:21)");
+    expect(within(view).getByTestId("resolved-item")).toHaveTextContent("4 runs last time");
+  });
+
+  it("expands a cause to its members, merged ids and candidate assertion", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    const view = await openClusters(user);
+    const [fifo, skid] = within(view).getAllByTestId("cause-toggle");
+    await user.click(fifo!);
+    expect(fifo).toHaveAttribute("aria-expanded", "true");
+    const detail = within(view).getByTestId("cause-detail");
+    expect(within(detail).getAllByTestId("member")).toHaveLength(7);
+    expect(within(detail).getByTestId("cone-statement")).toHaveTextContent("if (wptr[1:0] == 2'b11) wptr <= {wptr[2], 2'b00};");
+    expect(within(detail).getByTestId("sva-validation")).toHaveTextContent("Candidate, not validated");
+    expect(within(detail).getAllByTestId("member")[0]).toHaveTextContent("85,000 ps");
+
+    await user.click(skid!);
+    expect(fifo).toHaveAttribute("aria-expanded", "false");
+    const skidDetail = within(view).getByTestId("cause-detail");
+    expect(within(skidDetail).getAllByTestId("merged")).toHaveLength(1);
+    expect(within(skidDetail).queryByTestId("cluster-sva")).not.toBeInTheDocument();
+  });
+
+  it("says when every scanned run passed, and when nothing was scanned", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    const pass: Json = { ...fixture(), clusters: [], resolved: [], total_artifacts: 0, localized_count: 0, timeout_count: 0 };
+    let view = await openClusters(user, pass);
+    expect(within(view).getByTestId("cluster-pass")).toHaveTextContent("0 of 40 scanned runs failed.");
+    view = await openClusters(user, { ...pass, scanned_artifacts: 0 });
+    expect(within(view).getByTestId("cluster-empty")).toHaveTextContent("No artifacts were scanned");
+  });
+
+  it("renders nothing from an invalid cluster report", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    const doc = fixture();
+    doc.clusters[0].blast_radius = 99;
+    await user.upload(screen.getByTestId("file-input"), new File([JSON.stringify(doc)], "c.json"));
+    expect(await screen.findByTestId("load-error")).toHaveTextContent("blast_radius must equal the number of members");
+    expect(screen.queryByTestId("cluster-view")).not.toBeInTheDocument();
+  });
+
+  it("opens the representative run and returns to the clusters", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    // The fixture's representative paths are illustrative; point the first cluster
+    // at the bundled real FIFO record's failure time so a real report can stand in.
+    const doc = fixture();
+    const record = realFifoFail as Json;
+    const time = String(record.causal.failure.observation.time_ps);
+    for (const m of [doc.clusters[0].representative_member, doc.clusters[0].members[0]]) m.fail_time_ps = time;
+    let view = await openClusters(user, doc);
+    await user.click(within(view).getAllByTestId("cause-toggle")[0]!);
+    await user.click(within(view).getByTestId("inspect"));
+    await user.upload(screen.getByTestId("inspect-input"), new File([JSON.stringify(record)], "report.json"));
+    expect(await screen.findByTestId("failure-strip")).toBeInTheDocument();
+    expect(screen.getByTestId("breadcrumb")).toHaveTextContent("Representative run of FIFO write pointer drops its wrap bit");
+    await user.click(screen.getByTestId("back-to-clusters"));
+    view = await screen.findByTestId("cluster-view");
+    expect(within(view).getAllByTestId("cause")).toHaveLength(2);
+  });
+
+  it("refuses a report that is not the representative run, keeping the clusters", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    const view = await openClusters(user);
+    await user.click(within(view).getAllByTestId("cause-toggle")[0]!);
+    await user.click(within(view).getByTestId("inspect"));
+    await user.upload(screen.getByTestId("inspect-input"), new File([JSON.stringify(realFifoFail)], "report.json"));
+    expect(await screen.findByRole("status")).toHaveTextContent("representative run of this cluster first fails at 85,000 ps");
+    expect(screen.getByTestId("cluster-view")).toBeInTheDocument();
+    expect(screen.queryByTestId("failure-strip")).not.toBeInTheDocument();
+  });
+
+  it.each(["dark", "light"])("has no axe violations in the %s theme", async (theme) => {
+    const user = userEvent.setup();
+    document.documentElement.dataset.theme = theme;
+    const { container } = render(<App />);
+    const view = await openClusters(user);
+    await user.click(within(view).getAllByTestId("cause-toggle")[0]!);
+    // jsdom cannot compute rendered colours, so contrast is not checked here.
+    const results = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });
+    expect(results.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
+    delete document.documentElement.dataset.theme;
+  });
+});
