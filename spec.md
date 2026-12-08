@@ -913,11 +913,16 @@ signature); it is not analysis output.
 1. A `ClusterMember` is one **failing** artifact. Passing tests are never
    members, so `ClusterReport.total_artifacts` counts failing artifacts only
    and equals the number of members.
-2. `status` is `localized` (Track B produced a fail report with a ranked top
-   suspect), `unlocalized` (a fail report without one, or an inconclusive or
-   unsupported analysis), `compile_error` or `timeout`. A localized member names
-   its top suspect file and line; any other member names none and explains
-   itself in `detail`.
+2. `status` is `localized` (Track B produced a complete, untruncated fail
+   report with a ranked, located top suspect), `unlocalized` (a fail report
+   without one, a **truncated** fail report, or an inconclusive or unsupported
+   analysis), `compile_error` or `timeout`. A localized member names its top
+   suspect file and line; any other member names none and explains itself in
+   `detail`. A truncated slice's missing nodes are not evidence of
+   irrelevance (§12), so its rank-1 suspect is not treated as a root cause by
+   default. On PicoRV32 two different bugs' truncated slices rank the same
+   downstream line first. The producer keeps that rank-1 line in `detail` and
+   may offer an explicit opt-out.
 3. `artifact_path` is relative to the artifacts root given to `waveroot
    cluster`. Each `(test_name, artifact_path)` appears in exactly one cluster.
 4. `signature_id` is the member's **own** exact signature (§18.3).
