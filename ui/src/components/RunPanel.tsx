@@ -18,13 +18,15 @@ interface Props {
   onResult: (record: unknown, sources: SourceText[], problems: string[]) => void;
   /** A report is open: show service problems in one line. */
   compact?: boolean;
+  /** The latest stored cluster report, unvalidated. */
+  onClusters?: (report: unknown) => void;
 }
 
 const SERVE_COMMAND = "uv run waveroot serve --dev";
 
 /** Runs a benchmark through the local service. The service being absent is a
  * normal state: saved reports still open without it. */
-export function RunPanel({ client, pollMs = 300, onResult, compact = false }: Props) {
+export function RunPanel({ client, pollMs = 300, onResult, compact = false, onClusters }: Props) {
   const [service, setService] = useState<Service>({ kind: "checking" });
   const [caseId, setCaseId] = useState("");
   const [variant, setVariant] = useState<"correct" | "mutant">("mutant");
@@ -149,6 +151,21 @@ export function RunPanel({ client, pollMs = 300, onResult, compact = false }: Pr
     }
   };
 
+  const [loadingClusters, setLoadingClusters] = useState(false);
+  const openClusters = async () => {
+    if (!onClusters) return;
+    setError("");
+    setLoadingClusters(true);
+    try {
+      const report = await client.latestClusters();
+      if (live.current) onClusters(report);
+    } catch (err) {
+      if (live.current) setError(err instanceof ApiError ? err.message : `Unexpected error: ${String(err)}`);
+    } finally {
+      if (live.current) setLoadingClusters(false);
+    }
+  };
+
   const active = job !== null && !TERMINAL.includes(job.state);
   const selected = service.kind === "online" ? service.cases.find((c) => c.case_id === caseId) : undefined;
 
@@ -212,6 +229,12 @@ export function RunPanel({ client, pollMs = 300, onResult, compact = false }: Pr
           <button type="button" disabled={!active || job?.state === "cancelling"} onClick={() => void cancel()} data-testid="run-cancel">
             Cancel
           </button>
+          {onClusters && (
+            <button type="button" disabled={loadingClusters} onClick={() => void openClusters()} data-testid="open-clusters"
+              title="The report the last waveroot cluster run stored">
+              {loadingClusters ? "Loading…" : "Open latest cluster report"}
+            </button>
+          )}
           {job && (
             <span role="status" data-testid="run-state">
               {job.case_id} {job.variant}/{job.schedule}: {job.state}

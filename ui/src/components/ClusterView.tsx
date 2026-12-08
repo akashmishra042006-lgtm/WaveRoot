@@ -87,7 +87,7 @@ function Members({ cluster }: { cluster: FailureCluster }) {
   );
 }
 
-function CauseDetail({ cluster, onInspect }: { cluster: FailureCluster; onInspect: (c: FailureCluster) => void }) {
+function CauseDetail({ cluster, onInspect, live }: { cluster: FailureCluster; onInspect: (c: FailureCluster) => void; live: boolean }) {
   const cone = cluster.signature.normalized_cone;
   const sva = cluster.suggested_sva;
   return (
@@ -119,7 +119,11 @@ function CauseDetail({ cluster, onInspect }: { cluster: FailureCluster; onInspec
           <button type="button" className="primary" onClick={() => onInspect(cluster)} data-testid="inspect">
             Inspect the representative run…
           </button>{" "}
-          <span className="muted">Open <code>{cluster.representative_report_path}</code> from the artifacts directory.</span>
+          {live ? (
+            <span className="muted">Loads <code>{cluster.representative_report_path}</code> from the local service.</span>
+          ) : (
+            <span className="muted">Open <code>{cluster.representative_report_path}</code> from the artifacts directory.</span>
+          )}
         </p>
       )}
     </div>
@@ -135,7 +139,12 @@ function Kpi({ value, label, tone, testId }: { value: string; label: string; ton
   );
 }
 
-export function ClusterView({ report, onInspect }: { report: ClusterReport; onInspect: (c: FailureCluster) => void }) {
+export function ClusterView({ report, onInspect, live = false }: {
+  report: ClusterReport;
+  onInspect: (c: FailureCluster) => void;
+  /** The report came from the local service, which also serves representatives. */
+  live?: boolean;
+}) {
   const [open, setOpen] = useState<string | null>(null);
   const causes = report.clusters.filter((c) => c.signature.kind === "root_cause");
   const buckets = report.clusters.filter((c) => c.signature.kind !== "root_cause");
@@ -229,7 +238,7 @@ export function ClusterView({ report, onInspect }: { report: ClusterReport; onIn
                       </tr>
                       {expanded && (
                         <tr id={`cause-${id}`} className="cause-row">
-                          <td colSpan={6}><CauseDetail cluster={c} onInspect={onInspect} /></td>
+                          <td colSpan={6}><CauseDetail cluster={c} onInspect={onInspect} live={live} /></td>
                         </tr>
                       )}
                     </Fragment>

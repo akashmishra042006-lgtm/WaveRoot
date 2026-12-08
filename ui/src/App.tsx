@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { ClusterView } from "./components/ClusterView";
 import { Assertions, SourceView, Suspects } from "./components/Evidence";
-import { ApiClient, apiBaseFromLocation } from "./api/client";
+import { ApiClient, ApiError, apiBaseFromLocation } from "./api/client";
 import { Graph } from "./components/Graph";
 import { RunPanel } from "./components/RunPanel";
 import { HOSTED_BUILD, REPO_URL } from "./hosted";
@@ -44,12 +44,14 @@ interface State {
   clusters: ClusterReport | null;
   /** The cluster whose representative run is open in the debugger. */
   from: FailureCluster | null;
+  /** The cluster report came from the local service (representatives are fetched there too). */
+  live: boolean;
 }
 
 type AppAction =
   | Action
   | { type: "loaded"; doc: Loaded; from?: FailureCluster }
-  | { type: "clusters"; report: ClusterReport }
+  | { type: "clusters"; report: ClusterReport; live?: boolean }
   | { type: "backToClusters" }
   | { type: "view"; view: View };
 
@@ -60,10 +62,13 @@ function appReducer(state: State, action: AppAction): State {
     // Rule 5: a new report replaces all selection state. A report opened from a
     // cluster keeps the cluster report for the way back; any other replaces it.
     const from = action.from ?? null;
-    return { doc: action.doc, sel: initialSelection(action.doc), view: READY, clusters: from ? state.clusters : null, from };
+    return {
+      doc: action.doc, sel: initialSelection(action.doc), view: READY,
+      clusters: from ? state.clusters : null, from, live: from ? state.live : false,
+    };
   }
   if (action.type === "clusters") {
-    return { doc: null, sel: initialSelection(null), view: READY, clusters: action.report, from: null };
+    return { doc: null, sel: initialSelection(null), view: READY, clusters: action.report, from: null, live: action.live ?? false };
   }
   if (action.type === "backToClusters") {
     return { ...state, doc: null, sel: initialSelection(null), view: READY, from: null };
@@ -71,7 +76,7 @@ function appReducer(state: State, action: AppAction): State {
   if (action.type === "view") {
     // A failed load clears the previous report so no stale data stays visible.
     if (action.view.kind === "error") {
-      return { doc: null, sel: initialSelection(null), view: action.view, clusters: null, from: null };
+      return { doc: null, sel: initialSelection(null), view: action.view, clusters: null, from: null, live: false };
     }
     return { ...state, view: action.view };
   }
@@ -153,7 +158,7 @@ export function App({ client, hosted = HOSTED_BUILD }: { client?: ApiClient; hos
     [client],
   );
   const [state, dispatch] = useReducer(appReducer, {
-    doc: null, sel: initialSelection(null), view: { kind: "empty" }, clusters: null, from: null,
+    doc: null, sel: initialSelection(null), view: { kind: "empty" }, clusters: null, from: null, live: false,
   });
   const [sources, setSources] = useState<SourceText[]>([]);
   const [notice, setNotice] = useState("");
@@ -171,7 +176,7 @@ export function App({ client, hosted = HOSTED_BUILD }: { client?: ApiClient; hos
   const sourceInput = useRef<HTMLInputElement>(null);
   const inspectInput = useRef<HTMLInputElement>(null);
   const inspecting = useRef<FailureCluster | null>(null);
-  const { doc, sel, view, clusters, from } = state;
+  const { doc, sel, view, clusters, from, live } = state;
 
   useEffect(() => {
     let live = true;
@@ -216,20 +221,20 @@ export function App({ client, hosted = HOSTED_BUILD }: { client?: ApiClient; hos
     }
   };
 
-  const onInspect = useCallback((cluster: FailureCluster) => {
-    inspecting.current = cluster;
-    inspectInput.current?.click();
+  const onApiClusters = useCallback((value: unknown) => {
+    try {
+      dispatch({ type: "view", view: { kind: "loading", stage: "Validating schema" } });
+      dispatch({ type: "clusters", report: parseClusterReport(value), live: true });
+    } catch (err) {
+      const message = err instanceof ValidationError ? err.message : `Unexpected error: ${String(err)}`;
+      dispatch({ type: "view", view: { kind: "error", message } });
+    }
   }, []);
 
-  // The representative's report replaces the cluster view only if it is that run;
-  // anything else leaves the cluster view as it was and says why.
-  const onInspectFile = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    const cluster = inspecting.current;
-    if (!file || !cluster) return;
+  // The representative's report replaces the cluster view only if it is that run.
+  const showRepresentative = useCallback((value: unknown, cluster: FailureCluster, name: string) => {
     try {
-      const loaded = loadDocument(parseJson(await readText(file)));
+      const loaded = loadDocument(value);
       const problem = notRepresentative(loaded, cluster);
       if (problem) {
         setNotice(problem);
@@ -239,8 +244,37 @@ export function App({ client, hosted = HOSTED_BUILD }: { client?: ApiClient; hos
       setTab("suspects");
     } catch (err) {
       const message = err instanceof ValidationError ? err.message : String(err);
-      setNotice(`${file.name} cannot be displayed: ${message}`);
+      setNotice(`${name} cannot be displayed: ${message}`);
     }
+  }, []);
+
+  const onInspect = useCallback((cluster: FailureCluster) => {
+    if (live) {
+      api.representative(cluster.signature.signature_id).then(
+        (value) => showRepresentative(value, cluster, "The representative report"),
+        (err: unknown) => setNotice(err instanceof ApiError ? err.message : `Unexpected error: ${String(err)}`),
+      );
+      return;
+    }
+    inspecting.current = cluster;
+    inspectInput.current?.click();
+  }, [api, live, showRepresentative]);
+
+  // The representative's report replaces the cluster view only if it is that run;
+  // anything else leaves the cluster view as it was and says why.
+  const onInspectFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    const cluster = inspecting.current;
+    if (!file || !cluster) return;
+    let value: unknown;
+    try {
+      value = parseJson(await readText(file));
+    } catch (err) {
+      setNotice(`${file.name} cannot be displayed: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+    showRepresentative(value, cluster, file.name);
   };
 
   const onSources = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -357,7 +391,7 @@ export function App({ client, hosted = HOSTED_BUILD }: { client?: ApiClient; hos
             </section>
           )
         ) : (
-          <RunPanel client={api} onResult={onApiResult} compact={doc !== null} />
+          <RunPanel client={api} onResult={onApiResult} compact={doc !== null || clusters !== null} onClusters={onApiClusters} />
         )}
         {view.kind === "empty" && !hosted && (
           <section className="empty-state" data-testid="empty-state">
@@ -381,7 +415,7 @@ export function App({ client, hosted = HOSTED_BUILD }: { client?: ApiClient; hos
             <p>Nothing from it has been rendered.</p>
           </section>
         )}
-        {view.kind === "ready" && !doc && clusters && <ClusterView report={clusters} onInspect={onInspect} />}
+        {view.kind === "ready" && !doc && clusters && <ClusterView report={clusters} onInspect={onInspect} live={live} />}
         {view.kind === "ready" && doc && (
           <>
             {from && clusters && (

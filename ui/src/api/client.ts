@@ -131,6 +131,15 @@ export class ApiClient {
   async sourceText(id: string, sourceId: string): Promise<string> {
     return (await this.request("GET", `/api/jobs/${id}/sources/${encodeURIComponent(sourceId)}`)).text();
   }
+  /** The latest stored cluster report, unvalidated (the caller validates it). */
+  async latestClusters(): Promise<unknown> {
+    return (await this.request("GET", "/api/clusters/latest")).json();
+  }
+  /** A cluster's representative report, named by the cluster's signature id. */
+  async representative(signatureId: string): Promise<unknown> {
+    if (!/^[0-9a-f]{16}$/.test(signatureId)) throw new ApiError("Not a signature id.", "refused");
+    return (await this.request("GET", `/api/clusters/${signatureId}/representative`)).json();
+  }
 }
 
 /** Fetch every source a record's causal report declares. The server checks the
