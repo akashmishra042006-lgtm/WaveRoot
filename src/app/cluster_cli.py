@@ -14,13 +14,17 @@ external URL.
 Exit codes (spec §18.5.5, in line with §8.4): 0 when at least one artifact was
 scanned and none failed; 1 when any artifact failed, localized or not; 2 when the
 batch itself is unusable (no artifacts scanned, an unreadable or invalid report,
-a missing artifacts directory, or no batch runner yet).
+a missing artifacts directory, no batch runner yet, or Part 2's
+``BatchUnusableError``, including its ``HistoryStoreError``). Any other exception
+from the batch runner is a bug: it also exits 2, never 1 ("failing artifacts"),
+and its traceback goes to stderr so it stays visible.
 """
 
 from __future__ import annotations
 
 import argparse
 import importlib
+import traceback
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -39,6 +43,7 @@ from src.contracts import AssertionValidation, ProvenanceKind
 MARKDOWN_LIMIT = 15_000  # bytes; GitHub comments allow 65,536, Phase 4's Action posts this
 EXIT_PASS, EXIT_FAIL, EXIT_UNUSABLE = 0, 1, 2
 SHOWN_MEMBERS = 5  # per cluster in the terminal; --json has them all
+DEFAULT_HISTORY_DB = Path(".waveroot") / "history.db"  # the playbook's name; --db overrides
 
 # Part 2's seam: (artifacts_dir, options) -> ClusterReport. None until Part 2 lands.
 ReportBuilder = Callable[[Path, "BuildOptions"], ClusterReport]
@@ -48,6 +53,14 @@ class ClusterInputError(Exception):
     """The batch is unusable (exit 2)."""
 
 
+class BuilderCrash(ClusterInputError):
+    """The batch runner raised something other than its "unusable" errors: a bug (exit 2)."""
+
+    def __init__(self, error: BaseException) -> None:
+        super().__init__(f"the batch runner failed unexpectedly ({type(error).__name__}: {error}); this is a bug")
+        self.trace = "".join(traceback.format_exception(error))
+
+
 @dataclass(frozen=True)
 class BuildOptions:
     """What ``waveroot cluster ARTIFACTS_DIR`` passes to Part 2's batch runner."""
@@ -55,7 +68,7 @@ class BuildOptions:
     rtl: tuple[Path, ...] = ()
     top: str | None = None
     workers: int = 1
-    db: Path | None = None
+    db: Path | None = DEFAULT_HISTORY_DB
     commit_sha: str | None = None
     branch: str | None = None
 
@@ -70,6 +83,19 @@ def report_builder() -> ReportBuilder | None:
         return None
     builder = getattr(batch, "build_cluster_report", None)
     return builder if callable(builder) else None
+
+
+def unusable_errors() -> tuple[type[Exception], ...]:
+    """Part 2's "batch unusable" errors (``src.cluster.options.BatchUnusableError``,
+    whose subclasses include ``HistoryStoreError``), when Part 2 is present."""
+    try:
+        options = importlib.import_module("src.cluster.options")
+    except ModuleNotFoundError as error:
+        if error.name != "src.cluster.options":
+            raise
+        return ()
+    cls = getattr(options, "BatchUnusableError", None)
+    return (cls,) if isinstance(cls, type) and issubclass(cls, Exception) else ()
 
 
 def load_report(path: Path) -> ClusterReport:
@@ -93,7 +119,15 @@ def build_report(artifacts: Path, options: BuildOptions) -> ClusterReport:
             "(src/cluster/batch.py), which is not on this branch yet; render a saved "
             "report with --report REPORT.json"
         )
-    return builder(artifacts, options)
+    unusable = unusable_errors()
+    try:
+        return builder(artifacts, options)
+    except ClusterInputError:
+        raise
+    except unusable as error:
+        raise ClusterInputError(str(error)) from None
+    except Exception as error:  # noqa: BLE001 - a bug in the runner: exit 2 with its traceback
+        raise BuilderCrash(error) from error
 
 
 def exit_code(report: ClusterReport) -> int:
@@ -319,7 +353,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--top", default=None, metavar="MODULE", help="with ARTIFACTS: top module")
     parser.add_argument("--workers", type=int, default=1, metavar="N", help="with ARTIFACTS: parallel workers")
     parser.add_argument("--db", type=Path, default=None, metavar="PATH",
-                        help="with ARTIFACTS: history database for drift (e.g. .waveroot/history.db)")
+                        help=f"with ARTIFACTS: history database for drift (default {DEFAULT_HISTORY_DB})")
     parser.add_argument("--commit-sha", default=None, metavar="SHA", help="with ARTIFACTS: this run's commit")
     parser.add_argument("--branch", default=None, help="with ARTIFACTS: this run's branch")
     parser.add_argument("--json", action="store_true", help="print the validated ClusterReport")
@@ -345,9 +379,11 @@ def run(args: argparse.Namespace, *, stdout: TextIO, stderr: TextIO) -> int:
             if args.workers < 1:
                 raise ClusterInputError("--workers must be at least 1")
             report = build_report(args.artifacts, BuildOptions(
-                tuple(args.rtl), args.top, args.workers, args.db, args.commit_sha, args.branch))
+                tuple(args.rtl), args.top, args.workers, args.db or DEFAULT_HISTORY_DB, args.commit_sha, args.branch))
         markdown = render_markdown(report) if args.markdown is not None else None
     except ClusterInputError as error:
+        if isinstance(error, BuilderCrash):
+            stderr.write(error.trace)
         print(f"waveroot cluster: {error}", file=stderr)
         return EXIT_UNUSABLE
     if markdown is not None:
@@ -364,6 +400,6 @@ def run(args: argparse.Namespace, *, stdout: TextIO, stderr: TextIO) -> int:
 
 
 __all__: Sequence[str] = (
-    "BuildOptions", "ClusterInputError", "MARKDOWN_LIMIT", "add_arguments", "build_report", "exit_code",
-    "headline", "load_report", "render_markdown", "render_text", "report_builder", "run",
+    "BuildOptions", "BuilderCrash", "ClusterInputError", "DEFAULT_HISTORY_DB", "MARKDOWN_LIMIT", "add_arguments", "build_report", "exit_code",
+    "headline", "load_report", "render_markdown", "render_text", "report_builder", "run", "unusable_errors",
 )
