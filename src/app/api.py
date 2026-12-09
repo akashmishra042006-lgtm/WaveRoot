@@ -30,10 +30,14 @@ stop other web pages and other hosts.
 * Responses are never cached, and errors never carry tracebacks or server
   paths.
 * Cluster reports (Phase 3) are read from the state directory written by
-  ``waveroot cluster`` (layout in ``src/app/cluster_store.py``). A cluster's
-  representative report is served only from its ``representative_report_path``
-  in the latest stored report, resolved inside that run's artifacts root; the
-  client names a signature id, never a path.
+  ``waveroot cluster`` (layout in ``src/app/cluster_store.py``), which keeps
+  one latest run per branch. ``?branch=NAME`` picks the branch (an empty value
+  picks runs recorded without one); without it, the latest report is served
+  only when exactly one branch has one, never guessed among several. A
+  cluster's representative report is served only from its
+  ``representative_report_path`` in that branch's latest report, resolved
+  inside that run's artifacts root; the client names a signature id, never a
+  path.
 
 Routes::
 
@@ -44,8 +48,9 @@ Routes::
     POST /api/jobs/{id}/cancel
     GET  /api/jobs/{id}/result           the run record (once finished or cancelled)
     GET  /api/jobs/{id}/sources/{source} verified source text
-    GET  /api/clusters/latest            the latest stored ClusterReport
-    GET  /api/clusters/{signature_id}/representative
+    GET  /api/clusters/branches          branches with a stored cluster report
+    GET  /api/clusters/latest[?branch=]  a branch's latest stored ClusterReport
+    GET  /api/clusters/{signature_id}/representative[?branch=]
                                          that cluster's representative report
 """
 
@@ -60,6 +65,7 @@ import re
 import secrets
 import threading
 import uuid
+from urllib.parse import parse_qs
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -70,7 +76,14 @@ from pathlib import Path
 from typing import Any, Final, Protocol, cast
 
 from src.app.adapters import SelfCheckComparison, TrackBCausal, WaveformComparison
-from src.app.cluster_store import DEFAULT_STATE_DIR, ClusterStoreError, StoredRun, load_latest
+from src.app.cluster_store import (
+    DEFAULT_STATE_DIR,
+    BranchHead,
+    ClusterStoreError,
+    StoredRun,
+    list_branches,
+    load_latest,
+)
 from src.app.runner import Limits, PathEscapeError, Runner, resolve_inside
 from src.app.service import AnalysisOutcome, AnalysisService, ManifestError, load_manifest
 
@@ -405,19 +418,39 @@ class ApiServer:
 
     # -- clusters -------------------------------------------------------
 
-    def latest_clusters(self) -> StoredRun:
+    @staticmethod
+    def _store_refusal(error: ClusterStoreError) -> _Refusal:
+        _LOG.warning("cluster store: %s", error)
+        return _Refusal(409, "CLUSTER_STORE_INVALID", "the stored cluster report cannot be used; see the server log")
+
+    def cluster_branches(self) -> list[BranchHead]:
         try:
-            stored = load_latest(self._state_dir)
+            return list_branches(self._state_dir)
         except ClusterStoreError as error:
-            _LOG.warning("cluster store: %s", error)
-            raise _Refusal(409, "CLUSTER_STORE_INVALID",
-                           "the stored cluster report cannot be used; see the server log") from None
+            raise self._store_refusal(error) from None
+
+    def latest_clusters(self, branch: tuple[str | None] | None = None) -> StoredRun:
+        """``branch``: ``(name,)`` as given by ``?branch=`` (``(None,)`` for runs
+        without a branch), or None when the client named none."""
+        if branch is None:
+            heads = self.cluster_branches()
+            if not heads:
+                raise _Refusal(404, "NO_CLUSTER_REPORT", "no cluster report has been stored yet (run waveroot cluster)")
+            if len(heads) > 1:
+                raise _Refusal(400, "BRANCH_REQUIRED",
+                               f"{len(heads)} branches have cluster reports; name one with ?branch= "
+                               "(see /api/clusters/branches)")
+            branch = (heads[0].branch,)
+        try:
+            stored = load_latest(self._state_dir, branch[0])
+        except ClusterStoreError as error:
+            raise self._store_refusal(error) from None
         if stored is None:
-            raise _Refusal(404, "NO_CLUSTER_REPORT", "no cluster report has been stored yet (run waveroot cluster)")
+            raise _Refusal(404, "NO_CLUSTER_REPORT", "no cluster report has been stored for that branch")
         return stored
 
-    def representative_report(self, signature_id: str) -> dict[str, Any]:
-        stored = self.latest_clusters()
+    def representative_report(self, signature_id: str, branch: tuple[str | None] | None = None) -> dict[str, Any]:
+        stored = self.latest_clusters(branch)
         cluster = next((c for c in stored.report.clusters if c.signature.signature_id == signature_id), None)
         if cluster is None:
             raise _Refusal(404, "UNKNOWN_CLUSTER", "the latest cluster report has no cluster with that signature")
@@ -445,6 +478,21 @@ class ApiServer:
         adapter = WaveformComparison() if comparison == "track-a" else SelfCheckComparison()
         runner = Runner(self._artifacts, Limits(wall_clock_s=self.config.timeout_s))
         return AnalysisService(runner, adapter, TrackBCausal(), causal_timeout_s=self.config.timeout_s)
+
+
+def _branch_query(query: str) -> tuple[str | None] | None:
+    """``?branch=NAME`` -> ``(NAME,)``; ``?branch=`` -> ``(None,)`` (runs without a
+    branch); no query -> None. Anything else is refused."""
+    if not query:
+        return None
+    try:
+        params = parse_qs(query, keep_blank_values=True, strict_parsing=True, errors="strict")
+    except (ValueError, UnicodeDecodeError):
+        raise _Refusal(400, "BAD_REQUEST", "malformed query") from None
+    if set(params) != {"branch"} or len(params["branch"]) != 1:
+        raise _Refusal(400, "BAD_REQUEST", "the only query parameter is a single branch")
+    value = params["branch"][0]
+    return (value or None,)
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -559,14 +607,23 @@ class _Handler(BaseHTTPRequestHandler):
         elif method == "POST" and path == "/api/jobs":
             job = api.create_job(self._read_json())
             self._json(202, job.public(), origin)
-        elif path == "/api/clusters/latest" or _CLUSTER_ROUTE.match(path):
+        elif path in ("/api/clusters/latest", "/api/clusters/branches") or _CLUSTER_ROUTE.match(path):
             if method != "GET":
                 raise _Refusal(405, "METHOD_NOT_ALLOWED", "method not allowed")
+            query = self.path.split("?", 1)[1] if "?" in self.path else ""
+            if path == "/api/clusters/branches":
+                if query:
+                    raise _Refusal(400, "BAD_REQUEST", "this route takes no query parameters")
+                heads = [{"branch": h.branch, "run_id": h.run_id, "created_at_utc": h.created_at_utc}
+                         for h in api.cluster_branches()]
+                self._json(200, {"branches": heads}, origin)
+                return
+            branch = _branch_query(query)
             cluster = _CLUSTER_ROUTE.match(path)
             if cluster is None:
-                self._send(200, api.latest_clusters().raw, "application/json", origin)
+                self._send(200, api.latest_clusters(branch).raw, "application/json", origin)
             else:
-                self._json(200, api.representative_report(cluster.group("sig")), origin)
+                self._json(200, api.representative_report(cluster.group("sig"), branch), origin)
         else:
             match = _JOB_ROUTE.match(path)
             if match is None:

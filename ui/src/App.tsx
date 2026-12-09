@@ -44,14 +44,14 @@ interface State {
   clusters: ClusterReport | null;
   /** The cluster whose representative run is open in the debugger. */
   from: FailureCluster | null;
-  /** The cluster report came from the local service (representatives are fetched there too). */
-  live: boolean;
+  /** The cluster report came from the local service, for this branch (representatives are fetched there too). */
+  live: { branch: string | null } | null;
 }
 
 type AppAction =
   | Action
   | { type: "loaded"; doc: Loaded; from?: FailureCluster }
-  | { type: "clusters"; report: ClusterReport; live?: boolean }
+  | { type: "clusters"; report: ClusterReport; live?: { branch: string | null } }
   | { type: "backToClusters" }
   | { type: "view"; view: View };
 
@@ -64,11 +64,11 @@ function appReducer(state: State, action: AppAction): State {
     const from = action.from ?? null;
     return {
       doc: action.doc, sel: initialSelection(action.doc), view: READY,
-      clusters: from ? state.clusters : null, from, live: from ? state.live : false,
+      clusters: from ? state.clusters : null, from, live: from ? state.live : null,
     };
   }
   if (action.type === "clusters") {
-    return { doc: null, sel: initialSelection(null), view: READY, clusters: action.report, from: null, live: action.live ?? false };
+    return { doc: null, sel: initialSelection(null), view: READY, clusters: action.report, from: null, live: action.live ?? null };
   }
   if (action.type === "backToClusters") {
     return { ...state, doc: null, sel: initialSelection(null), view: READY, from: null };
@@ -76,7 +76,7 @@ function appReducer(state: State, action: AppAction): State {
   if (action.type === "view") {
     // A failed load clears the previous report so no stale data stays visible.
     if (action.view.kind === "error") {
-      return { doc: null, sel: initialSelection(null), view: action.view, clusters: null, from: null, live: false };
+      return { doc: null, sel: initialSelection(null), view: action.view, clusters: null, from: null, live: null };
     }
     return { ...state, view: action.view };
   }
@@ -158,7 +158,7 @@ export function App({ client, hosted = HOSTED_BUILD }: { client?: ApiClient; hos
     [client],
   );
   const [state, dispatch] = useReducer(appReducer, {
-    doc: null, sel: initialSelection(null), view: { kind: "empty" }, clusters: null, from: null, live: false,
+    doc: null, sel: initialSelection(null), view: { kind: "empty" }, clusters: null, from: null, live: null,
   });
   const [sources, setSources] = useState<SourceText[]>([]);
   const [notice, setNotice] = useState("");
@@ -221,10 +221,10 @@ export function App({ client, hosted = HOSTED_BUILD }: { client?: ApiClient; hos
     }
   };
 
-  const onApiClusters = useCallback((value: unknown) => {
+  const onApiClusters = useCallback((value: unknown, branch: string | null) => {
     try {
       dispatch({ type: "view", view: { kind: "loading", stage: "Validating schema" } });
-      dispatch({ type: "clusters", report: parseClusterReport(value), live: true });
+      dispatch({ type: "clusters", report: parseClusterReport(value), live: { branch } });
     } catch (err) {
       const message = err instanceof ValidationError ? err.message : `Unexpected error: ${String(err)}`;
       dispatch({ type: "view", view: { kind: "error", message } });
@@ -250,7 +250,7 @@ export function App({ client, hosted = HOSTED_BUILD }: { client?: ApiClient; hos
 
   const onInspect = useCallback((cluster: FailureCluster) => {
     if (live) {
-      api.representative(cluster.signature.signature_id).then(
+      api.representative(cluster.signature.signature_id, live.branch).then(
         (value) => showRepresentative(value, cluster, "The representative report"),
         (err: unknown) => setNotice(err instanceof ApiError ? err.message : `Unexpected error: ${String(err)}`),
       );
@@ -415,7 +415,7 @@ export function App({ client, hosted = HOSTED_BUILD }: { client?: ApiClient; hos
             <p>Nothing from it has been rendered.</p>
           </section>
         )}
-        {view.kind === "ready" && !doc && clusters && <ClusterView report={clusters} onInspect={onInspect} live={live} />}
+        {view.kind === "ready" && !doc && clusters && <ClusterView report={clusters} onInspect={onInspect} live={live !== null} />}
         {view.kind === "ready" && doc && (
           <>
             {from && clusters && (

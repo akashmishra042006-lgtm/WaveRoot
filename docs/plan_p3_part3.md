@@ -81,10 +81,11 @@ representative route serves the member's `CausalReport` from
 `representative_report_path`, resolved inside the artifacts root (the contract
 already forbids `..` and absolute paths). Tests in `tests/track_c/test_api.py`
 style: every route x token cases, path containment.
-Status: routes and `src/app/cluster_store.py` written against the proposed
-layout, which is confined to that module; awaiting Dev 2's confirmation. The
-writer call in `waveroot cluster` (`save_cluster_report`) follows once P3C-03
-merges.
+Status: layout agreed with Dev 2 on #94 (report files in
+`src/app/cluster_store.py`; `history.db` beside them). Each branch keeps its
+own latest, as Dev 2 asked: `GET /api/clusters/branches`, and `?branch=` on the
+other routes, which refuse to guess when several branches have a report.
+`waveroot cluster ARTIFACTS_DIR` stores each built report (`--state-dir`).
 
 ### P3C-05 UI cluster view (after P3C-04)
 `ui/src/model/cluster.ts` (types and runtime validation, as `validate.ts`

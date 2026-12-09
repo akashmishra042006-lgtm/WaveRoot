@@ -14,6 +14,20 @@ export interface CaseInfo {
   modes: string[];
 }
 
+/** A branch with a stored cluster report (GET /api/clusters/branches). */
+export interface ClusterBranch {
+  /** null: runs recorded without a branch. */
+  branch: string | null;
+  run_id: string;
+  created_at_utc: string;
+}
+
+/** `?branch=` for a branch, `?branch=` (empty) for runs without one, nothing to let the service decide. */
+function branchQuery(branch?: string | null): string {
+  if (branch === undefined) return "";
+  return `?branch=${branch === null ? "" : encodeURIComponent(branch)}`;
+}
+
 export type JobState = "queued" | "running" | "cancelling" | "cancelled" | "finished" | "failed";
 export const TERMINAL: readonly JobState[] = ["cancelled", "finished", "failed"];
 
@@ -131,14 +145,27 @@ export class ApiClient {
   async sourceText(id: string, sourceId: string): Promise<string> {
     return (await this.request("GET", `/api/jobs/${id}/sources/${encodeURIComponent(sourceId)}`)).text();
   }
-  /** The latest stored cluster report, unvalidated (the caller validates it). */
-  async latestClusters(): Promise<unknown> {
-    return (await this.request("GET", "/api/clusters/latest")).json();
+  /** Branches with a stored cluster report. */
+  async clusterBranches(): Promise<ClusterBranch[]> {
+    const data = (await (await this.request("GET", "/api/clusters/branches")).json()) as { branches?: unknown };
+    const ok = (b: unknown): b is ClusterBranch => {
+      const o = b as Record<string, unknown> | null;
+      return typeof o === "object" && o !== null && (o.branch === null || typeof o.branch === "string") &&
+        typeof o.run_id === "string" && typeof o.created_at_utc === "string";
+    };
+    if (!Array.isArray(data.branches) || !data.branches.every(ok)) {
+      throw new ApiError("The service sent a malformed branch list.", "refused");
+    }
+    return data.branches;
   }
-  /** A cluster's representative report, named by the cluster's signature id. */
-  async representative(signatureId: string): Promise<unknown> {
+  /** A branch's latest stored cluster report, unvalidated (the caller validates it). */
+  async latestClusters(branch?: string | null): Promise<unknown> {
+    return (await this.request("GET", `/api/clusters/latest${branchQuery(branch)}`)).json();
+  }
+  /** A cluster's representative report, named by the cluster's signature id, in that branch's latest run. */
+  async representative(signatureId: string, branch?: string | null): Promise<unknown> {
     if (!/^[0-9a-f]{16}$/.test(signatureId)) throw new ApiError("Not a signature id.", "refused");
-    return (await this.request("GET", `/api/clusters/${signatureId}/representative`)).json();
+    return (await this.request("GET", `/api/clusters/${signatureId}/representative${branchQuery(branch)}`)).json();
   }
 }
 

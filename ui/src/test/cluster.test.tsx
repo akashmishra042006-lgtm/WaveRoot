@@ -228,11 +228,15 @@ describe("cluster view", () => {
 describe("cluster reports from the local service", () => {
   const CASES = [{ case_id: "case_01_fifo_wrap", variants: ["correct", "mutant"], schedules: ["directed"], simulator: "verilator", modes: ["cycle"] }];
 
+  const MAIN = { branch: "main", run_id: "nightly-2026-12-07", created_at_utc: "2026-12-07T06:00:00Z" };
+  const FEATURE = { branch: "feature/fifo", run_id: "feature-run", created_at_utc: "2026-12-08T06:00:00Z" };
+
   function liveClient(over: Record<string, unknown> = {}): ApiClient {
     return {
       base: "http://127.0.0.1:8765",
       health: vi.fn().mockResolvedValue(undefined),
       cases: vi.fn().mockResolvedValue(CASES),
+      clusterBranches: vi.fn().mockResolvedValue([MAIN]),
       latestClusters: vi.fn().mockResolvedValue(fixture()),
       representative: vi.fn().mockResolvedValue(realFifoFail),
       ...over,
@@ -257,7 +261,8 @@ describe("cluster reports from the local service", () => {
     expect(within(view).getByTestId("cause-detail")).toHaveTextContent("from the local service");
     await user.click(within(view).getByTestId("inspect"));
     expect(await screen.findByTestId("failure-strip")).toBeInTheDocument();
-    expect(client.representative).toHaveBeenCalledWith("6d7b64f593559025");
+    expect(client.latestClusters).toHaveBeenCalledWith("main");
+    expect(client.representative).toHaveBeenCalledWith("6d7b64f593559025", "main");
     expect(screen.getByTestId("breadcrumb")).toHaveTextContent("FIFO write pointer drops its wrap bit");
     await user.click(screen.getByTestId("back-to-clusters"));
     expect(await screen.findByTestId("cluster-view")).toBeInTheDocument();
@@ -288,12 +293,36 @@ describe("cluster reports from the local service", () => {
 
   it("says when no cluster report is stored", async () => {
     const user = userEvent.setup();
-    const latestClusters = vi.fn().mockRejectedValue(
-      new ApiError("no cluster report has been stored yet (run waveroot cluster)", "refused", 404, "NO_CLUSTER_REPORT"));
-    render(<App client={liveClient({ latestClusters })} />);
+    const client = liveClient({ clusterBranches: vi.fn().mockResolvedValue([]) });
+    render(<App client={client} />);
     await user.click(await screen.findByTestId("open-clusters"));
-    expect(await screen.findByTestId("run-error")).toHaveTextContent("no cluster report has been stored yet");
+    expect(await screen.findByTestId("run-error")).toHaveTextContent("No cluster report has been stored yet");
+    expect(client.latestClusters).not.toHaveBeenCalled();
     expect(screen.queryByTestId("cluster-view")).not.toBeInTheDocument();
+  });
+
+  it("asks which branch when several have a report, and keeps that branch for the representative", async () => {
+    const user = userEvent.setup();
+    const feature = { ...matching(), run_id: "feature-run", branch: "feature/fifo" };
+    const client = liveClient({
+      clusterBranches: vi.fn().mockResolvedValue([FEATURE, MAIN]),
+      latestClusters: vi.fn().mockResolvedValue(feature),
+    });
+    render(<App client={client} />);
+    await user.click(await screen.findByTestId("open-clusters"));
+    const pick = await screen.findByTestId("cluster-branch");
+    expect(client.latestClusters).not.toHaveBeenCalled(); // never guessed
+    expect(within(pick).getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "feature/fifo · 2026-12-08T06:00:00Z", "main · 2026-12-07T06:00:00Z",
+    ]);
+    await user.click(screen.getByTestId("open-clusters"));
+    const view = await screen.findByTestId("cluster-view");
+    expect(client.latestClusters).toHaveBeenCalledWith("feature/fifo");
+    expect(screen.queryByTestId("cluster-branch")).not.toBeInTheDocument();
+    await user.click(within(view).getAllByTestId("cause-toggle")[0]!);
+    await user.click(within(view).getByTestId("inspect"));
+    expect(await screen.findByTestId("failure-strip")).toBeInTheDocument();
+    expect(client.representative).toHaveBeenCalledWith("6d7b64f593559025", "feature/fifo");
   });
 
   it("validates a served report like a file", async () => {
@@ -310,12 +339,16 @@ describe("cluster reports from the local service", () => {
     const client = new ApiClient("http://127.0.0.1:8765", fetchImpl as unknown as typeof fetch, "t".repeat(40));
     await client.latestClusters();
     await client.representative("6d7b64f593559025");
+    await client.latestClusters("feature/fifo");
+    await client.representative("6d7b64f593559025", null);
     expect(fetchImpl.mock.calls.map((c) => c[0])).toEqual([
       "http://127.0.0.1:8765/api/clusters/latest",
       "http://127.0.0.1:8765/api/clusters/6d7b64f593559025/representative",
+      "http://127.0.0.1:8765/api/clusters/latest?branch=feature%2Ffifo",
+      "http://127.0.0.1:8765/api/clusters/6d7b64f593559025/representative?branch=",
     ]);
     expect((fetchImpl.mock.calls[0]![1] as RequestInit).headers).toEqual({ Authorization: `Bearer ${"t".repeat(40)}` });
     await expect(client.representative("../latest")).rejects.toThrow("Not a signature id");
-    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(fetchImpl).toHaveBeenCalledTimes(4);
   });
 });

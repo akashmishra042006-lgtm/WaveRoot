@@ -7,6 +7,11 @@ Two inputs:
   artifacts through Phase 3 Part 2's batch runner. Until that runner exists, this
   form refuses (exit 2) rather than produce a report it cannot back.
 
+A report built from ARTIFACTS_DIR is also saved in the cluster store
+(``src/app/cluster_store.py``, under ``--state-dir``, default ``.waveroot``) as
+its branch's latest run, which ``waveroot serve`` shows. A report that cannot be
+stored is still printed, with a warning; the exit code stays the report's.
+
 Outputs: a terminal summary (default), ``--json`` (the validated report), and ``--markdown OUT.md``, a
 self-contained PR comment that stays under ``MARKDOWN_LIMIT`` bytes and holds no
 external URL.
@@ -30,6 +35,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
 
+from src.app.cluster_store import DEFAULT_STATE_DIR, ClusterStoreError, save_cluster_report
 from src.app.explain import _Style, use_color
 from src.cluster.contracts import (
     ClusterReport,
@@ -43,7 +49,7 @@ from src.contracts import AssertionValidation, ProvenanceKind
 MARKDOWN_LIMIT = 15_000  # bytes; GitHub comments allow 65,536, Phase 4's Action posts this
 EXIT_PASS, EXIT_FAIL, EXIT_UNUSABLE = 0, 1, 2
 SHOWN_MEMBERS = 5  # per cluster in the terminal; --json has them all
-DEFAULT_HISTORY_DB = Path(".waveroot") / "history.db"  # the playbook's name; --db overrides
+DEFAULT_HISTORY_DB = DEFAULT_STATE_DIR / "history.db"  # the playbook's name; --db overrides
 
 # Part 2's seam: (artifacts_dir, options) -> ClusterReport. None until Part 2 lands.
 ReportBuilder = Callable[[Path, "BuildOptions"], ClusterReport]
@@ -356,6 +362,8 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
                         help=f"with ARTIFACTS: history database for drift (default {DEFAULT_HISTORY_DB})")
     parser.add_argument("--commit-sha", default=None, metavar="SHA", help="with ARTIFACTS: this run's commit")
     parser.add_argument("--branch", default=None, help="with ARTIFACTS: this run's branch")
+    parser.add_argument("--state-dir", type=Path, default=None, metavar="DIR",
+                        help=f"with ARTIFACTS: where the report is stored for waveroot serve (default {DEFAULT_STATE_DIR})")
     parser.add_argument("--json", action="store_true", help="print the validated ClusterReport")
     parser.add_argument("--markdown", type=Path, default=None, metavar="OUT_MD",
                         help=f"also write a PR-comment summary (at most {MARKDOWN_LIMIT:,} bytes, no external URLs)")
@@ -367,6 +375,7 @@ def run(args: argparse.Namespace, *, stdout: TextIO, stderr: TextIO) -> int:
     build_flags = [flag for flag, value in (
         ("--rtl", args.rtl), ("--top", args.top), ("--workers", None if args.workers == 1 else args.workers),
         ("--db", args.db), ("--commit-sha", args.commit_sha), ("--branch", args.branch),
+        ("--state-dir", args.state_dir),
     ) if value not in (None, [])]
     try:
         if (args.artifacts is None) == (args.report is None):
@@ -386,6 +395,11 @@ def run(args: argparse.Namespace, *, stdout: TextIO, stderr: TextIO) -> int:
             stderr.write(error.trace)
         print(f"waveroot cluster: {error}", file=stderr)
         return EXIT_UNUSABLE
+    if args.artifacts is not None:
+        try:
+            save_cluster_report(args.state_dir or DEFAULT_STATE_DIR, report, args.artifacts)
+        except (ClusterStoreError, OSError) as error:
+            print(f"waveroot cluster: warning: the report was not stored for waveroot serve: {error}", file=stderr)
     if markdown is not None:
         try:
             args.markdown.write_text(markdown, encoding="utf-8")
