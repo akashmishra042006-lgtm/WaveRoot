@@ -107,9 +107,10 @@ batch benchmark measures over 1.5 s per trace on real regression traces.
    unsupported natively (WSL2 only). The contract makes this gate checkable
    without Windows: paths must be relative POSIX before hashing (§18.2.4), and
    a pinned-hash test locks the canonical JSON. Part 1 still has to normalize
-   Windows spellings from artifacts it reads. **Needs a team decision:** keep
-   the native-Windows gate or restate it as "Windows-style paths in inputs
-   hash identically".
+   Windows spellings from artifacts it reads. **Decided in the #90 reviews
+   (Neil and Akash agree):** the gate is restated as "Windows-style input
+   paths hash identically". Part 1 tests it with Windows, WSL and POSIX
+   spellings of the same artifacts.
 2. **`RESOLVED` clusters.** A resolved signature has no members, so it can't
    be a `FailureCluster` (no representative, `blast_radius` 0). The contract
    lists them separately in `ClusterReport.resolved` (§18.4).
@@ -120,3 +121,16 @@ batch benchmark measures over 1.5 s per trace on real regression traces.
    is on `main` (`src/causal/graph_io.py`, `src/app/api.py`,
    `src/app/bounded.py`, `src/app/service.py`,
    `ui/fixtures/real_fifo_fail.json`).
+5. **Empty reports and exit codes.** From Akash's #90 review: a report now
+   carries `scanned_artifacts`, so "nothing failed" and "nothing found" differ,
+   and `waveroot cluster` exits 0/1/2 (§18.5.5). The playbook's
+   "compile error → 2" is replaced: one bad artifact becomes a fallback-bucket
+   member instead of failing the batch and hiding the real failures.
+6. **Ruled (Dev 1, Dec 8): what `history.db` may store.** The playbook says
+   "zero raw RTL source code", but `ResolvedSignature` carries a full
+   signature whose cone holds one normalized statement and its enclosing
+   conditions. Neil's proposal is adopted (§18.4.4): no RTL files, waveforms
+   or logs; each signature row stores its canonical identity JSON, line
+   numbers and label, plus its cluster schema version. A
+   `--history-without-source` opt-out stores only id, kind and label, and
+   `resolved` entries then carry no signature (the contract allows that).

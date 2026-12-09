@@ -15,6 +15,7 @@ import inconclusive from "../fixtures/inconclusive.json";
 import sourceUnavailable from "../fixtures/source_unavailable.json";
 import largeTime from "../fixtures/large_time.json";
 import assertions from "../fixtures/assertions.json";
+import mockClusters from "../../tests/fixtures/cluster/mock_cluster_report.json";
 
 export interface Sample {
   id: string;
@@ -25,6 +26,7 @@ export interface Sample {
 
 export const SAMPLES: readonly Sample[] = [
   { id: "mock-fifo", label: "Mock FIFO failure (synthetic)", group: "sample", document: mockFifo },
+  { id: "mock-clusters", label: "Mock regression clusters, 12 failing runs (synthetic)", group: "sample", document: mockClusters },
   { id: "real-fifo-fail", label: "FIFO mutant, real Verilator run: the wrap bit is not toggled", group: "real", document: realFifoFail },
   { id: "real-fifo-selfcheck", label: "FIFO mutant, benchmark self-check (real run): same bug, checked by the testbench", group: "real", document: realFifoSelfCheck },
   { id: "real-fifo-pass", label: "FIFO correct, real Verilator run: no bug, passes", group: "real", document: realFifoPass },

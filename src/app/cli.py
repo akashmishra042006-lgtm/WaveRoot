@@ -40,6 +40,9 @@ from src.app.adapters import (
 )
 from src.app.anchor import AnalysisInputs
 from src.app.api import DEFAULT_DEV_ORIGINS, ApiConfig, ApiServer
+from src.app.cluster_cli import add_arguments as add_cluster_arguments
+from src.app.cluster_cli import run as run_cluster
+from src.app.cluster_store import DEFAULT_STATE_DIR
 from src.app.explain import DEFAULT_STEPS
 from src.app.log_anchor import LogInputs
 from src.app.explain import run as run_explain
@@ -116,9 +119,16 @@ def _parser() -> argparse.ArgumentParser:
                        help="also allow the Vite dev/preview origins (" + ", ".join(DEFAULT_DEV_ORIGINS) + ")")
     serve.add_argument("--timeout", type=float, default=180.0, help="wall-clock seconds per job")
     serve.add_argument("--jobs", type=int, default=1, help="jobs that may run at once")
+    serve.add_argument("--state-dir", type=Path, default=DEFAULT_STATE_DIR, metavar="DIR",
+                       help=f"where waveroot cluster stores its reports (default {DEFAULT_STATE_DIR})")
     serve.add_argument("--token-file", type=Path, default=None, metavar="PATH",
                        help="also write this start's access token to PATH (created with mode 0600; "
                             "an existing file is replaced) for scripts")
+
+    cluster = sub.add_parser(
+        "cluster", help="collapse a regression's failures into root causes (spec 18; exit 0 none failed, "
+                        "1 failures, 2 unusable batch)")
+    add_cluster_arguments(cluster)
 
     open_ = sub.add_parser("open", help="validate and summarize a saved run record")
     open_.add_argument("report", type=Path)
@@ -314,6 +324,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             if previous is not None:
                 signal.signal(signal.SIGINT, previous)
 
+    if args.command == "cluster":
+        return run_cluster(args, stdout=sys.stdout, stderr=sys.stderr)
+
     if args.command == "open":
         try:
             data = load_report(args.report)
@@ -336,7 +349,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             server = ApiServer(ApiConfig(
                 root=args.root, artifacts=args.artifacts, host=args.host, port=args.port,
                 extra_origins=tuple(args.allow_origin) + (DEFAULT_DEV_ORIGINS if args.dev else ()),
-                timeout_s=args.timeout, max_concurrent=args.jobs,
+                timeout_s=args.timeout, max_concurrent=args.jobs, state_dir=args.state_dir,
             ))
         except (ValueError, OSError) as exc:
             print(f"cannot start the API: {exc}", file=sys.stderr)
