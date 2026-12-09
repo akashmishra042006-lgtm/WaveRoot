@@ -41,28 +41,22 @@ Classification and recording happen in one ``BEGIN IMMEDIATE`` transaction,
 so two concurrent ``waveroot cluster --db`` runs serialize instead of both
 reading the same "previous run".
 
-``save_report``/``load_latest`` keep ``ClusterReport`` files beside the
-database: ``<dir>/<run_id>.json`` and a per-branch ``latest`` pointer, each
-written to a temporary file and moved into place with ``os.replace``.
+Full ``ClusterReport`` files are not kept here: Track C's
+``src/app/cluster_store.py`` owns them (``.waveroot/clusters/``), agreed on #94.
 """
 
 from __future__ import annotations
 
-import json
-import os
 import sqlite3
-import tempfile
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
-from urllib.parse import quote
 
 from src.cluster.contracts import (
     CLUSTER_SCHEMA_VERSION,
-    ClusterReport,
     DriftStatus,
     FailureCluster,
     ResolvedSignature,
@@ -80,8 +74,6 @@ __all__ = [
     "DriftResult",
     "HistoryStore",
     "TestOutcome",
-    "load_latest",
-    "save_report",
 ]
 
 _SCHEMA: Final = """
@@ -435,49 +427,3 @@ class HistoryStore:
     def run_count(self, branch: str | None = None) -> int:
         row = self._db.execute("SELECT COUNT(*) FROM runs WHERE branch = ?", (_branch_key(branch),)).fetchone()
         return int(row[0])
-
-
-# --------------------------------------------------------------------------
-# Saved reports
-# --------------------------------------------------------------------------
-
-
-def _atomic_write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(text)
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
-
-
-def _latest_name(branch: str | None) -> str:
-    return "latest.json" if not branch else f"latest-{quote(branch, safe='')}.json"
-
-
-def save_report(report: ClusterReport, directory: Path) -> Path:
-    """Write ``<directory>/<run_id>.json`` and point the report's branch's ``latest`` at it."""
-    path = directory / f"{report.run_id}.json"
-    _atomic_write(path, report.model_dump_json(indent=2) + "\n")
-    pointer = {"branch": report.branch, "run_id": report.run_id}
-    _atomic_write(directory / _latest_name(report.branch), json.dumps(pointer, sort_keys=True) + "\n")
-    return path
-
-
-def load_latest(directory: Path, branch: str | None = None) -> ClusterReport | None:
-    """The latest saved report for ``branch``, or ``None`` when there is none.
-
-    Raises ``ValueError`` when the pointer or the report it names is invalid.
-    """
-    pointer_path = directory / _latest_name(branch)
-    try:
-        pointer = json.loads(pointer_path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return None
-    run_id = pointer.get("run_id") if isinstance(pointer, dict) else None
-    if not isinstance(run_id, str) or "/" in run_id or "\\" in run_id or run_id in ("", ".", ".."):
-        raise ValueError(f"{pointer_path} does not name a run")
-    return ClusterReport.model_validate_json((directory / f"{run_id}.json").read_text(encoding="utf-8"))

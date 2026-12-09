@@ -37,8 +37,8 @@ is background, and where they differ the spec wins. December 8, 2026.
   - An anchor's representative report is written under
     `.waveroot/cluster/reports/<run_id>/`.
 - `src/cluster/store.py`: `HistoryStore`, using SQLite in WAL mode with a busy
-  timeout and one `BEGIN IMMEDIATE` per run, plus `save_report` and
-  `load_latest` with a per-branch `latest` pointer.
+  timeout and one `BEGIN IMMEDIATE` per run. Full report files are Track C's
+  (`src/app/cluster_store.py`, `.waveroot/clusters/`), as agreed on #94.
   - It stores what §18.4.4 allows. Each loaded signature is re-validated
     (its id is recomputed).
   - It records the source mode and refuses to mix modes.
@@ -55,7 +55,8 @@ is background, and where they differ the spec wins. December 8, 2026.
   - the source-mode refusal and a tampered row;
   - a garbage database file and a duplicate run id;
   - 4 concurrent runs on one database;
-  - output that is the same with 1 or 6 workers.
+  - output that is the same with 1 or 6 workers;
+  - the CLI's own options object accepted at the seam.
 
 ## Deviations from the playbook (to confirm in review)
 
@@ -123,12 +124,15 @@ Hand Dev 3 the flag list. Each maps to a `BuildOptions` field:
 Check that #94 catches `BatchUnusableError` and its subclass as exit 2 (our
 #94 review A).
 
-### P2-T3 Report storage for the API
-Default reports directory: `.waveroot/clusters/`, next to `--db`. The CLI
-calls `save_report` after a successful build, and the API (P3C-04) calls
-`load_latest(dir, branch)`. Agree the default location with Dev 3. Then add a
-test that a half-written pointer is never observed: concurrent
-`save_report`/`load_latest` in two threads.
+### P2-T3 Report storage for the API (Track C owns it; agreed on #94)
+Track C's `src/app/cluster_store.py` writes `.waveroot/clusters/<run_id>.json`
+and the `latest` pointer. Part 2's side:
+- the default database is `.waveroot/history.db`, beside it;
+- `run_id` defaults to `YYYYMMDDTHHMMSSZ-<8 hex>` (no `:`, no leading `.`,
+  never `latest`).
+
+Check after it lands: a run on a feature branch must not replace main's
+`latest` (requested on #94).
 
 ### P2-T4 Log + waveform pairs
 Discover `(sim.log, *.fst|*.vcd)` directories. Read clock and reset from an

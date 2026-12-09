@@ -22,7 +22,7 @@ from src.cluster.batch import build_cluster_report
 from src.cluster.contracts import ClusterMember, ClusterReport, DriftStatus, MemberStatus, SignatureKind
 from src.cluster.discovery import ArtifactKind, contract_path, discover
 from src.cluster.options import BatchUnusableError, BuildOptions, HistoryStoreError
-from src.cluster.store import HistoryStore, load_latest, save_report
+from src.cluster.store import HistoryStore
 from src.contracts import AnalysisStatus, CausalReport
 
 REPO = Path(__file__).resolve().parents[1]
@@ -443,15 +443,15 @@ def test_concurrent_runs_share_one_database(tmp_path: Path) -> None:
         connection.close()
 
 
-def test_saved_reports_and_per_branch_latest(tmp_path: Path) -> None:
-    put(tmp_path / "a", AXI)
-    main_report = build_cluster_report(tmp_path / "a", opts(run_id="r-main", branch="main"))
-    feature = build_cluster_report(tmp_path / "a", opts(run_id="r-feat", branch="feature/x"))
-    out = tmp_path / "clusters"
-    save_report(main_report, out)
-    save_report(feature, out)
-    assert load_latest(out, "main") == main_report
-    assert load_latest(out, "feature/x") == feature
-    assert load_latest(out, None) is None
-    assert sorted(p.name for p in out.iterdir()) == ["latest-feature%2Fx.json", "latest-main.json",
-                                                     "r-feat.json", "r-main.json"]
+def test_the_cli_options_object_is_accepted(tmp_path: Path) -> None:
+    """``waveroot cluster`` (#94) passes its own six-field options dataclass."""
+    from src.app.cluster_cli import BuildOptions as CliOptions
+
+    put(tmp_path, AXI)
+    report = build_cluster_report(tmp_path, CliOptions(workers=2, commit_sha=SHA1, branch="main"))
+    assert (report.commit_sha, report.branch, report.scanned_artifacts) == (SHA1, "main", 1)
+    # No case_dirs from the CLI yet (P2-T2): an unknown case is unlocalized, never a crash.
+    assert report.clusters[0].signature.fallback_key == "record:CASE_NOT_FOUND"
+    assert batch.as_build_options(opts()) == opts()
+    with pytest.raises(TypeError, match="expected BuildOptions"):
+        batch.as_build_options({"workers": 2})

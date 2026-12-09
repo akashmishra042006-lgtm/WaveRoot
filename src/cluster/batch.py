@@ -49,7 +49,7 @@ import secrets
 import threading
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, fields, is_dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
@@ -73,7 +73,7 @@ from src.cluster.signature import SignedArtifact, sign_report, sign_without_repo
 from src.cluster.store import HistoryStore, TestOutcome
 from src.contracts import AnchorSource, CausalReport, Provenance, ProvenanceKind
 
-__all__ = ["BuildOptions", "build_cluster_report", "sign_artifact", "signed_batch"]
+__all__ = ["BuildOptions", "as_build_options", "build_cluster_report", "sign_artifact", "signed_batch"]
 
 _COMMIT_CHARS: Final = frozenset("0123456789abcdef")
 # Track C's analysis diagnostic for a Track B run stopped at its time limit.
@@ -370,13 +370,36 @@ def _write_representatives(root: Path, clusters: tuple[FailureCluster, ...], ctx
             raise BatchUnusableError(f"cannot write representative report {target}: {error}") from None
 
 
-def build_cluster_report(artifacts_dir: Path, options: BuildOptions) -> ClusterReport:
+def as_build_options(options: object) -> BuildOptions:
+    """``options`` as this module's ``BuildOptions``.
+
+    ``waveroot cluster`` (#94) passes its own six-field ``BuildOptions``
+    (``rtl``, ``top``, ``workers``, ``db``, ``commit_sha``, ``branch``). Those
+    fields are copied; every other field takes its default. A field this
+    module's options do not have is refused rather than silently dropped.
+    """
+    if isinstance(options, BuildOptions):
+        return options
+    names = {f.name for f in fields(BuildOptions)}
+    given = {f.name: getattr(options, f.name) for f in fields(options)} if is_dataclass(options) else None
+    if given is None:
+        raise TypeError(f"expected BuildOptions, got {type(options).__name__}")
+    unknown = sorted(given.keys() - names)
+    if unknown:
+        raise TypeError(f"unknown batch options: {', '.join(unknown)}")
+    return BuildOptions(**given)
+
+
+def build_cluster_report(artifacts_dir: Path, options: BuildOptions | object) -> ClusterReport:
     """Discover, sign, group and (with ``options.db``) classify drift. Spec §18.
 
-    Raises ``BatchUnusableError`` (exit 2) for a missing artifacts directory,
-    nothing scanned, or a bad commit SHA, and ``HistoryStoreError`` (a subclass)
-    for an unusable history database. A single bad artifact never raises.
+    ``options`` may also be the CLI's own options dataclass (see
+    :func:`as_build_options`). Raises ``BatchUnusableError`` (exit 2) for a
+    missing artifacts directory, nothing scanned, or a bad commit SHA, and
+    ``HistoryStoreError`` (a subclass) for an unusable history database. A
+    single bad artifact never raises.
     """
+    options = as_build_options(options)
     if not artifacts_dir.is_dir():
         raise BatchUnusableError(f"artifacts directory {artifacts_dir} does not exist")
     root = artifacts_dir.resolve()
