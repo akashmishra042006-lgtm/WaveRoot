@@ -962,7 +962,7 @@ signature); it is not analysis output.
    enters as `NormalizedCone.identity()`: `rtl_file`, `module_name`,
    `signal_stem`, `statement_text`, `statement_occurrence`, the predicate
    **texts** in line order, and `archetype`. **Line numbers are not hashed.**
-   They stay in the cone for display and for the member check in §18.3. On
+   They stay in the cone for display only. On
    the case_01 FIFO, one comment line inserted above the bug kept 0 of 9
    line-based ids and 9 of 9 text-based ids (Part 1, P1-T2), so drift does not
    report an untouched bug as resolved plus new. Editing the buggy statement
@@ -989,8 +989,11 @@ signature); it is not analysis output.
 1. A `FailureCluster` is keyed by one signature. `blast_radius` equals the
    number of members. Members are sorted by `(test_name, artifact_path)`, and
    `affected_modules` are sorted and unique (required for `root_cause`).
-2. Members whose own `signature_id` equals the cluster's have their top
-   suspect inside the cone's span.
+2. Members whose own `signature_id` equals the cluster's name a top suspect
+   in the cone's `rtl_file`. Their lines are not checked against the cone's
+   span: line numbers are not hashed (§18.2.3), so one batch may hold the same
+   bug before and after a line shift, at different lines. The cone's span is
+   the representative's.
 3. An optional near-duplicate pass may merge `root_cause` signatures into one
    cluster. A merge is never hidden: `merged_signature_ids` lists exactly the
    members' signature ids other than the cluster's own, and each member keeps

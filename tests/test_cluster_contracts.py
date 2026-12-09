@@ -306,9 +306,18 @@ def test_representative_rules() -> None:
 def test_members_with_the_cluster_signature_agree_with_its_cone() -> None:
     data = raw()
     first = data["clusters"][0]["members"][0]
-    first["top_suspect_line"] = 99
+    first["top_suspect_file"] = "rtl/other.sv"
     data["clusters"][0]["representative_member"] = first
-    rejects(data, "top suspect in the cone span")
+    rejects(data, "top suspect in the cone's file")
+
+
+def test_members_of_one_signature_may_sit_at_different_lines() -> None:
+    """Line numbers are not hashed: the same bug before and after a line shift
+    (one batch spanning two commits) is one cluster, at two lines."""
+    data = raw()
+    for member in data["clusters"][0]["members"][1:]:
+        member["top_suspect_line"] += 1
+    assert ClusterReport.model_validate(data).clusters[0].blast_radius == 7
 
 
 def test_members_are_sorted() -> None:
