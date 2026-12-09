@@ -121,7 +121,19 @@ def sign_report(
     Pass the analysis's declared ``trace_scope`` (the DUT instance's trace
     path) so the signal stem is DUT-relative. Without it, only
     ``unnamed_root`` and explicitly passed ``testbench_roots`` (for example
-    ``DEFAULT_TESTBENCH_ROOTS``) are stripped.
+    ``DEFAULT_TESTBENCH_ROOTS``) are stripped. ``declared_trace_scope`` builds
+    the scope from a run record.
+
+    Every problem with the report's *content* becomes an ``unlocalized``
+    member, never an exception. Only caller errors raise:
+
+    - ``ValueError`` for a ``pass`` report (never a member; count it toward
+      ``scanned_artifacts`` instead);
+    - ``CanonicalizationError`` (``PATH_OUTSIDE_ROOT`` or ``PATH_UNSUPPORTED``)
+      when ``artifact_path`` or ``report_path`` is not a usable path under
+      ``artifacts_root``. Part 2 turns that into a
+      ``sign_without_report(UNLOCALIZED, fallback_key="discovery:<CODE>")``
+      member for that one artifact (#91 review).
     """
     if report.status is AnalysisStatus.PASS:
         raise ValueError("a passing report is not a cluster member")
@@ -142,13 +154,18 @@ def sign_report(
             )
         )
 
-    if report.truncated and not localize_truncated and report.suspects:
-        sig = fallback_signature(MemberStatus.UNLOCALIZED, "fail:truncated")
-        top = min(report.suspects, key=lambda s: s.rank)
-        paths = {s.id: s.path for s in report.sources}
-        where = f"{paths[top.location.source_id]}:{top.location.line}" if top.location else "no location"
-        codes = ", ".join(sorted({d.code for d in report.diagnostics}))
-        detail = f"slice truncated ({codes}); Track B's rank-1 suspect {where} is not used as a root cause"
+    if report.truncated and not localize_truncated:
+        # One bucket per status for every truncated report, with or without
+        # suspects, so one test's truncated runs never split two ways.
+        sig = fallback_signature(MemberStatus.UNLOCALIZED, f"{report.status.value}:truncated")
+        codes = ", ".join(sorted({d.code for d in report.diagnostics})) or "no diagnostic"
+        if report.suspects:
+            top = min(report.suspects, key=lambda s: s.rank)
+            paths = {s.id: s.path for s in report.sources}
+            where = f"{paths[top.location.source_id]}:{top.location.line}" if top.location else "no location"
+            detail = f"slice truncated ({codes}); Track B's rank-1 suspect {where} is not used as a root cause"
+        else:
+            detail = f"slice truncated ({codes}); no suspects"
         return SignedArtifact(
             member(MemberStatus.UNLOCALIZED, sig, detail=detail), sig, report_rel, truncated=True
         )
@@ -196,7 +213,13 @@ def sign_without_report(
     fallback_key: str | None = None,
     artifacts_root: str | None = None,
 ) -> SignedArtifact:
-    """Sign a ``compile_error``, ``timeout`` or report-less ``unlocalized`` artifact."""
+    """Sign a ``compile_error``, ``timeout`` or report-less ``unlocalized`` artifact.
+
+    Raises the same ``CanonicalizationError`` as ``sign_report`` when
+    ``artifact_path`` is not a usable path under ``artifacts_root``, so a
+    caller bucketing a *path* problem must pass a path that is valid (for
+    example the artifact's directory as discovery found it, relative).
+    """
     if status is MemberStatus.LOCALIZED:
         raise ValueError("a localized member needs its CausalReport (sign_report)")
     sig = fallback_signature(status, fallback_key)

@@ -54,6 +54,7 @@ __all__ = [
     "canonicalize",
     "classify_archetype",
     "normalize_rtl_path",
+    "declared_trace_scope",
     "relative_to_scope",
     "strip_testbench_root",
     "suspect_profile",
@@ -106,8 +107,11 @@ def normalize_rtl_path(raw: str, source_root: str | None = None) -> str:
     """A relative POSIX path for ``raw``, relative to ``source_root`` when absolute.
 
     Accepts POSIX, Windows (``C:\\x\\y``, ``C:/x/y``) and WSL (``/mnt/c/x/y``)
-    spellings; a Windows drive and its WSL mount are the same anchor, compared
-    case-insensitively. Relative inputs are only cleaned (``./``, ``\\``, ``..``).
+    spellings; a Windows drive and its WSL mount are the same anchor. Only the
+    root is matched case-insensitively. The rest keeps its case, because the
+    result is later used to open and serve the file, so ``RTL\\a.sv`` and
+    ``rtl\\a.sv`` stay two spellings (callers pass one spelling per batch).
+    Relative inputs are only cleaned (``./``, ``\\``, ``..``).
     """
     anchor, parts = _split(raw)
     if anchor is not None:
@@ -131,6 +135,23 @@ def normalize_rtl_path(raw: str, source_root: str | None = None) -> str:
     if any(":" in p for p in parts):
         raise CanonicalizationError("PATH_UNSUPPORTED", f"{raw!r} has a ':' in a path component")
     return "/".join(parts)
+
+
+def declared_trace_scope(trace_scope_prefix: str, top: str, dut_instance: str) -> str:
+    """The DUT's trace scope as ``waveroot analyze`` declares it:
+    ``f"{trace_scope_prefix}{top}.{dut_instance}"`` (``src/app/adapters.py``).
+
+    ``trace_scope_prefix`` is the run record's detected prefix (``""``, or a
+    dotted prefix such as ``"TOP."`` from Verilator 5.020); ``top`` and
+    ``dut_instance`` come from the case manifest. Part 2's batch and the tests
+    use this one rule, so the scope is never rebuilt two ways.
+    """
+    if trace_scope_prefix and (not trace_scope_prefix.endswith(".") or trace_scope_prefix.startswith(".")):
+        raise CanonicalizationError("SCOPE_UNDECLARED", f"invalid trace scope prefix {trace_scope_prefix!r}")
+    parts = [*top.split("."), *dut_instance.split(".")]
+    if not all(parts):
+        raise CanonicalizationError("SCOPE_UNDECLARED", f"top {top!r} and DUT instance {dut_instance!r} must be set")
+    return f"{trace_scope_prefix}{top}.{dut_instance}"
 
 
 def relative_to_scope(signal_path: str, trace_scope: str) -> str:
@@ -198,17 +219,20 @@ class _Region:
 
 
 class _ParsedSource:
+    """Plain-Python facts from one syntax-only parse. No pyslang object is kept,
+    so a warm ``SourceIndex`` pickles into ``ProcessPoolExecutor`` workers."""
+
     def __init__(self, data: bytes, name: str) -> None:
-        self.data = data
         self.text = data.decode("utf-8", errors="replace")
-        tree = syntax.SyntaxTree.fromText(self.text, name)
-        self._manager = tree.sourceManager
-        self._root = tree.root
+        # pyslang offsets index the UTF-8 encoding of the text it was given. For
+        # valid UTF-8 that is ``data``; otherwise every replaced byte changes the
+        # length, so slice and count lines in the re-encoded text, never ``data``.
+        self.data = self.text.encode("utf-8")
         self.modules: list[tuple[int, int, str]] = []
         self.regions: list[_Region] = []
-        self._root.visit(self._visit)
+        syntax.SyntaxTree.fromText(self.text, name).root.visit(self._visit)
         self.line_starts = [0]
-        for i, byte in enumerate(data):
+        for i, byte in enumerate(self.data):
             if byte == 0x0A:
                 self.line_starts.append(i + 1)
 
@@ -253,8 +277,9 @@ class _ParsedSource:
         stop = self.line_starts[line_end] if line_end < len(self.line_starts) else len(self.data)
         lines = self.data[begin:stop]
         offset = begin + (len(lines) - len(lines.lstrip()))
-        # `else if (...)`: the line's statement is the nested `if`, not the else clause.
-        if m := re.match(rb"else\s+(?=if\b)", lines.lstrip()):
+        # `else if (...)` and `end else if (...)` (optionally `end : label`): the
+        # line's statement is the nested `if`, not the closing `end` or the else.
+        if m := re.match(rb"(?:end\b\s*(?::\s*[A-Za-z_]\w*\s*)?)?else\s+(?=if\b)", lines.lstrip()):
             offset += m.end()
         enclosing = [m for m in self.modules if m[0] <= offset < m[1]]
         if not enclosing:
@@ -308,20 +333,32 @@ class SourceIndex:
 # Archetype
 # --------------------------------------------------------------------------
 
-_XZ_LITERAL: Final = re.compile(r"'[sS]?[bBoOhH]?[0-9a-fA-F_xXzZ?]*[xXzZ?]")
-_COUNTER_NAME: Final = re.compile(r"(ptr|cnt|count|counter|addr|idx|index|head|tail)", re.IGNORECASE)
-_HANDSHAKE_NAME: Final = re.compile(r"(valid|ready|ack|req|full|empty|stall|grant|busy)", re.IGNORECASE)
+# A based literal with an X/Z digit (``4'bx1z0``, ``8'hzz``) or an unsized
+# ``'x``/``'z``. ``?`` is not counted: in ``casez`` labels it is a wildcard, and
+# ``2'b11?a:b`` is a ternary.
+_XZ_LITERAL: Final = re.compile(r"'[sS]?(?:[bBoOhHdD][0-9a-fA-F_xXzZ?]*[xXzZ]|[xXzZ](?![0-9A-Za-z_]))")
+# Name rules match whole ``_``-separated segments (an optional ``r``/``w``
+# read/write prefix for pointers and counters), so ``freq``, ``feedback``,
+# ``account`` or ``detail`` do not match.
+_COUNTER_NAME: Final = re.compile(
+    r"(?:^|_)[rw]?(?:ptr|cnt|count|counter|addr|idx|index|head|tail)(?:_|\d|$)", re.IGNORECASE
+)
+_HANDSHAKE_NAME: Final = re.compile(
+    r"(?:^|_)(?:valid|ready|ack|req|full|empty|stall|grant|busy)(?:_|\d|$)", re.IGNORECASE
+)
 _ARITH: Final = re.compile(r"(\+|\*|<<|(?<![<=!>])-(?!>))")
 
 
 def classify_archetype(signal_leaf: str, statement_text: str, *, is_condition: bool) -> FailureArchetype:
     """A fixed, data-independent rule (first match wins).
 
-    1. ``x_propagation``: the statement contains an X/Z literal (``'x``, ``4'bx1z0``).
+    1. ``x_propagation``: the statement contains an X/Z literal (``'x``,
+       ``4'bx1z0``; not a ``casez`` ``?`` wildcard).
     2. ``control_branch``: the suspect is itself an ``if``/``case`` condition.
-    3. ``counter_or_ptr_wrap``: the driven signal is named like a pointer or
-       counter, or the statement increments/decrements its own target.
-    4. ``handshake_drop``: the driven signal is named like a handshake/flow flag.
+    3. ``counter_or_ptr_wrap``: a ``_``-separated segment of the driven
+       signal's name is a pointer or counter name (``wptr``, ``rd_cnt``), or
+       the statement increments/decrements its own target.
+    4. ``handshake_drop``: a segment names a handshake/flow flag (``s_ready``).
     5. ``arithmetic_overflow``: the right-hand side uses ``+``, ``-``, ``*`` or ``<<``.
     6. ``unknown`` otherwise.
     """
