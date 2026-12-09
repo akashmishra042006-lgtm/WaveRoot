@@ -18,6 +18,9 @@ it where engineers already look: the pull request. In priority order:
 4. **A design-partner pilot** inside the spec §1.1 scope, once 1 and 2 have
    results to show.
 
+Phase 4 is not a general rollout; it ends with a go/no-go decision on wider
+use (see "Rollout readiness").
+
 Phase 4 does **not** add clustering features. Clustering gets its first
 independent grade at the end of Phase 3, and changes before that grade would
 turn the suite into a development set.
@@ -150,6 +153,34 @@ Partners are told that result as it is, including the misses.
 **We don't collect:** their RTL or traces, unless a partner chooses to share a
 reduced case.
 
+## Rollout readiness
+
+Phase 4 is **not** a general rollout. It ends with a go/no-go decision on
+widening use, made on the evidence it produces.
+
+**Why not yet:**
+- Localization has not worked on a realistic design: 0/3 in the top 3 on
+  PicoRV32's Phase 2 path. Clusters keyed on wrong suspects aren't trustworthy.
+- Most industrial verification uses VCS, Xcelium or Questa, often with FSDB
+  traces, on designs with several clock domains and asynchronous resets. All
+  are outside spec §1.1 and outside Phase 4.
+- No team outside this one has used WaveRoot, so how often the top cause is
+  right, and how much setup a project needs, are unknown.
+- Install and upgrade, compatibility promises for the report format, support,
+  and a security review for teams with confidential RTL are not planned yet.
+
+**Go/no-go at the end of Phase 4.** Widen to more teams only if:
+1. The held-out localization target (item 1) is met, as graded once.
+2. Pilot partners confirm the top cause matched their fix on most failures
+   they reviewed, and report no false merge they couldn't explain.
+3. A pilot partner set up the Action without our help.
+
+If these hold, the first wider audience is teams already inside spec §1.1
+(Verilator or Icarus, single clock, synchronous reset): open-source cores,
+startups and university groups. Commercial-simulator teams wait for Phase 5
+support chosen by the pilot. If they don't hold, Phase 5 is more localization
+work, and the pilot stays small.
+
 ## Not in Phase 4
 
 - **New clustering features** (signature or merge-rule changes) before the
@@ -172,3 +203,5 @@ reduced case.
 4. Whether item 3a is in Phase 4 or deferred.
 5. Whether a pilot is in scope at all for this phase, and who contacts
    partners.
+6. The go/no-go criteria under "Rollout readiness", and what "most failures"
+   means in number.
