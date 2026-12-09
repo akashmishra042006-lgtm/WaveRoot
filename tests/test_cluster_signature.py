@@ -501,7 +501,7 @@ def test_fallback_buckets_stay_apart_and_report_validates() -> None:
     counts = {s: sum(m.status is s for c in clusters for m in c.members) for s in MemberStatus}
     ClusterReport.model_validate(dict(
         schema_version=1, provenance={"kind": "analysis", "note": "test"}, run_id="r1", commit_sha=None,
-        created_at_utc="2026-12-07T00:00:00Z", total_artifacts=len(signed),
+        created_at_utc="2026-12-07T00:00:00Z", scanned_artifacts=len(signed), total_artifacts=len(signed),
         localized_count=counts[MemberStatus.LOCALIZED], unlocalized_count=counts[MemberStatus.UNLOCALIZED],
         compile_error_count=counts[MemberStatus.COMPILE_ERROR], timeout_count=counts[MemberStatus.TIMEOUT],
         clusters=[c.model_dump(mode="json") for c in clusters],
