@@ -419,13 +419,14 @@ class FailureCluster(ContractModel):
         if sig.kind is SignatureKind.ROOT_CAUSE:
             cone = sig.normalized_cone
             assert cone is not None  # enforced by RootCauseSignature
+            # Only the file is checked, not the line span: line numbers are not
+            # part of the identity (§18.2.3), so one batch may hold the same bug
+            # before and after a line shift, at different lines.
             for member in self.members:
                 if member.signature_id == sig.signature_id and not (
-                    member.top_suspect_file == cone.rtl_file
-                    and member.top_suspect_line is not None
-                    and cone.line_start <= member.top_suspect_line <= cone.line_end
+                    member.top_suspect_file == cone.rtl_file and member.top_suspect_line is not None
                 ):
-                    raise ValueError("a member with the cluster's signature has its top suspect in the cone span")
+                    raise ValueError("a member with the cluster's signature has its top suspect in the cone's file")
             if self.representative_report_path is None:
                 raise ValueError("a root_cause cluster links its representative report")
             if not self.affected_modules:
