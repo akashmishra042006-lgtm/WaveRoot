@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ApiError, TERMINAL, fetchDeclaredSources,
-  type ApiClient, type CaseInfo, type JobInfo,
+  type ApiClient, type CaseInfo, type ClusterBranch, type JobInfo,
 } from "../api/client";
 import type { SourceText } from "../model/sources";
 
@@ -18,13 +18,15 @@ interface Props {
   onResult: (record: unknown, sources: SourceText[], problems: string[]) => void;
   /** A report is open: show service problems in one line. */
   compact?: boolean;
+  /** A branch's latest stored cluster report (unvalidated), and that branch. */
+  onClusters?: (report: unknown, branch: string | null) => void;
 }
 
 const SERVE_COMMAND = "uv run waveroot serve --dev";
 
 /** Runs a benchmark through the local service. The service being absent is a
  * normal state: saved reports still open without it. */
-export function RunPanel({ client, pollMs = 300, onResult, compact = false }: Props) {
+export function RunPanel({ client, pollMs = 300, onResult, compact = false, onClusters }: Props) {
   const [service, setService] = useState<Service>({ kind: "checking" });
   const [caseId, setCaseId] = useState("");
   const [variant, setVariant] = useState<"correct" | "mutant">("mutant");
@@ -149,6 +151,44 @@ export function RunPanel({ client, pollMs = 300, onResult, compact = false }: Pr
     }
   };
 
+  const [loadingClusters, setLoadingClusters] = useState(false);
+  // Several branches have a latest report: the user picks one, it is never guessed.
+  const [branches, setBranches] = useState<ClusterBranch[] | null>(null);
+  const [branchPick, setBranchPick] = useState(0);
+  const loadBranch = async (branch: string | null) => {
+    const report = await client.latestClusters(branch);
+    if (live.current) {
+      setBranches(null);
+      onClusters?.(report, branch);
+    }
+  };
+  const openClusters = async () => {
+    if (!onClusters) return;
+    setError("");
+    setLoadingClusters(true);
+    try {
+      if (branches !== null) {
+        const pick = branches[branchPick];
+        if (pick) await loadBranch(pick.branch);
+        return;
+      }
+      const heads = await client.clusterBranches();
+      if (!live.current) return;
+      if (heads.length === 0) {
+        setError("No cluster report has been stored yet: run uv run waveroot cluster ARTIFACTS_DIR first.");
+      } else if (heads.length === 1) {
+        await loadBranch(heads[0]!.branch);
+      } else {
+        setBranchPick(0);
+        setBranches(heads);
+      }
+    } catch (err) {
+      if (live.current) setError(err instanceof ApiError ? err.message : `Unexpected error: ${String(err)}`);
+    } finally {
+      if (live.current) setLoadingClusters(false);
+    }
+  };
+
   const active = job !== null && !TERMINAL.includes(job.state);
   const selected = service.kind === "online" ? service.cases.find((c) => c.case_id === caseId) : undefined;
 
@@ -212,6 +252,23 @@ export function RunPanel({ client, pollMs = 300, onResult, compact = false }: Pr
           <button type="button" disabled={!active || job?.state === "cancelling"} onClick={() => void cancel()} data-testid="run-cancel">
             Cancel
           </button>
+          {onClusters && branches !== null && (
+            <label className="select"><span>Cluster report of</span>
+              <select value={branchPick} onChange={(e) => setBranchPick(Number(e.target.value))} data-testid="cluster-branch">
+                {branches.map((b, i) => (
+                  <option key={b.branch ?? ""} value={i}>
+                    {b.branch ?? "(no branch)"} · {b.created_at_utc}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {onClusters && (
+            <button type="button" disabled={loadingClusters} onClick={() => void openClusters()} data-testid="open-clusters"
+              title="The report the last waveroot cluster run stored for a branch">
+              {loadingClusters ? "Loading…" : branches !== null ? "Open" : "Open latest cluster report"}
+            </button>
+          )}
           {job && (
             <span role="status" data-testid="run-state">
               {job.case_id} {job.variant}/{job.schedule}: {job.state}

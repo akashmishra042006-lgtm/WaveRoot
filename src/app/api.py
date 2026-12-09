@@ -29,6 +29,15 @@ stop other web pages and other hosts.
   (``serve --dev`` adds the Vite dev/preview origins).
 * Responses are never cached, and errors never carry tracebacks or server
   paths.
+* Cluster reports (Phase 3) are read from the state directory written by
+  ``waveroot cluster`` (layout in ``src/app/cluster_store.py``), which keeps
+  one latest run per branch. ``?branch=NAME`` picks the branch (an empty value
+  picks runs recorded without one); without it, the latest report is served
+  only when exactly one branch has one, never guessed among several. A
+  cluster's representative report is served only from its
+  ``representative_report_path`` in that branch's latest report, resolved
+  inside that run's artifacts root; the client names a signature id, never a
+  path.
 
 Routes::
 
@@ -39,6 +48,10 @@ Routes::
     POST /api/jobs/{id}/cancel
     GET  /api/jobs/{id}/result           the run record (once finished or cancelled)
     GET  /api/jobs/{id}/sources/{source} verified source text
+    GET  /api/clusters/branches          branches with a stored cluster report
+    GET  /api/clusters/latest[?branch=]  a branch's latest stored ClusterReport
+    GET  /api/clusters/{signature_id}/representative[?branch=]
+                                         that cluster's representative report
 """
 
 from __future__ import annotations
@@ -52,6 +65,7 @@ import re
 import secrets
 import threading
 import uuid
+from urllib.parse import parse_qs
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -62,11 +76,20 @@ from pathlib import Path
 from typing import Any, Final, Protocol, cast
 
 from src.app.adapters import SelfCheckComparison, TrackBCausal, WaveformComparison
+from src.app.cluster_store import (
+    DEFAULT_STATE_DIR,
+    BranchHead,
+    ClusterStoreError,
+    StoredRun,
+    list_branches,
+    load_latest,
+)
 from src.app.runner import Limits, PathEscapeError, Runner, resolve_inside
 from src.app.service import AnalysisOutcome, AnalysisService, ManifestError, load_manifest
 
 MAX_BODY_BYTES: Final = 4096
 MAX_SOURCE_BYTES: Final = 2_000_000
+MAX_REPRESENTATIVE_BYTES: Final = 16 * 1024 * 1024
 MIN_TOKEN_CHARS: Final = 32
 _LOG: Final = logging.getLogger("waveroot.api")
 #: Vite dev/preview origins. Not trusted by default: ``serve --dev`` adds them.
@@ -79,6 +102,7 @@ _NAME: Final = re.compile(r"^[a-z0-9_]{1,64}$")
 _JOB_ROUTE: Final = re.compile(
     r"^/api/jobs/(?P<id>[0-9a-f]{32})(?:/(?P<action>cancel|result)|/sources/(?P<source>[A-Za-z0-9_.:\-]{1,64}))?$"
 )
+_CLUSTER_ROUTE: Final = re.compile(r"^/api/clusters/(?P<sig>[0-9a-f]{16})/representative$")
 _ACTIVE: Final = frozenset({"queued", "running", "cancelling"})
 
 
@@ -104,6 +128,8 @@ class ApiConfig:
     max_jobs: int = 64
     #: Access token; None generates a random one per server start.
     token: str | None = field(default=None, repr=False)
+    #: Where ``waveroot cluster`` stores its reports (src/app/cluster_store.py).
+    state_dir: Path = DEFAULT_STATE_DIR
 
 
 @dataclass
@@ -154,6 +180,7 @@ class ApiServer:
         self.token: str = config.token if config.token is not None else secrets.token_urlsafe(32)
         self._root = config.root.resolve(strict=True)
         self._artifacts = config.artifacts.resolve()
+        self._state_dir = config.state_dir.resolve()
         self._factory: ServiceFactory = service_factory or self._default_factory
         self._jobs: dict[str, _Job] = {}
         self._lock = threading.Lock()
@@ -346,13 +373,14 @@ class ApiServer:
             with self._lock:
                 job.state = "failed"
 
-    def _scrub(self, record: dict[str, Any]) -> dict[str, Any]:
+    def _scrub(self, record: dict[str, Any], *extra_roots: Path) -> dict[str, Any]:
         """Remove server filesystem paths from a run record."""
         run = record.get("run")
         if isinstance(run, dict) and run.get("run_dir"):
             run["run_dir"] = Path(str(run["run_dir"])).name
         repo = Path(__file__).resolve().parents[2]
-        prefixes = sorted({str(self._artifacts), str(self._root), str(repo)}, key=len, reverse=True)
+        roots = {str(self._artifacts), str(self._root), str(repo), *(str(r) for r in extra_roots)}
+        prefixes = sorted(roots, key=len, reverse=True)
 
         def clean(value: Any) -> Any:
             if isinstance(value, str):
@@ -388,10 +416,83 @@ class ApiServer:
             raise _Refusal(409, "SOURCE_HASH_MISMATCH", "the file no longer matches the report's SHA-256")
         return data
 
+    # -- clusters -------------------------------------------------------
+
+    @staticmethod
+    def _store_refusal(error: ClusterStoreError) -> _Refusal:
+        _LOG.warning("cluster store: %s", error)
+        return _Refusal(409, "CLUSTER_STORE_INVALID", "the stored cluster report cannot be used; see the server log")
+
+    def cluster_branches(self) -> list[BranchHead]:
+        try:
+            return list_branches(self._state_dir)
+        except ClusterStoreError as error:
+            raise self._store_refusal(error) from None
+
+    def latest_clusters(self, branch: tuple[str | None] | None = None) -> StoredRun:
+        """``branch``: ``(name,)`` as given by ``?branch=`` (``(None,)`` for runs
+        without a branch), or None when the client named none."""
+        if branch is None:
+            heads = self.cluster_branches()
+            if not heads:
+                raise _Refusal(404, "NO_CLUSTER_REPORT", "no cluster report has been stored yet (run waveroot cluster)")
+            if len(heads) > 1:
+                raise _Refusal(400, "BRANCH_REQUIRED",
+                               f"{len(heads)} branches have cluster reports; name one with ?branch= "
+                               "(see /api/clusters/branches)")
+            branch = (heads[0].branch,)
+        try:
+            stored = load_latest(self._state_dir, branch[0])
+        except ClusterStoreError as error:
+            raise self._store_refusal(error) from None
+        if stored is None:
+            raise _Refusal(404, "NO_CLUSTER_REPORT", "no cluster report has been stored for that branch")
+        return stored
+
+    def representative_report(self, signature_id: str, branch: tuple[str | None] | None = None) -> dict[str, Any]:
+        stored = self.latest_clusters(branch)
+        cluster = next((c for c in stored.report.clusters if c.signature.signature_id == signature_id), None)
+        if cluster is None:
+            raise _Refusal(404, "UNKNOWN_CLUSTER", "the latest cluster report has no cluster with that signature")
+        if cluster.representative_report_path is None:
+            raise _Refusal(404, "NO_REPRESENTATIVE_REPORT",
+                           f"a {cluster.signature.kind.value} bucket links no representative report")
+        try:
+            path = resolve_inside(stored.artifacts_root, Path(cluster.representative_report_path))
+            with path.open("rb") as handle:
+                data = handle.read(MAX_REPRESENTATIVE_BYTES + 1)
+        except (PathEscapeError, OSError):
+            raise _Refusal(404, "REPORT_UNAVAILABLE", "the representative report is not available") from None
+        if len(data) > MAX_REPRESENTATIVE_BYTES:
+            raise _Refusal(413, "REPORT_TOO_LARGE", "the representative report is too large to serve")
+        try:
+            report = json.loads(data)
+        except (ValueError, UnicodeDecodeError):
+            report = None
+        if not isinstance(report, dict):
+            raise _Refusal(422, "REPORT_INVALID", "the representative report is not a JSON object")
+        # Shape only: the viewer validates the document fully, as it does any file.
+        return self._scrub(report, stored.artifacts_root)
+
     def _default_factory(self, comparison: str) -> _Service:
         adapter = WaveformComparison() if comparison == "track-a" else SelfCheckComparison()
         runner = Runner(self._artifacts, Limits(wall_clock_s=self.config.timeout_s))
         return AnalysisService(runner, adapter, TrackBCausal(), causal_timeout_s=self.config.timeout_s)
+
+
+def _branch_query(query: str) -> tuple[str | None] | None:
+    """``?branch=NAME`` -> ``(NAME,)``; ``?branch=`` -> ``(None,)`` (runs without a
+    branch); no query -> None. Anything else is refused."""
+    if not query:
+        return None
+    try:
+        params = parse_qs(query, keep_blank_values=True, strict_parsing=True, errors="strict")
+    except (ValueError, UnicodeDecodeError):
+        raise _Refusal(400, "BAD_REQUEST", "malformed query") from None
+    if set(params) != {"branch"} or len(params["branch"]) != 1:
+        raise _Refusal(400, "BAD_REQUEST", "the only query parameter is a single branch")
+    value = params["branch"][0]
+    return (value or None,)
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -506,6 +607,23 @@ class _Handler(BaseHTTPRequestHandler):
         elif method == "POST" and path == "/api/jobs":
             job = api.create_job(self._read_json())
             self._json(202, job.public(), origin)
+        elif path in ("/api/clusters/latest", "/api/clusters/branches") or _CLUSTER_ROUTE.match(path):
+            if method != "GET":
+                raise _Refusal(405, "METHOD_NOT_ALLOWED", "method not allowed")
+            query = self.path.split("?", 1)[1] if "?" in self.path else ""
+            if path == "/api/clusters/branches":
+                if query:
+                    raise _Refusal(400, "BAD_REQUEST", "this route takes no query parameters")
+                heads = [{"branch": h.branch, "run_id": h.run_id, "created_at_utc": h.created_at_utc}
+                         for h in api.cluster_branches()]
+                self._json(200, {"branches": heads}, origin)
+                return
+            branch = _branch_query(query)
+            cluster = _CLUSTER_ROUTE.match(path)
+            if cluster is None:
+                self._send(200, api.latest_clusters(branch).raw, "application/json", origin)
+            else:
+                self._json(200, api.representative_report(cluster.group("sig"), branch), origin)
         else:
             match = _JOB_ROUTE.match(path)
             if match is None:
