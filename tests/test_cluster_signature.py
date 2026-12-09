@@ -695,3 +695,60 @@ def test_truncated_reports_share_one_bucket_with_or_without_suspects() -> None:
                                   sources=SourceIndex(root), trace_scope=V1_SCOPE)
     keys = {sign_report(r, **common).signature.fallback_key for r in (with_suspects, without)}
     assert keys == {"fail:truncated"}
+
+
+# --------------------------------------------------------------------------
+# Phase 3 gate evidence (docs/phase3_gate.md)
+# --------------------------------------------------------------------------
+
+
+def test_each_unique_source_is_parsed_once_per_batch(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Gate "single elaboration": Part 1 never elaborates. It does one
+    syntax-only parse per unique (path, SHA-256), however many reports name it.
+    41 real reports name 4 files."""
+    from src.cluster import canonicalize as canon
+
+    parses: list[str] = []
+    original = canon._ParsedSource.__init__
+
+    def counting(self: Any, data: bytes, name: str) -> None:
+        parses.append(name)
+        original(self, data, name)
+
+    monkeypatch.setattr(canon._ParsedSource, "__init__", counting)
+    names = all_real()
+    sources: dict[Path, SourceIndex] = {}
+    for name in names:
+        report, root = real(name)
+        sign(name, sources=sources.setdefault(root, SourceIndex(root)))
+    assert len(names) == 41
+    assert len(parses) == 4 and len(set(parses)) == 4
+
+
+def _sign_in_worker(job: tuple[str, CausalReport, SourceIndex]) -> SignedArtifact:
+    name, report, index = job
+    return sign_report(report, test_name=name, artifact_path=name, anchor_source=None,
+                       report_path=f"{name}/r.json", sources=index, trace_scope=V1_SCOPE)
+
+
+@pytest.mark.parametrize("method", ["spawn", "fork"])
+def test_warm_indexes_sign_identically_in_worker_processes(method: str) -> None:
+    """Gate "ProcessPoolExecutor pickling": warm SourceIndexes and reports go to
+    real worker processes (spawn, as on Windows and macOS; fork, as on Linux)
+    and the signed results equal the serial ones."""
+    import multiprocessing as mp
+    from concurrent.futures import ProcessPoolExecutor
+
+    if method not in mp.get_all_start_methods():
+        pytest.skip(f"{method} is not available on this platform")
+    jobs = []
+    serial = []
+    sources: dict[Path, SourceIndex] = {}
+    for name in all_real()[:12]:
+        report, root = real(name)
+        index = sources.setdefault(root, SourceIndex(root))
+        serial.append(_sign_in_worker((name, report, index)))  # warms the index first
+        jobs.append((name, report, index))
+    with ProcessPoolExecutor(max_workers=2, mp_context=mp.get_context(method)) as pool:
+        pooled = list(pool.map(_sign_in_worker, jobs))
+    assert pooled == serial
