@@ -22,6 +22,25 @@ function rejects(doc: Json, message: RegExp) {
   expect(() => parseClusterReport(doc)).toThrow(message);
 }
 
+/** The fixture with its second cause moved onto the first cause's register
+ * (same file, module, signal and archetype at another line), linked both ways
+ * as §18.3.6 requires: a same-register split. */
+function sameRegisterSplit(): Json {
+  const doc = fixture();
+  const [a, b] = doc.clusters;
+  const coneA = a.signature.normalized_cone;
+  const coneB = b.signature.normalized_cone;
+  Object.assign(coneB, { rtl_file: coneA.rtl_file, module_name: coneA.module_name,
+    signal_stem: coneA.signal_stem, archetype: coneA.archetype, line_start: 40, line_end: 40 });
+  b.affected_modules = a.affected_modules;
+  for (const m of [...b.members, b.representative_member]) {
+    if (m.signature_id === b.signature.signature_id) Object.assign(m, { top_suspect_file: coneA.rtl_file, top_suspect_line: 40 });
+  }
+  a.same_register_as = [b.signature.signature_id];
+  b.same_register_as = [a.signature.signature_id];
+  return doc;
+}
+
 async function openClusters(user: ReturnType<typeof userEvent.setup>, doc: Json = fixture()) {
   const file = new File([JSON.stringify(doc)], "clusters.json", { type: "application/json" });
   await user.upload(screen.getByTestId("file-input"), file);
@@ -184,6 +203,41 @@ describe("cluster view", () => {
     const skidDetail = within(view).getByTestId("cause-detail");
     expect(within(skidDetail).getAllByTestId("merged")).toHaveLength(1);
     expect(within(skidDetail).queryByTestId("cluster-sva")).not.toBeInTheDocument();
+  });
+
+  it("links causes that drive the same register, without merging them (spec §18.3.6)", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    const view = await openClusters(user, sameRegisterSplit());
+    const causes = within(view).getAllByTestId("cause");
+    expect(causes).toHaveLength(2); // still two causes: a link, never a merge
+    expect(within(causes[0]!).getByTestId("same-register-note")).toHaveTextContent("same register as #2");
+    expect(within(causes[1]!).getByTestId("same-register-note")).toHaveTextContent("same register as #1");
+
+    const [first, second] = within(view).getAllByTestId("cause-toggle");
+    await user.click(first!);
+    const detail = within(view).getByTestId("cause-detail");
+    const field = within(detail).getByTestId("same-register");
+    expect(field).toHaveTextContent("#2 Skid buffer drops a held beat");
+    expect(field).toHaveTextContent("3 runs");
+    expect(field).toHaveTextContent("Not merged: this may be one bug ranked at different lines in different runs, or two bugs in one register.");
+    expect((await axe.run(detail)).violations).toEqual([]);
+
+    // Following the link opens the other cause and moves focus to it.
+    await user.click(within(field).getByTestId("same-register-link"));
+    expect(first).toHaveAttribute("aria-expanded", "false");
+    expect(second).toHaveAttribute("aria-expanded", "true");
+    expect(second).toHaveFocus();
+    expect(within(within(view).getByTestId("cause-detail")).getByTestId("same-register")).toHaveTextContent("#1 FIFO write pointer drops its wrap bit");
+  });
+
+  it("shows no same-register link when no two causes share a register", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    const view = await openClusters(user);
+    expect(within(view).queryByTestId("same-register-note")).not.toBeInTheDocument();
+    await user.click(within(view).getAllByTestId("cause-toggle")[0]!);
+    expect(within(view).queryByTestId("same-register")).not.toBeInTheDocument();
   });
 
   it("says when every scanned run passed, and when nothing was scanned", async () => {

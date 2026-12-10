@@ -4,8 +4,12 @@
 // shown apart, never as a root cause. A suggested assertion is labeled as a
 // candidate unless the report says a tool validated it. Opening a cluster's
 // representative report loads it into the single-failure debugger.
+//
+// Clusters whose cones drive the same register link to each other (spec
+// §18.3.6). The link is shown, never merged: it may be one bug that Track B
+// ranked differently by seed, or two bugs in one register.
 
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import type { ClusterMember, ClusterReport, DriftStatus, FailureCluster, SignatureKind } from "../model/cluster";
 import { formatTime } from "../model/values";
 
@@ -87,7 +91,39 @@ function Members({ cluster }: { cluster: FailureCluster }) {
   );
 }
 
-function CauseDetail({ cluster, onInspect, live }: { cluster: FailureCluster; onInspect: (c: FailureCluster) => void; live: boolean }) {
+type Ranked = { rank: number; cluster: FailureCluster };
+
+function SameRegister({ others, onOpen }: { others: Ranked[]; onOpen: (id: string) => void }) {
+  return (
+    <div data-testid="same-register">
+      <dt>Same register</dt>
+      <dd>
+        <ul className="same-register">
+          {others.map(({ rank, cluster }) => (
+            <li key={cluster.signature.signature_id}>
+              <button type="button" onClick={() => onOpen(cluster.signature.signature_id)}
+                data-testid="same-register-link">
+                #{rank} {cluster.signature.human_label}
+              </button>{" "}
+              <span className="meta">{plural(cluster.blast_radius, "run")} · <code>{cluster.signature.signature_id}</code></span>
+            </li>
+          ))}
+        </ul>
+        <span className="muted">
+          Not merged: this may be one bug ranked at different lines in different runs, or {others.length === 1 ? "two bugs" : "several bugs"} in one register.
+        </span>
+      </dd>
+    </div>
+  );
+}
+
+function CauseDetail({ cluster, others, onOpen, onInspect, live }: {
+  cluster: FailureCluster;
+  others: Ranked[];
+  onOpen: (id: string) => void;
+  onInspect: (c: FailureCluster) => void;
+  live: boolean;
+}) {
   const cone = cluster.signature.normalized_cone;
   const sva = cluster.suggested_sva;
   return (
@@ -97,6 +133,7 @@ function CauseDetail({ cluster, onInspect, live }: { cluster: FailureCluster; on
           <div><dt>Statement</dt><dd><code data-testid="cone-statement">{cone.statement_text}</code></dd></div>
           <div><dt>Where</dt><dd><code>{cone.rtl_file}:{cone.line_start}{cone.line_end !== cone.line_start ? `-${cone.line_end}` : ""}</code> in <code>{cone.module_name}</code></dd></div>
           <div><dt>Drives</dt><dd><code>{cone.signal_stem}</code></dd></div>
+          {others.length > 0 && <SameRegister others={others} onOpen={onOpen} />}
           {cone.active_predicates.length > 0 && (
             <div><dt>Under</dt><dd>{cone.active_predicates.map((p) => <code key={p.line} className="pred">{p.text}</code>)}</dd></div>
           )}
@@ -153,6 +190,21 @@ export function ClusterView({ report, onInspect, live = false }: {
   const notLocalized = report.total_artifacts - report.localized_count;
   const widest = Math.max(1, ...causes.map((c) => c.blast_radius));
   const toggle = (id: string) => setOpen((cur) => (cur === id ? null : id));
+  const rankOf = new Map(causes.map((c, i) => [c.signature.signature_id, { rank: i + 1, cluster: c }]));
+  const linked = (c: FailureCluster): Ranked[] =>
+    c.same_register_as.map((id) => rankOf.get(id)).filter((r): r is Ranked => r !== undefined);
+  // Following a same-register link collapses this cause and opens the other,
+  // so focus moves to the other cause's toggle rather than being lost.
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const follow = (id: string) => {
+    setOpen(id);
+    setFocusId(id);
+  };
+  useEffect(() => {
+    if (focusId === null) return;
+    document.getElementById(`cause-toggle-${focusId}`)?.focus();
+    setFocusId(null);
+  }, [focusId]);
 
   return (
     <section className="clusters" aria-labelledby="clusters-title" data-testid="cluster-view">
@@ -221,7 +273,12 @@ export function ClusterView({ report, onInspect, live = false }: {
                         <td>
                           <span className="cause-label">{c.signature.human_label}</span>
                           <span className="meta"> <code title="Signature id">{id}</code>
-                            {c.merged_signature_ids.length > 0 && ` · ${plural(c.merged_signature_ids.length, "near-duplicate")} merged`}</span>
+                            {c.merged_signature_ids.length > 0 && ` · ${plural(c.merged_signature_ids.length, "near-duplicate")} merged`}
+                            {c.same_register_as.length > 0 && (
+                              <span data-testid="same-register-note" title="Drives the same register; shown, not merged">
+                                {" · same register as "}{linked(c).map((r) => `#${r.rank}`).join(", ")}
+                              </span>
+                            )}</span>
                         </td>
                         <td><DriftPill status={c.drift_status} /></td>
                         <td>
@@ -230,15 +287,15 @@ export function ClusterView({ report, onInspect, live = false }: {
                         </td>
                         <td><code>{suspectText(c.representative_member)}</code></td>
                         <td>
-                          <button type="button" aria-expanded={expanded} aria-controls={`cause-${id}`} onClick={() => toggle(id)}
-                            data-testid="cause-toggle">
+                          <button type="button" id={`cause-toggle-${id}`} aria-expanded={expanded} aria-controls={`cause-${id}`}
+                            onClick={() => toggle(id)} data-testid="cause-toggle">
                             {expanded ? "Hide" : "Details"}
                           </button>
                         </td>
                       </tr>
                       {expanded && (
                         <tr id={`cause-${id}`} className="cause-row">
-                          <td colSpan={6}><CauseDetail cluster={c} onInspect={onInspect} live={live} /></td>
+                          <td colSpan={6}><CauseDetail cluster={c} others={linked(c)} onOpen={follow} onInspect={onInspect} live={live} /></td>
                         </tr>
                       )}
                     </Fragment>
