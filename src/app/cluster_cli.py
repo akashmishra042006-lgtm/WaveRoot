@@ -77,6 +77,12 @@ class BuildOptions:
     db: Path | None = DEFAULT_HISTORY_DB
     commit_sha: str | None = None
     branch: str | None = None
+    # Track B's trace path of the analyzed instance and the unnamed-root mapping,
+    # for artifacts that still need analysis (anchor captures, simulator logs).
+    trace_scope: str | None = None
+    unnamed_root: str | None = None
+    # A .waveroot.yml declaring log_runs (Part 2's P2-T4); never looked up implicitly.
+    config: Path | None = None
 
 
 def report_builder() -> ReportBuilder | None:
@@ -362,6 +368,14 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
                         help=f"with ARTIFACTS: history database for drift (default {DEFAULT_HISTORY_DB})")
     parser.add_argument("--commit-sha", default=None, metavar="SHA", help="with ARTIFACTS: this run's commit")
     parser.add_argument("--branch", default=None, help="with ARTIFACTS: this run's branch")
+    parser.add_argument("--trace-scope", default=None, metavar="SCOPE",
+                        help="with ARTIFACTS: trace path of the analyzed module instance, e.g. tb.dut, for "
+                             "anchor captures and simulator logs (never guessed)")
+    parser.add_argument("--unnamed-root", default=None, metavar="NAME",
+                        help="with ARTIFACTS: name for the trace's unnamed root scope (e.g. TOP for older Verilator)")
+    parser.add_argument("--config", type=Path, default=None, metavar="WAVEROOT_YML",
+                        help="with ARTIFACTS: a .waveroot.yml whose log_runs section says how to read run "
+                             "directories holding a simulator log and its trace (never looked up implicitly)")
     parser.add_argument("--state-dir", type=Path, default=None, metavar="DIR",
                         help=f"with ARTIFACTS: where the report is stored for waveroot serve (default {DEFAULT_STATE_DIR})")
     parser.add_argument("--json", action="store_true", help="print the validated ClusterReport")
@@ -375,7 +389,8 @@ def run(args: argparse.Namespace, *, stdout: TextIO, stderr: TextIO) -> int:
     build_flags = [flag for flag, value in (
         ("--rtl", args.rtl), ("--top", args.top), ("--workers", None if args.workers == 1 else args.workers),
         ("--db", args.db), ("--commit-sha", args.commit_sha), ("--branch", args.branch),
-        ("--state-dir", args.state_dir),
+        ("--state-dir", args.state_dir), ("--trace-scope", args.trace_scope),
+        ("--unnamed-root", args.unnamed_root), ("--config", args.config),
     ) if value not in (None, [])]
     try:
         if (args.artifacts is None) == (args.report is None):
@@ -388,7 +403,8 @@ def run(args: argparse.Namespace, *, stdout: TextIO, stderr: TextIO) -> int:
             if args.workers < 1:
                 raise ClusterInputError("--workers must be at least 1")
             report = build_report(args.artifacts, BuildOptions(
-                tuple(args.rtl), args.top, args.workers, args.db or DEFAULT_HISTORY_DB, args.commit_sha, args.branch))
+                tuple(args.rtl), args.top, args.workers, args.db or DEFAULT_HISTORY_DB, args.commit_sha, args.branch,
+                trace_scope=args.trace_scope, unnamed_root=args.unnamed_root, config=args.config))
         markdown = render_markdown(report) if args.markdown is not None else None
     except ClusterInputError as error:
         if isinstance(error, BuilderCrash):

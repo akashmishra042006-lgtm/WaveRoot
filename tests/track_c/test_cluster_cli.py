@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import io
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -162,6 +163,9 @@ def test_unusable_inputs_are_exit_2(tmp_path: Path) -> None:
     assert code == 2 and "exactly one of ARTIFACTS or --report" in err
     code, _, err = run("--report", str(MOCK), "--top", "tb", "--workers", "4")
     assert code == 2 and "--top, --workers apply only when clustering ARTIFACTS" in err
+    code, _, err = run("--report", str(MOCK), "--trace-scope", "tb", "--unnamed-root", "TOP",
+                       "--config", "ci.waveroot.yml")
+    assert code == 2 and "--trace-scope, --unnamed-root, --config apply only when clustering ARTIFACTS" in err
 
 
 def test_empty_artifacts_directory_is_unusable(tmp_path: Path) -> None:
@@ -256,11 +260,16 @@ def test_artifacts_directory_uses_part_2s_seam(tmp_path: Path, monkeypatch: pyte
 
     monkeypatch.setattr(cluster_cli, "report_builder", lambda: builder)
     code, out, _ = run(str(tmp_path), "--rtl", "rtl", "--top", "tb", "--workers", "4", "--db", "h.db",
-                       "--commit-sha", "abc1234", "--branch", "main", "--json")
+                       "--commit-sha", "abc1234", "--branch", "main", "--trace-scope", "tb.dut", "--unnamed-root", "TOP",
+                       "--config", "ci.waveroot.yml", "--json")
     assert code == 1 and ClusterReport.model_validate_json(out) == built
     assert seen["artifacts"] == tmp_path
     assert seen["options"] == cluster_cli.BuildOptions(
-        (Path("rtl"),), "tb", 4, Path("h.db"), "abc1234", "main")
+        (Path("rtl"),), "tb", 4, Path("h.db"), "abc1234", "main",
+        trace_scope="tb.dut", unnamed_root="TOP", config=Path("ci.waveroot.yml"))
+    code, _, _ = run(str(tmp_path), "--json")
+    assert code == 1 and isinstance(seen["options"], cluster_cli.BuildOptions)
+    assert seen["options"].config is None  # never looked up implicitly
     code, _, err = run(str(tmp_path), "--workers", "0")
     assert code == 2 and "--workers must be at least 1" in err
 
@@ -346,3 +355,65 @@ def test_rendering_a_saved_report_stores_nothing() -> None:
     assert not Path(".waveroot").exists()
     code, _, err = run("--report", str(MOCK), "--state-dir", "s")
     assert code == 2 and "--state-dir apply only when clustering ARTIFACTS" in err
+
+
+def test_config_reaches_the_real_batch(tmp_path: Path) -> None:
+    """Part 2 itself, not a stand-in: an unreadable --config, or one without
+    log_runs, makes the batch unusable (exit 2) and says which file."""
+    missing = tmp_path / "missing.yml"
+    code, out, err = run(str(tmp_path), "--config", str(missing), "--color", "never")
+    assert code == 2 and not out and f"cannot use config {missing}" in err
+    bare = tmp_path / "bare.waveroot.yml"
+    bare.write_text("version: 1\n")
+    code, out, err = run(str(tmp_path), "--config", str(bare), "--color", "never")
+    assert code == 2 and not out and f"config {bare} declares no log_runs" in err
+
+
+LOG_FIXTURES = Path(__file__).parents[1] / "fixtures" / "log_anchor"
+LOG_CONFIG = """version: 1
+log_parser:
+  time_unit: 1ps
+log_runs:
+  simulator: verilator
+  clock: tb.clk
+  reset: tb.rst_n
+  reset_active: 0
+  include_dirs: [rtl]
+  defines: [CASE_SVA_LABEL]
+"""
+
+
+def test_simulator_logs_are_clustered_only_with_config(tmp_path: Path) -> None:
+    """End to end through the real batch, log parser and Track B: run
+    directories holding a real Verilator log and trace (tests/fixtures/log_anchor)
+    are artifacts only with --config, and reach Track B with --trace-scope."""
+    shutil.copytree(LOG_FIXTURES / "rtl", tmp_path / "rtl")
+    cfg = tmp_path / "regression.yml"
+    cfg.write_text(LOG_CONFIG)
+    artifacts = tmp_path / "artifacts"
+    for name in ("seed1", "seed2"):
+        run_dir = artifacts / "runs" / name
+        run_dir.mkdir(parents=True)
+        shutil.copy(LOG_FIXTURES / "real" / "verilator_case_sva_label_continue.log", run_dir / "sim.log")
+        shutil.copy(LOG_FIXTURES / "real" / "verilator_case_sva_label_continue.vcd", run_dir / "dump.vcd")
+    common = (str(artifacts), "--rtl", str(tmp_path / "rtl" / "fifo_chk.sv"), "--top", "tb",
+              "--db", str(tmp_path / "history.db"), "--state-dir", str(tmp_path / "state"), "--json")
+
+    code, out, err = run(*common)
+    assert code == 2 and not out and "no artifacts found" in err  # never looked up implicitly
+
+    code, out, err = run(*common, "--trace-scope", "tb", "--config", str(cfg))
+    assert code == 1, err
+    report = ClusterReport.model_validate_json(out)
+    assert (report.scanned_artifacts, report.total_artifacts) == (2, 2)
+    members = [m for c in report.clusters for m in c.members]
+    assert sorted(m.test_name for m in members) == ["runs/seed1", "runs/seed2"]
+    # Without --trace-scope the log is refused as input; with it Track B ran on the
+    # log's own trace (the default does not localize a truncated slice).
+    assert all("--trace-scope" not in (m.detail or "") for m in members)
+    assert all("slice truncated" in (m.detail or "") for m in members)
+
+    code, out, err = run(*common, "--config", str(cfg))
+    assert code == 1, err
+    details = [m.detail or "" for c in ClusterReport.model_validate_json(out).clusters for m in c.members]
+    assert details and all("--trace-scope" in d for d in details)
