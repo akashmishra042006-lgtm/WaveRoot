@@ -21,7 +21,8 @@ SystemVerilog source. A suspect is evidence for investigation, not proof.
 - One explicitly named reset with configured polarity, sampled synchronously.
 - Synthesizable synchronous RTL: `assign`, `always_comb`, `always_ff`, `if`,
   `case`/`casez`/`casex`, `?:`, packed vectors, part-selects, module instances.
-- Digital four-state signals. VCD input. Output transactions are in order.
+- Digital four-state signals. VCD input, or FST converted through the Track A
+  adapter (§1.3). Output transactions are in order.
 - Input changes and reset changes never coincide with a sampling clock edge.
 - Explicit hierarchical signal paths; nothing is discovered by name guessing.
 
@@ -31,17 +32,39 @@ Multiple clock domains, clock or reset autodetection, asynchronous reset
 analysis, latches, real-valued signals, gate-level or delayed timing,
 sub-picosecond precision, out-of-order protocols, protocol-violation checks,
 don't-care masks in expected values, sample offsets from the clock edge,
-escaped identifiers in signal paths, FST input (a later Track A adapter),
-automatic RTL patches, and calibrated confidence scores. Assertion synthesis is
-optional and never gates a diagnosis.
+escaped identifiers in signal paths, automatic RTL patches, and calibrated
+confidence scores. Assertion synthesis is optional and never gates a diagnosis.
 
 Unsupported input is reported as `unsupported` or `invalid_input`. It is never
 approximated silently.
+
+### 1.3 FST input adapter
+
+Track A accepts `.vcd` and `.fst` paths (case-insensitive suffixes). FST input
+uses GTKWave's local `fst2vcd` executable, available on `PATH`; WaveRoot does
+not decode FST natively. `src/waveform/fst.py` converts to VCD text in memory
+and passes it through the same parser and provider as VCD input, without
+writing a converted file beside the input.
+
+The converted trace is subject to the same signal-path, four-state value,
+exact-picosecond time, sampling-phase, and coverage rules as VCD (§§3–6, §9).
+Conversion does not reconstruct simulator scheduling phases or relax any
+other scope exclusion. The converter has a positive, finite timeout (120 s
+by default); Track A's comparison options expose it as `--fst-timeout`.
+
+For file comparison, a missing or unstartable converter produces `error`
+with `CONVERTER_UNAVAILABLE`; a nonzero exit, timeout, empty output, or
+non-UTF-8 output produces `error` with `CONVERSION_FAILED`. Converted text
+still undergoes the normal VCD validation: malformed VCD produces
+`invalid_input` with `TRACE_INVALID`, and unsupported trace features remain
+unsupported. An unreadable input produces `error` with `FILE_UNREADABLE`.
+These are failures to obtain usable evidence, never passing comparisons.
 
 ## 2. Data flow and ownership
 
 ```
 benchmark + golden model (C) ──▶ simulator run (C) ──▶ VCD + golden JSONL
+FST ──▶ local fst2vcd adapter (A) ──▶ VCD
 VCD ──▶ WaveformProvider (A)
 golden JSONL + WaveformProvider ──▶ comparison (A) ──▶ ComparisonResult
 FailureAnchor + WaveformProvider + SystemVerilog source ──▶ slicing (B) ──▶ CausalReport
@@ -50,7 +73,7 @@ ComparisonResult + CausalReport ──▶ CLI, service, UI (C)
 
 | Owner | Paths | Produces | Consumes |
 | --- | --- | --- | --- |
-| Track A | `src/waveform/` | A `WaveformProvider` implementation; `ComparisonResult` | VCD, `GoldenTrace` |
+| Track A | `src/waveform/` | A `WaveformProvider` implementation; `ComparisonResult` | VCD or FST (§1.3), `GoldenTrace` |
 | Track B | `src/causal/` | `CausalReport` | `FailureAnchor`, `WaveformProvider`, RTL source |
 | Track C | `src/app/`, `benchmarks/`, `ui/` | VCD, golden JSONL, CLI/service/UI | `ComparisonResult`, `CausalReport` |
 | Dev 1 | `spec.md`, `src/contracts.py`, `tests/test_contracts.py`, `tests/fixtures/mock_fifo_*` | Shared contracts | All three briefs |
@@ -476,6 +499,10 @@ literal X propagation.
 
 - The real provider passes the same query, phase, interval, and error behavior
   the mock provider demonstrates, on real VCD input.
+- FST adapter verification includes a real `vcd2fst`/`fst2vcd` round trip:
+  declarations, coverage, window values, and comparison results match the
+  original VCD (`tests/test_waveform_fst.py`). Tests with stand-in converters
+  cover process and error handling, not real FST decoding.
 - Equivalent 1 ns and 1 ps traces give identical results; fractional
   picoseconds are rejected; large timestamps stay exact.
 - Aliases, both range directions, shortened vectors, and mixed-case `x`/`z`
