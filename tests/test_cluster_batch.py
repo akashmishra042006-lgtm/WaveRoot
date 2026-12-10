@@ -774,7 +774,9 @@ def test_two_processes_create_and_share_one_database(tmp_path: Path) -> None:
                 c.communicate() for c in children if c.poll() is not None
             ]
             time.sleep(0.01)
-        (tmp_path / "go").write_text(repr(time.time() + 0.2))
+        # Written whole, then renamed: a child polling for "go" never reads it half-written.
+        (tmp_path / "go.tmp").write_text(repr(time.time() + 0.2))
+        os.replace(tmp_path / "go.tmp", tmp_path / "go")
         results = [c.communicate(timeout=120) for c in children]
     finally:
         for c in children:
