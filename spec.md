@@ -46,6 +46,12 @@ not decode FST natively. `src/waveform/fst.py` converts to VCD text in memory
 and passes it through the same parser and provider as VCD input, without
 writing a converted file beside the input.
 
+The opt-in `analyze --cache-dir` parse cache is separate: it stores parsed
+signal declarations and values as JSON in the selected directory. Its FST
+identity includes the converter executable's SHA-256 and `--version` output.
+These files contain design-bearing trace data; the selected cache directory
+may be outside `.waveroot/`.
+
 The converted trace is subject to the same signal-path, four-state value,
 exact-picosecond time, sampling-phase, and coverage rules as VCD (§§3–6, §9).
 Conversion does not reconstruct simulator scheduling phases or relax any
@@ -59,6 +65,11 @@ still undergoes the normal VCD validation: malformed VCD produces
 `invalid_input` with `TRACE_INVALID`, and unsupported trace features remain
 unsupported. An unreadable input produces `error` with `FILE_UNREADABLE`.
 These are failures to obtain usable evidence, never passing comparisons.
+
+`explain --anchor` and `explain --log --wave` also accept FST through
+`load_trace`. They use its default 120 s conversion timeout and expose no
+`--fst-timeout` option. Conversion failures on these paths are reported as
+anchor input errors, not as the file-comparison diagnostic codes above.
 
 ## 2. Data flow and ownership
 
