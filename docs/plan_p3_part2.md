@@ -109,11 +109,10 @@ is background, and where they differ the spec wins. December 8, 2026.
      never pickled.
 
    Signing shares one `SourceIndex` per source root, behind a lock.
-2. **Single elaboration is not done yet** (P2-T1). Run records and saved
-   reports are already analyzed, so the batch elaborates nothing for them.
-   Anchor captures go through Track C's `resolve_anchor`, which elaborates
-   once per capture inside its child process. Reusing one graph needs a seam
-   in `src/app/anchor.py`, which is Track C's file.
+2. **Single elaboration: done in P2-T1** (stacked on #108). Run records and
+   saved reports are already analyzed, so the batch elaborates nothing for
+   them. Anchor captures share one design graph per batch, through a small
+   Track C seam (`AnalysisInputs.design_graph`) that Dev 3 reviews.
 3. **`representative_report_path` of a run-record cluster names the run
    record itself.** That record contains the `CausalReport`, and
    `src.app.explain.load` already reads both kinds. Track C's representative
@@ -132,28 +131,39 @@ Each ticket: stay inside Part 2's files unless the ticket says it
 coordinates; add tests; `uv run mypy src/` and `uv run pytest` green; one
 commit. Never modify `src/cluster/contracts.py` on this branch.
 
-### P2-T1 Single elaboration for anchor captures (coordinate with Dev 3)
+### P2-T1 Single elaboration for anchor captures (coordinate with Dev 3): done
 Closes Phase 3 gate G2b (Dev 1's ruling on #108: not a #108 blocker, but
-Phase 3 doesn't sign off without it).
+Phase 3 doesn't sign off without it). Branch `feat/p3-single-elaboration`,
+stacked on #108.
 
-Propose to Track C an optional `design_graph: Path | None` on `AnalysisInputs`.
-When it is set, `AnchorCausal.analyze` would:
-- load the graph with `load_design_graph(text, root=...)`, which re-hashes its
-  sources (`verify_sources`) so a stale graph is never sliced silently;
-- call `slice_failure` instead of `analyze_failure`.
+Every anchor in a batch shares `BuildOptions.rtl`/`top`, so a batch has one
+design, and it is elaborated once.
+- **Track C seam (Dev 3 approves):** `AnalysisInputs.design_graph: Path | None`.
+  When set, `AnchorCausal` loads the graph, refuses it unless its sources
+  (relative path and SHA-256) and `top` match the RTL as it is now
+  (`CAUSAL_FAILED`), and calls `slice_failure` instead of `analyze_failure`.
+  `None` is the old behaviour.
+- **Batch side (`src/cluster/elaborate.py`):** the first capture that needs
+  it builds the graph with the same files and root `analyze_resolved` uses,
+  in a killable child bounded by `trace_timeout_s`. Other workers wait for
+  that one build. A failed build (`CAUSAL_DESIGN_ERROR`, `CAUSAL_FAILED`,
+  `CAUSAL_TIMEOUT`) is reported for every capture after resolving it, as
+  per-capture elaboration did, and is not repeated.
+- **Deviation from the first plan:** the graph goes to a private temporary
+  directory that lives only for the batch, not to
+  `.waveroot/clusters/graphs/`. Nothing is cached across batches, so a graph
+  can't be stale, and nothing is written into the artifacts directory (a
+  read-only artifacts folder still works).
 
-Batch side, which is ours:
-- group failing anchors by the key `sha256(sorted (relpath, sha256) of the
-  RTL files, top)`;
-- build each graph once with `build_design_graph`, in a bounded child, so an
-  elaboration that hangs is killed too;
-- write it with `dump_design_graph` to
-  `.waveroot/clusters/graphs/<key>.json` (0600, via `write_private`), and
-  pass the path.
-
-Test: across a 24-capture batch of 2 designs, `build_design_graph` is called
-exactly twice (count it with a monkeypatch in the child or with a marker
-file). This meets the gate "pyslang elaborates once per unique RTL design".
+Tests (`tests/test_cluster_elaborate.py`, 8): a 24-capture batch with 4
+workers calls `build_design_graph` exactly once, and the report is
+byte-identical to elaborating per capture (24 calls); a broken design is
+elaborated once and every capture gets the per-capture result; the child
+build matches the in-process one; a build over the limit is stopped; a graph
+from edited RTL or another `top` is never sliced; the graph is gone after the
+batch. Production runs each elaboration in a child, so the counting tests run
+the same code in process; `test_children_give_the_same_report` shows the
+child path gives the same report.
 
 ### P2-T2 CLI flags for the extra options (Track C wires `src/app/cli.py`)
 Hand Dev 3 the flag list. Each maps to a `BuildOptions` field:

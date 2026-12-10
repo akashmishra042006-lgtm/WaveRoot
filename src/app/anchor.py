@@ -20,7 +20,10 @@ Results map onto spec §8.4:
 
 Track B runs in a child process (``src.app.bounded``) that is killed on the
 time limit or a cancel, as for ``waveroot analyze --causal-timeout``. The child
-reloads the capture's waveform with the same unnamed-root mapping.
+reloads the capture's waveform with the same unnamed-root mapping. A caller
+analyzing many captures of one design (``waveroot cluster``) can pass a graph
+it built once (``AnalysisInputs.design_graph``); the child then slices with it
+instead of elaborating, after checking it was built from these RTL files.
 
 The evidence path and SHA-256 always accompany the result, so the report
 stays linked to the evidence it came from (spec §17.3 obligation 4).
@@ -35,6 +38,7 @@ import threading
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from src.app.adapters import AdapterError, AdapterKind, CausalContext
 from src.app.runner import RunRecord, RunStatus
@@ -50,6 +54,9 @@ from src.contracts import (
     RawFailureEvent,
     WaveformProvider,
 )
+
+if TYPE_CHECKING:  # Track B stays lazily imported
+    from src.causal import DesignGraph
 
 RTL_SUFFIXES = (".sv", ".v")
 DESIGN_ERROR = "the design could not be analyzed: "
@@ -117,6 +124,10 @@ class AnalysisInputs:
     causal_timeout_s: float | None = None
     # Set by the caller (Ctrl-C) to stop the analysis; nothing it computed is used.
     cancel: threading.Event | None = None
+    # A design graph (Track B's dump_design_graph JSON) already built from exactly
+    # these RTL files and top, so a batch elaborates once (gate G2b). It is checked
+    # against the RTL before use; None elaborates the RTL, as before.
+    design_graph: Path | None = None
 
 
 def _sha(path: Path) -> str | None:
@@ -205,32 +216,61 @@ class AnchorCausal:
     name = "track_b_causal"
     kind: AdapterKind = "analysis"
 
-    def __init__(self, waveform_path: str, unnamed_root: str | None, trace_scope: str, top: str | None) -> None:
+    def __init__(
+        self, waveform_path: str, unnamed_root: str | None, trace_scope: str, top: str | None,
+        design_graph: str | None = None,
+    ) -> None:
         self.waveform_path = waveform_path
         self.unnamed_root = unnamed_root
         self.trace_scope = trace_scope
         self.top = top
+        self.design_graph = design_graph
 
     def analyze(
         self, failure: FailureAnchor, run: RunRecord, sources: Sequence[Path], context: CausalContext,
     ) -> CausalReport:
-        from src.causal import DesignError, SliceOptions, analyze_failure
+        from src.causal import DesignError, SliceOptions, analyze_failure, slice_failure
 
         try:
             wave = _load_wave_path(Path(self.waveform_path), self.unnamed_root)
         except AnchorInputError as error:
             raise AdapterError(str(error)) from None
+        options = SliceOptions(
+            trace_scope=self.trace_scope,
+            reset_path=context.reset_path,
+            reset_active=context.reset_active,
+        )
+        if self.design_graph is not None:
+            return slice_failure(failure, wave, self._prebuilt(sources, context.root), options)
         try:
-            return analyze_failure(
-                failure, wave, list(sources), root=context.root, top=self.top,
-                options=SliceOptions(
-                    trace_scope=self.trace_scope,
-                    reset_path=context.reset_path,
-                    reset_active=context.reset_active,
-                ),
-            )
+            return analyze_failure(failure, wave, list(sources), root=context.root, top=self.top, options=options)
         except DesignError as error:
             raise AdapterError(f"{DESIGN_ERROR}{error}") from None
+
+    def _prebuilt(self, sources: Sequence[Path], root: Path) -> DesignGraph:
+        """The prebuilt graph, refused unless it was built from exactly ``sources`` as they are now."""
+        from src.causal import GraphFormatError, load_design_graph
+
+        assert self.design_graph is not None
+        try:
+            graph = load_design_graph(Path(self.design_graph).read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, GraphFormatError) as error:
+            raise AdapterError(f"cannot use the design graph {self.design_graph}: {error}") from None
+        base = root.resolve()
+        try:
+            current = {
+                (Path(s).resolve().relative_to(base).as_posix(), hashlib.sha256(Path(s).read_bytes()).hexdigest())
+                for s in sources
+            }
+        except (OSError, ValueError) as error:
+            raise AdapterError(f"cannot check the design graph against the RTL: {error}") from None
+        built = {(s.path, s.sha256) for s in graph.sources}
+        if built != current or (self.top is not None and graph.top_module != self.top):
+            raise AdapterError(
+                f"the design graph {self.design_graph} was not built from these RTL files and top "
+                f"({graph.top_module!r}); it is not used"
+            )
+        return graph
 
 
 def _refusal(error: ContractError) -> tuple[AnalysisStatus, str, str]:
@@ -398,7 +438,8 @@ def analyze_resolved(
 
     assert inputs.trace_scope is not None
     files, root = rtl_sources(inputs.rtl)
-    adapter = AnchorCausal(waveform_path, unnamed_root, inputs.trace_scope, inputs.top)
+    graph = str(inputs.design_graph) if inputs.design_graph is not None else None
+    adapter = AnchorCausal(waveform_path, unnamed_root, inputs.trace_scope, inputs.top, graph)
     run = RunRecord(RunStatus.OK, None, origin, trace=Path(waveform_path))
     causal_context = CausalContext(
         case_id=case_id,
