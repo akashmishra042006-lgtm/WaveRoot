@@ -30,11 +30,16 @@ sys.path.insert(0, str(BENCH / "tb"))
 import rv32  # noqa: E402
 
 
-def _patched(bug: str, tmp: Path) -> Path:
-    (tmp / "rtl").mkdir(parents=True)
-    shutil.copy2(RTL, tmp / "rtl" / "picorv32.v")
-    subprocess.run(["git", "apply", str(BENCH / "patches" / f"{bug}.patch")], cwd=tmp, check=True)
-    return tmp / "rtl" / "picorv32.v"
+def _patched(bug: str, tmp: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The benchmark's own ``prepare``, with ``core.autocrlf=true`` forced as
+    Git for Windows sets it system-wide: the patched core must keep LF endings
+    on every host, or its hash (and every report's source hash) changes."""
+    from benchmarks.picorv32 import run
+
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "core.autocrlf")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "true")
+    return run.prepare(bug, tmp / "work")
 
 
 def test_vendored_core_is_the_pinned_upstream_file() -> None:
@@ -49,8 +54,9 @@ def test_three_bugs_each_with_a_grader() -> None:
 
 
 @pytest.mark.parametrize("bug", BUGS)
-def test_patch_changes_exactly_the_graded_line(bug: str, tmp_path: Path) -> None:
-    patched = _patched(bug, tmp_path)
+def test_patch_changes_exactly_the_graded_line(bug: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    patched = _patched(bug, tmp_path, monkeypatch)
+    assert b"\r" not in patched.read_bytes()
     grader = json.loads((BENCH / "graders" / f"{bug}.json").read_text())
     (span,) = grader["mutation"]["accepted_spans"]
     assert hashlib.sha256(patched.read_bytes()).hexdigest() == span["sha256"]
@@ -231,7 +237,7 @@ def test_localization_measurement_runs_end_to_end(tmp_path: Path) -> None:
 def _explain(capture: str, rtl: Path, waveroot: dict[str, object]) -> tuple[int, dict[str, object]]:
     cmd = [sys.executable, "-m", "src.app.cli", "explain", "--anchor", capture, "--rtl", str(rtl),
            "--trace-scope", str(waveroot["trace_scope"]), "--top", "picorv32_axi", "--json"]
-    # No --unnamed-root: the context records the layout's mapping (spec §17.5 item 9).
+    # No --unnamed-root: the context records the layout's mapping (spec Â§17.5 item 9).
     proc = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True, timeout=900)
     assert proc.stdout, proc.stderr[-2000:]
     return proc.returncode, json.loads(proc.stdout)
@@ -240,7 +246,7 @@ def _explain(capture: str, rtl: Path, waveroot: dict[str, object]) -> tuple[int,
 @pytest.mark.integration
 @pytest.mark.parametrize("bug", ["bug_01_branch_bgeu_signed", "bug_03_alu_slt_unsigned"])
 def test_waveroot_monitor_evidence_is_explained(bug: str, tmp_path: Path) -> None:
-    """Spec §17.5 item 10: a wrong full-word store becomes monitor evidence that
+    """Spec Â§17.5 item 10: a wrong full-word store becomes monitor evidence that
     `waveroot explain --anchor` resolves against the run's own trace. Localization
     rank is not asserted (Track B; see docs/plan_p2_part3.md)."""
     code, summary = _run(bug, tmp_path, waveroot=True)
@@ -275,7 +281,7 @@ def test_waveroot_monitor_evidence_is_explained(bug: str, tmp_path: Path) -> Non
 @pytest.mark.parametrize("bug", [None, "bug_02_axi_wvalid_held"])
 def test_waveroot_monitor_evidence_only_for_data_checks(bug: str | None, tmp_path: Path) -> None:
     """The clean core captures nothing; bug 2's duplicate-W protocol error stays
-    a plain capture (spec §17.3 excludes protocol-history checks)."""
+    a plain capture (spec Â§17.3 excludes protocol-history checks)."""
     code, summary = _run(bug, tmp_path, waveroot=True)
     waveroot = summary["waveroot"]
     assert waveroot["monitor_contexts"] == [], waveroot
