@@ -22,9 +22,9 @@ yet opened. Decisions D1-D3 were ruled on December 10 (see Rulings).
 | --- | --- | --- | --- |
 | G1 | Cross-OS hash determinism (restated) | partial | Part 2 discovery paths |
 | G2a | Clustering parses each source once | met | none |
-| G2b | Track B elaborates once per design in the batch | pending | Part 2 counting test (Neil) |
-| G3 | Corrupted artifact isolation | pending | Part 2 discovery |
-| G4 | `ProcessPoolExecutor` pickling | partial | Part 2 batch |
+| G2b | Track B elaborates once per design in the batch | pending | Neil's P2-T1, after #108 |
+| G3 | Corrupted artifact isolation | pending | Neil's P2-T4, after #108 |
+| G4 | Parallel workers give identical reports (restated) | partial | #108 merging |
 | G5 | SQLite lock resilience | pending | Part 2 store |
 | G6 | UI drill-down loop and the "same register as …" link | partial | contract field (Dev 1), Track C display and assertions, a live run |
 | G7 | Track B localization on fresh seeds | pending (recorded) | the end-to-end run |
@@ -80,6 +80,10 @@ Clustering never elaborates.
     showing that the batch never invokes analysis.
   - **`tests/test_p3_e2e.py` cannot show G2b:** the suite feeds it finished
     `report.json` files only.
+  - **Status, #108 review (Dec 10):** in #108, captured anchors are
+    elaborated once per capture, with no counting test. That work is deferred
+    to Neil's P2-T1. Ruling: #108 may merge without it, but G2b stays open
+    and Phase 3 does not sign off until it lands.
 
 **G3. Corrupted artifact isolation.** One 0-byte `.fst` and one compile-error
 `.log` in a 24-failure batch must not stop the other 22.
@@ -90,15 +94,29 @@ Clustering never elaborates.
 - To close: Part 2's discovery has to handle both files. The end-to-end test
   then gets a case that adds them to the suite's artifacts. Their file layout
   is Part 2's, so it isn't written yet.
+- **Status, #108 review (Dec 10):** #108's discovery reads only `*.json`.
+  A 0-byte `.fst` and a compile-error `.log` were *invisible*: not scanned,
+  not members, not reported as ignored. Only a 0-byte `report.json` becomes a
+  fallback member. Neil's P2-T4 closes this. Ruling: it stays open, and
+  Phase 3 does not sign off until it lands.
 
-**G4. `ProcessPoolExecutor` pickling.** Met for Part 1:
+**G4. Parallel workers (restated on Dec 10).** The playbook names
+`ProcessPoolExecutor`. #108 uses threads that share one locked
+`SourceIndex`, so each file is parsed once (better for G2a). The batch only
+signs finished reports, which is light work.
+- Ruling: threads are accepted.
+- G4 is now: *the report is byte-identical across `--workers`*.
+
+Pickling for a future process pool is met for Part 1:
 - a warm `SourceIndex` holds no pyslang object (#91 review, Neil A);
 - `test_warm_indexes_sign_identically_in_worker_processes` signs real reports
   in real `spawn` and `fork` worker pools and compares the results with the
   serial ones.
 
-To close, Part 2's batch must use process workers with `--workers N` and run
-in the end-to-end test (it passes `--workers 4`).
+To close:
+- #108 merges with `test_workers_do_not_change_the_report` (1 vs 6
+  workers);
+- the end-to-end test runs with `--workers 4`.
 
 **G5. SQLite lock resilience.** Two concurrent `waveroot cluster --db ...` runs
 must both succeed with WAL mode and a busy timeout. This is all Part 2's
