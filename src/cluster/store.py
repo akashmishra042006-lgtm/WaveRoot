@@ -53,9 +53,10 @@ so two concurrent ``waveroot cluster --db`` runs serialize instead of both
 reading the same "previous run". Opening retries the switch to WAL mode while
 another process holds the new database (SQLite's busy handler does not cover
 that pragma), up to ``BUSY_TIMEOUT_MS``. The store's version and source mode
-are checked before any schema statement runs, so an older build never alters
-a newer database, and a SQLite file that is not a WaveRoot history database is
-refused untouched.
+are checked with a read before the switch to WAL or any schema statement, and
+again inside the creating transaction, so an older build never alters a newer
+database, and a SQLite file that is not a WaveRoot history database is refused
+untouched: same bytes, same journal mode.
 
 Full ``ClusterReport`` files are not kept here: Track C's
 ``src/app/cluster_store.py`` owns them (``.waveroot/clusters/``), agreed on #94.
@@ -197,8 +198,12 @@ def _enable_wal(connection: sqlite3.Connection, deadline: float) -> None:
         return
 
 
-def _initialise(connection: sqlite3.Connection, path: Path, mode: str) -> None:
-    """Check, then (for a new database) create, inside the caller's transaction."""
+def _check(connection: sqlite3.Connection, path: Path, mode: str) -> bool:
+    """Read-only: is this our database (``True``) or empty (``False``)? Raise otherwise.
+
+    It only reads, so a database that is refused is left exactly as it was,
+    journal mode included.
+    """
     tables = {
         name
         for (name,) in connection.execute(
@@ -217,9 +222,16 @@ def _initialise(connection: sqlite3.Connection, path: Path, mode: str) -> None:
                 f"{path} keeps history {stored} source text; a run with the other setting would mix modes "
                 "(spec §18.4.4). Use the same --history-without-source setting, or another database."
             )
-        return
+        return True
     if tables:
         raise HistoryStoreError(f"{path} is a SQLite database but not a WaveRoot history database")
+    return False
+
+
+def _initialise(connection: sqlite3.Connection, path: Path, mode: str) -> None:
+    """Check again, then (for a new database) create, inside the caller's transaction."""
+    if _check(connection, path, mode):
+        return
     for statement in filter(str.strip, _SCHEMA.split(";")):
         connection.execute(statement)
     connection.executemany(
@@ -253,10 +265,12 @@ class HistoryStore:
         try:
             try:
                 connection.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+                mode = "1" if without_source else "0"
+                _check(connection, path, mode)  # refuse a foreign or newer file before changing anything
                 _enable_wal(connection, deadline)
                 connection.execute("PRAGMA foreign_keys = ON")
                 connection.execute("BEGIN IMMEDIATE")
-                _initialise(connection, path, "1" if without_source else "0")
+                _initialise(connection, path, mode)  # checks again: another run may have created it
                 connection.execute("COMMIT")
             except (sqlite3.Error, HistoryStoreError) as error:
                 if connection.in_transaction:

@@ -18,8 +18,11 @@ What counts, and what does not:
 * Every recognized artifact is **scanned** (``ClusterReport.scanned_artifacts``),
   passing ones included, so "0 of 240 failed" differs from "nothing found".
 * A file that is recognizably an artifact but cannot be read (a 0-byte or
-  truncated ``report.json``, a run record that fails validation, a capture that
-  is not valid JSON) is a **failing** artifact with a ``problem``. It becomes a
+  truncated ``report.json``, a ``report.json`` holding ``{}``, ``[]``, ``null``
+  or anything else that is neither a run record nor a causal report, a run
+  record that fails validation, a capture that is not valid JSON) is a
+  **failing** artifact with a ``problem``. The name ``report.json`` is
+  reserved for run records under the artifacts root. It becomes a
   fallback-bucket member and never aborts the batch (spec §18.5.5), because a
   broken artifact is not evidence that its run passed.
 * Any other JSON (manifests, goldens, ``expected_clusters.json``) is ignored
@@ -27,8 +30,8 @@ What counts, and what does not:
 * WaveRoot's own cluster output under ``.waveroot/clusters/`` (the batch's
   representative reports and Track C's stored cluster reports) and every other
   hidden directory except ``.waveroot`` are skipped.
-* A file larger than ``MAX_ARTIFACT_BYTES``, or JSON nested too deeply to
-  parse, never fails the batch. One whose location makes it an artifact (a
+* A file larger than ``MAX_ARTIFACT_BYTES``, one whose read runs out of
+  memory, or JSON nested too deeply to parse, never fails the batch. One whose location makes it an artifact (a
   ``report.json``, a file in ``anchors/``) is a failing artifact with
   ``problem`` ``UNREADABLE``; any other is ignored like any unparseable JSON.
 * A file symlink that resolves outside ``root`` is not followed (it is listed
@@ -214,6 +217,10 @@ def _classify_parsed(path: Path, rel: str, raw: bytes, digest: str) -> Artifact 
                                f"{RUN_RECORD_FILE} is not JSON ({len(raw)} bytes): {error}", digest)
         return None
     if not isinstance(data, dict):
+        if path.name == RUN_RECORD_FILE:
+            return _unreadable(ArtifactKind.RUN_RECORD, path, rel,
+                               f"{RUN_RECORD_FILE} holds a JSON {_JSON_TYPES.get(type(data), 'value')}, "
+                               "not a WaveRoot run record", digest)
         return None
     if data.get("record") == RECORD_NAME:
         name = _test_name_of_record(rel)
@@ -230,7 +237,17 @@ def _classify_parsed(path: Path, rel: str, raw: bytes, digest: str) -> Artifact 
             return Artifact(ArtifactKind.CAUSAL_REPORT, path, rel, stem, True, "INVALID_REPORT", str(error), digest)
         failing = report.status is not AnalysisStatus.PASS
         return Artifact(ArtifactKind.CAUSAL_REPORT, path, rel, stem, failing, sha256=digest)
+    if path.name == RUN_RECORD_FILE:  # recognized by location, so never silently ignored
+        record = data.get("record")
+        found = f"record {record!r}" if "record" in data else "no 'record' key"
+        return _unreadable(ArtifactKind.RUN_RECORD, path, rel,
+                           f"{RUN_RECORD_FILE} is not a WaveRoot run record ({found})", digest)
     return None
+
+
+_JSON_TYPES: dict[type, str] = {
+    list: "array", str: "string", int: "number", float: "number", bool: "boolean", type(None): "null",
+}
 
 
 def _read_capped(path: Path) -> bytes:
@@ -255,9 +272,10 @@ def discover(root: Path) -> Discovery:
                 continue
             stat = path.stat()
             raw = _read_capped(path)
-        except OSError as error:
+        except (OSError, MemoryError) as error:  # one file never aborts the batch (§18.5.5)
             if kind is not None:
-                artifacts.append(_unreadable(kind, path, rel, str(error)))
+                detail = str(error) if isinstance(error, OSError) else f"cannot be read: {type(error).__name__}"
+                artifacts.append(_unreadable(kind, path, rel, detail))
             else:
                 ignored.append(rel)
             continue

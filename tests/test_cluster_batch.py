@@ -206,6 +206,45 @@ def test_files_that_cannot_be_parsed_or_are_too_large_never_abort(
     assert (report.scanned_artifacts, report.localized_count) == (3, 1)
 
 
+@pytest.mark.parametrize("content", [b"{}", b"[]", b"null", b'"x"', b'{"record": "something-else"}'])
+def test_a_report_json_that_is_not_a_run_record_is_never_dropped(tmp_path: Path, content: bytes) -> None:
+    """A corrupt record must not shrink the batch to 'nothing failed'."""
+    put(tmp_path, "case_02_axi_skid__held_out_01", status="pass", with_causal=False)
+    (tmp_path / "runs" / "x").mkdir(parents=True)
+    (tmp_path / "runs" / "x" / "report.json").write_bytes(content)
+    found = discover(tmp_path)
+    bad = next(a for a in found.artifacts if a.rel_path == "runs/x/report.json")
+    assert (bad.kind, bad.failing, bad.problem, bad.test_name) == (ArtifactKind.RUN_RECORD, True, "UNREADABLE", "runs/x")
+    assert "runs/x/report.json" not in found.ignored
+    report = build_cluster_report(tmp_path, opts())
+    assert (report.scanned_artifacts, report.total_artifacts) == (2, 1)
+    (cluster,) = report.clusters
+    assert cluster.signature.fallback_key == "discovery:UNREADABLE"
+
+
+def test_running_out_of_memory_reading_one_file_never_aborts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    put(tmp_path, "case_02_axi_skid__directed")
+    put(tmp_path, "case_02_axi_skid__held_out_01")
+    write(tmp_path, "other.json", {"x": 1})
+    real = discovery._read_capped
+
+    def read(path: Path) -> bytes:
+        if "held_out_01" in str(path) or path.name == "other.json":
+            raise MemoryError
+        return real(path)
+
+    monkeypatch.setattr(discovery, "_read_capped", read)
+    found = discover(tmp_path)
+    problems = {a.rel_path: (a.problem, a.detail) for a in found.artifacts}
+    assert problems["runs/case_02_axi_skid/held_out_01/mutant/report.json"] == (
+        "UNREADABLE", "cannot be read: MemoryError"
+    )
+    assert problems["runs/case_02_axi_skid/directed/mutant/report.json"] == (None, None)
+    assert "other.json" in found.ignored
+    report = build_cluster_report(tmp_path, opts())
+    assert (report.scanned_artifacts, report.localized_count) == (2, 1)
+
+
 def test_a_symlink_out_of_the_root_is_not_followed(tmp_path: Path) -> None:
     outside = put(tmp_path / "elsewhere", "case_02_axi_skid__directed")
     root = tmp_path / "artifacts"
@@ -612,31 +651,40 @@ def test_the_database_is_private_and_out_of_git(tmp_path: Path) -> None:
 
 
 def test_a_newer_or_foreign_database_is_refused_untouched(tmp_path: Path) -> None:
-    def tables(path: Path) -> set[str]:
+    def make(name: str, *statements: str) -> Path:
+        path = tmp_path / name / "history.db"
+        path.parent.mkdir()
+        connection = sqlite3.connect(path)
+        for statement in statements:
+            connection.execute(statement)
+        connection.commit()
+        connection.close()
+        return path
+
+    def state(path: Path) -> tuple[bytes, list[str], str, set[str]]:
+        files = sorted(p.name for p in path.parent.iterdir())  # no -wal / -shm appeared
+        data = path.read_bytes()
         connection = sqlite3.connect(path)
         try:
-            return {r[0] for r in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            mode = connection.execute("PRAGMA journal_mode").fetchone()[0]
+            tables = {r[0] for r in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         finally:
             connection.close()
+        return data, files, mode, tables
 
-    newer = tmp_path / "newer.db"
-    connection = sqlite3.connect(newer)
-    connection.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
-    connection.executemany("INSERT INTO meta VALUES (?, ?)", [("store_version", "99"), ("history_without_source", "0")])
-    connection.commit()
-    connection.close()
-    with pytest.raises(HistoryStoreError, match="version '99'"):
-        HistoryStore.open(newer).__enter__()
-    assert tables(newer) == {"meta"}  # no schema statement ran
-
-    foreign = tmp_path / "foreign.db"
-    connection = sqlite3.connect(foreign)
-    connection.execute("CREATE TABLE notes (x)")
-    connection.commit()
-    connection.close()
-    with pytest.raises(HistoryStoreError, match="not a WaveRoot history database"):
-        HistoryStore.open(foreign).__enter__()
-    assert tables(foreign) == {"notes"}
+    newer = make(
+        "newer",
+        "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+        "INSERT INTO meta VALUES ('store_version', '99'), ('history_without_source', '0')",
+    )
+    foreign = make("foreign", "CREATE TABLE notes (x)", "INSERT INTO notes VALUES (1)")
+    for path, message, tables in ((newer, "version '99'", {"meta"}), (foreign, "not a WaveRoot history", {"notes"})):
+        before = state(path)
+        assert before[2] == "delete"
+        with pytest.raises(HistoryStoreError, match=message):
+            HistoryStore.open(path).__enter__()
+        assert state(path) == before  # same bytes, files and journal mode: never switched to WAL
+        assert before[3] == tables
 
 
 def test_opening_waits_for_a_new_database_another_run_holds(tmp_path: Path) -> None:

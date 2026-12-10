@@ -61,8 +61,9 @@ is background, and where they differ the spec wins. December 8, 2026.
     WSL before, 0 of 100 after).
   - The database file is created 0600 before SQLite opens it, so `-wal` and
     `-shm` are private too, and `.waveroot/` gets its `.gitignore` (#109).
-  - The version and source mode are checked before any schema statement, and
-    a SQLite file that isn't a WaveRoot history database is refused untouched.
+  - The version and source mode are checked with a read before the switch to
+    WAL or any schema statement, so a newer or foreign SQLite file is refused
+    untouched: same bytes, same journal mode (#108 re-review).
   - It stores what §18.4.4 allows. Each loaded signature is re-validated
     (its id is recomputed).
   - It records the source mode and refuses to mix modes.
@@ -72,7 +73,7 @@ is background, and where they differ the spec wins. December 8, 2026.
     `flaky`, only when every test that hit it was scanned again and passed.
     Any signature still open in the window resolves (failed, not run, then
     passed), and is reported resolved once.
-- `tests/test_cluster_batch.py`: 42 tests. Run records wrap Part 1's committed
+- `tests/test_cluster_batch.py`: 48 tests. Run records wrap Part 1's committed
   real Track B reports. Anchors use a mocked resolver. Each store test uses
   its own temporary SQLite database. The tests cover:
   - the drift transitions;
@@ -83,9 +84,11 @@ is background, and where they differ the spec wins. December 8, 2026.
   - 4 concurrent runs on one database, two OS processes opening new
     databases at once (P2-T8), and the WAL retry itself;
   - privacy of the database and the written reports, and a newer or foreign
-    database refused untouched;
-  - test identity, duplicates, oversized and deeply nested files, symlinks
-    out of the root, and `case_id` traversal;
+    database refused with its bytes and journal mode unchanged;
+  - test identity, duplicates, oversized and deeply nested files, a read
+    that runs out of memory, a `report.json` holding `{}`, `[]`, `null` or
+    another record (a failing member, never dropped), symlinks out of the
+    root, and `case_id` traversal;
   - output that is the same with 1 or 6 workers;
   - the CLI's own options object accepted at the seam;
   - a malformed trace prefix becoming a fallback.
