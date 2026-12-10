@@ -13,6 +13,10 @@ normalized RTL statement text. Treat all of it as sensitive as the source tree:
   user's version control by giving it a ``.gitignore`` of ``*``, the way
   ``.pytest_cache`` and ``.mypy_cache`` do. Folders the user names outside
   ``.waveroot/`` (``--artifacts``, ``WAVEROOT_ANCHOR_DIR``) are left alone.
+* ``create_private_run_dir`` creates a fresh simulator run directory with
+  mode 0700 and its own ignore-all file, including outside ``.waveroot``.
+  Existing directories and user ignore rules are never changed. POSIX modes
+  do not provide equivalent access control on Windows.
 """
 
 from __future__ import annotations
@@ -81,10 +85,22 @@ def protect_state_dir(path: Path) -> Path | None:
     return state
 
 
+def create_private_run_dir(path: Path) -> None:
+    """Create a fresh run directory protecting every simulator output inside.
+
+    Parents must exist. Refuse an existing path rather than reuse outputs or
+    alter user permissions. The ignore rule belongs to this run alone, so a
+    custom artifacts root may also contain unrelated, versioned files.
+    """
+    path.mkdir(mode=0o700)
+    write_private(path / ".gitignore", STATE_GITIGNORE)
+
+
 __all__ = [
     "STATE_DIR_NAME",
     "STATE_GITIGNORE",
     "create_private",
+    "create_private_run_dir",
     "protect_state_dir",
     "write_private",
 ]
