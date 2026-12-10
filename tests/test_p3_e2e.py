@@ -11,11 +11,20 @@ checklist records these items as pending, never as met.
 
 The suite is the independent check of Part 1's grouping rules. Its README says
 the first clustering run is reported as found, once, and that the rules are
-never tuned on it. These tests only assert properties that hold however the
-grouping turns out (no false merges, full coverage, the counts, the exit code,
-the Markdown size). They print the measured split bugs and ARI for the gate
-report, and assert nothing about them until the split-bug criterion is ruled
-(docs/phase3_gate.md, decision D1).
+never tuned on it. So the criterion is fixed here before that run (decision
+D1 and the cap ruling, docs/phase3_gate.md). The criterion is
+``tests/p3_gate_rules.py``, tested on the development set in
+``tests/test_p3_gate_rules.py``. Dev 3 approves it before Part 2 merges
+(decision D2), and it is not changed after the first run without Dev 2's and
+Dev 3's approval.
+
+Set ``WAVEROOT_P3_E2E_OUT=DIR`` to keep the run's raw outputs:
+- ``cluster_report.json``;
+- ``grade.json`` (``grade.py --json``);
+- ``gate_rules.json``.
+
+The first graded run's raw outputs are committed verbatim, before any
+commentary (D2).
 
 Drift across two commits (NEW -> PERSISTENT -> RESOLVED) is not here yet. It
 depends on Part 2's test-identity and lookback rules (spec §18.4.3), which
@@ -26,6 +35,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -36,6 +46,7 @@ import pytest
 from benchmarks.regression_suite.grade import grade, placements, truth_labels
 from src.app.cluster_cli import EXIT_FAIL, EXIT_PASS, MARKDOWN_LIMIT
 from src.cluster.contracts import ClusterReport
+from tests.p3_gate_rules import check
 
 REPO = Path(__file__).resolve().parents[1]
 COMMIT = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
@@ -92,16 +103,21 @@ def test_every_failing_run_is_clustered_and_no_bugs_are_merged(
 ) -> None:
     _, report, _ = clustered
     result = grade(placements(report), truth_labels(truth(suite)))
-    print(  # the gate report records these as found (docs/phase3_gate.md)
-        f"clusters={result.clusters} root_cause={result.root_cause_clusters} "
-        f"expected_root_causes={result.expected_root_causes} ari_all={result.ari_all} "
-        f"ari_root_cause={result.ari_root_cause} split_bugs={result.split_bugs} "
-        f"unlocalized_by_bug={result.unlocalized_by_bug}"
-    )
+    rules = check(report, truth(suite))
+    out = os.environ.get("WAVEROOT_P3_E2E_OUT")
+    if out:  # raw outputs, committed verbatim before any commentary (D2)
+        Path(out).mkdir(parents=True, exist_ok=True)
+        (Path(out) / "cluster_report.json").write_text(report.model_dump_json(indent=2) + "\n")
+        (Path(out) / "grade.json").write_text(json.dumps(result.to_json(), indent=2) + "\n")
+        (Path(out) / "gate_rules.json").write_text(json.dumps(
+            {"violations": rules.violations, "track_b_findings": rules.track_b_findings}, indent=2) + "\n")
+    print(json.dumps(result.to_json(), indent=2))  # the measured outcome, as found
+    print("Track B findings (G7, recorded, not failing):", rules.track_b_findings or "none")
     assert result.missing == [], "failing runs missing from the report"
     assert result.unexpected == [], "members the suite did not record as failing"
     assert result.false_merges == [], "a root-cause cluster holds two bugs"
     assert result.false_positives_in_bug_clusters == [], "a false positive joined a bug's cluster"
+    assert rules.violations == [], "\n".join(rules.violations)
 
 
 def test_counts_and_exit_code_match_the_suite(suite: Path, clustered: tuple[int, ClusterReport, Path]) -> None:

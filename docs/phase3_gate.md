@@ -13,20 +13,22 @@ Sources:
 - `docs/PHASE3_PLAYBOOK.md` §6 (the gate) and §5 Step 3 (the end-to-end run);
 - the gate changes agreed in the #90 and #93 reviews (spec §18).
 
-Status as of December 9, 2026, with Parts 1 and 3 merged and Part 2 not yet
-opened.
+Status as of December 10, 2026, with Parts 1 and 3 merged and Part 2 not
+yet opened. Decisions D1-D3 were ruled on December 10 (see Rulings).
 
 ## Summary
 
 | # | Gate item | Status | Waiting on |
 | --- | --- | --- | --- |
 | G1 | Cross-OS hash determinism (restated) | partial | Part 2 discovery paths |
-| G2 | Single elaboration per design | partial | Part 2 worker layout (D3) |
+| G2a | Clustering parses each source once | met | none |
+| G2b | Track B elaborates once per design in the batch | pending | Part 2 counting test (Neil) |
 | G3 | Corrupted artifact isolation | pending | Part 2 discovery |
 | G4 | `ProcessPoolExecutor` pickling | partial | Part 2 batch |
 | G5 | SQLite lock resilience | pending | Part 2 store |
-| G6 | UI drill-down loop | partial | Track C assertion + a live run |
-| E1 | Clustering purity on the regression suite | pending | Part 2, ruling D1 |
+| G6 | UI drill-down loop and the "same register as …" link | partial | contract field (Dev 1), Track C display and assertions, a live run |
+| G7 | Track B localization on fresh seeds | pending (recorded) | the end-to-end run |
+| E1 | Clustering criterion on the regression suite | pending | Part 2; Dev 3 approves the criterion |
 | E2 | `NEW` → `PERSISTENT` → `RESOLVED` drift | pending | Part 2 identity and lookback rules |
 | E3 | Markdown comment under 15 KB | partial | the end-to-end run |
 | E4 | Exit codes and `scanned_artifacts` | partial | the end-to-end run |
@@ -57,13 +59,27 @@ agree): *Windows-style input paths hash identically.*
   `normalize_rtl_path` against the artifacts root. The end-to-end run should
   include one Windows-spelled `--rtl`/artifacts path.
 
-**G2. Single elaboration.** Clustering never elaborates.
-- Part 1 does one syntax-only pyslang parse per unique `(path, SHA-256)`.
-  `test_each_unique_source_is_parsed_once_per_batch`: 41 real reports, 4
-  files, 4 parses.
-- Track B elaborates during `analyze`, once per run, before clustering.
-  That is Phase 2's cost, not the batch's.
-- To close: decide D3.
+**G2. Single elaboration (split by D3).** The playbook's "elaborates once"
+is about Track B's pyslang elaboration (playbook §5, Part 2: build the graph
+once per `(rtl_files, top_module)`, then resolve and slice in parallel).
+Clustering never elaborates.
+- **G2a, clustering parses: met.** Part 1 does one syntax-only parse per
+  unique `(path, SHA-256)`.
+  - `test_each_unique_source_is_parsed_once_per_batch`: 41 real reports, 4
+    files, 4 parses.
+  - With `N` workers that each build their own index, there are at most
+    `N × files` parses. That is accepted and disclosed: a parse of `fifo.sv`
+    takes about 0.9 ms, so at most about 16 ms on the suite.
+  - If Part 2 warms the index, it uses an executor `initializer`, not
+    per-task pickling (a pickled warm index is about 2.5× its source).
+- **G2b, Track B elaboration in the batch: pending, owner Neil.**
+  - If Part 2's batch runs Track B on raw artifacts (`.fst`/`.log`, as G3
+    implies), any such path elaborates at most once per
+    `(rtl_files, defines, top)`.
+  - Shown by a counting test on raw artifacts in Part 2's PR, or by Part 2
+    showing that the batch never invokes analysis.
+  - **`tests/test_p3_e2e.py` cannot show G2b:** the suite feeds it finished
+    `report.json` files only.
 
 **G3. Corrupted artifact isolation.** One 0-byte `.fst` and one compile-error
 `.log` in a 24-failure batch must not stop the other 22.
@@ -90,7 +106,7 @@ must both succeed with WAL mode and a busy timeout. This is all Part 2's
 atomic renames, not SQLite. To close: a concurrency test in Part 2's PR, then
 two parallel CLI runs here.
 
-**G6. UI drill-down loop.**
+**G6. UI drill-down loop, and the "same register as …" link.**
 - Met: on Dec 9 `npm --prefix ui run build` passed, and `npm --prefix ui test`
   passed 135 of 135.
 - Partial: the cluster tests open a cluster's representative run and reach
@@ -98,26 +114,64 @@ two parallel CLI runs here.
   - They use a mocked client.
   - They don't assert that `Graph.tsx` and `Waveform.tsx` render, which is
     what the gate names.
+- Not built: D1 allows a bug to split only into clusters on one register,
+  but users can't see that link. `related_by_driver` (Part 1's `grouper.py`)
+  is used by nothing in `src/app` or `ui/src`. `ClusterReport` has no field
+  to carry it.
 - To close:
-  - Track C adds those two assertions to the drill-down test;
+  - Dev 1: a contract PR adds the link to `FailureCluster`, filled by the
+    grouper;
+  - Track C shows "same register as …" in the CLI, the Markdown and the UI;
+  - Track C adds `Graph.tsx` and `Waveform.tsx` render assertions to the
+    drill-down test;
   - Dev 1 checks one real loop: `waveroot cluster` on the suite, then
     `waveroot serve`, then a click through to the graph and waveform.
 
+**G7. Track B localization on fresh seeds (recorded, owner Track B).**
+- On the development set, all 41 failing runs were localized: complete
+  slices of at most 193 nodes, against the 5,000-node limit.
+- The expectation on the suite is the same, 0 unlocalized runs per bug.
+- Any unlocalized run is recorded here once, as found, with its fallback key
+  (`fail:truncated`, `fail:<code>`). It is a Track B finding, not a
+  clustering failure, and nothing is retuned on the suite to remove it.
+- The end-to-end test fails on it only when the loss is systemic: more than 1
+  per bug, or more than 2 across the suite (cap ruling, below).
+
 ## End-to-end run (playbook §5 Step 3, `tests/test_p3_e2e.py`)
 
-**E1. Purity against `expected_clusters.json`.** The test generates the
-default suite (6 seeds × 4 cases, mutant and correct: 48 runs) and runs the
-real CLI with 4 workers and a fresh history database. Then it grades with
-`benchmarks/regression_suite/grade.py`. It asserts what must hold whatever the
-grouping:
-- every failing run is a member, and nothing else is;
-- no false merges;
-- no false positive joins a bug's cluster.
+**E1. The clustering criterion.** The test generates the default suite (6
+seeds × 4 cases, mutant and correct: 48 runs) and runs the real CLI with 4
+workers and a fresh history database. Then it grades with
+`benchmarks/regression_suite/grade.py` and checks the criterion in
+`tests/p3_gate_rules.py`.
 
-It prints the split bugs, ARI and unlocalized-per-bug counts for this file,
-asserting nothing about them until D1 is ruled. The suite is the independent
-check of Part 1's rules: its first clustering run is reported here once, as
-found, and the rules are not tuned on it (suite README, #91).
+The criterion is fixed **before** the first run (D1 and the cap ruling).
+`tests/test_p3_gate_rules.py` tests it on the development set, never on the
+suite. In the rules below, `L` is a bug's failing runs that the truth file
+marks localized, and `U` is the rest.
+- **From `grade.py`:**
+  - every failing run is a member, and nothing else is;
+  - no false merges;
+  - no false positive joins a bug's cluster.
+- **C1.** Every run in `L` is in a `root_cause` cluster. Clustering may lose
+  no localized run (cap 0).
+- **C2.** Every run in `U` is in a fallback bucket, never a `root_cause`
+  cluster (P1-T3).
+- **C3.** `L` has at least 1 run, and at least 2 when the bug has 3 or more
+  failing runs, so the next two rules can't pass vacuously.
+- **C4.** `L` falls in 1 or 2 `root_cause` clusters, and 2 only when they
+  drive the same register (`related_by_driver`). A split across two
+  registers fails.
+- **C5.** The largest of those clusters holds at least half of `L`.
+- **T2.** Track B's unlocalized runs, `U`, may number at most 1 per bug and 2
+  across the suite. Below that they are recorded under G7.
+
+The test prints `grade.py`'s full JSON (ARI, splits) as found. With
+`WAVEROOT_P3_E2E_OUT=DIR` it also saves `cluster_report.json`, `grade.json`
+and `gate_rules.json`. The first graded run's files are committed verbatim
+before any commentary (D2). The suite is the independent check of Part 1's
+rules: its first clustering run is reported once, as found, and the rules are
+not tuned on it (suite README, #91).
 
 **E2. Drift.** Needs Part 2's test identity and lookback rules (§18.4.3), so
 it isn't written yet. The plan is a second "commit" in which one case is
@@ -137,22 +191,44 @@ external URL.
 test checks `scanned_artifacts`, `total_artifacts` and `localized_count`
 against the suite's own counts, and the exit code (1 when anything failed).
 
-## Decisions needed
+## Rulings (Dev 1, December 10, 2026)
 
-- **D1. Split bugs (Dev 1).** The playbook's E1 says "zero false merges, zero
-  split bugs". Part 1 measured (#91) that grouping alone cannot avoid splits
-  while Track B's rank-1 suspect varies by seed: the FIFO bug splits 5/4
-  between lines 38 and 40 on the development set.
-  - Proposal: hard criteria are full coverage and zero false merges. A split
-    bug passes only when every cluster it splits into is a `root_cause`
-    cluster of the same register (linked by `related_by_driver`). Splits are
-    reported with their counts.
-  - The alternative keeps "zero split bugs", which then waits on Track B
-    (Part 1's deferred P1-T6).
-- **D2. Who runs Step 3.** The playbook names "Dev 2 or Dev 3". CLAUDE.md
-  gives final end-to-end integration to Dev 1. Proposal: Dev 1 owns
-  `tests/test_p3_e2e.py` and this file; Dev 2 and Dev 3 review them.
-- **D3. "Elaborates once" with workers (Part 2).** Each worker that builds its
-  own `SourceIndex` parses each file once *per worker*, at most `workers × files`
-  parses. To meet the gate literally, Part 2 ships the warm index (it pickles,
-  G4) or warms it before forking. Neil to propose in Part 2.
+Each decision was argued by two agents for and against, with a rebuttal
+round, before the ruling.
+
+- **D1. Split bugs.** The playbook's "zero split bugs" can't be met while
+  Track B's rank-1 suspect varies by seed. The FIFO bug splits 5/4 between
+  lines 38 and 40 on the development set (#91). Merging every cluster that
+  drives the same register is worse: on the two-bug fixture, ARI drops from
+  0.497 to 0.019.
+  - **Ruling:** the criterion is C1-C5 above, asserted in the test before the
+    first run. "Zero split bugs" is deferred to Track B's ranking (Part 1's
+    P1-T6), not dropped.
+  - The link that makes a same-register split acceptable must be visible to
+    users (G6).
+- **Cap on unlocalized runs.** It splits in two:
+  - Clustering losses (a localized run that ends up in a fallback bucket) are
+    capped at 0: C1.
+  - Track B's own unlocalized runs are expected to be 0, as on the
+    development set. They are recorded as a Track B finding (G7) and fail
+    the test only when systemic, more than 1 per bug or 2 across the suite
+    (T2).
+  - Why not a cap of 0 on Track B's runs: 0 of 41 only bounds Track B's rate
+    below about 7%. At a true 2% rate, a cap of 0 would fail the 24 suite
+    runs 38% of the time; a cap of 1 per bug, about 2%.
+  - That kind of failure can't be fixed legitimately either: retuning or
+    re-seeding on the suite is forbidden.
+- **D2. Who runs Step 3.** CLAUDE.md gives final end-to-end integration to
+  Dev 1. But Dev 1 also wrote Part 1, whose rules the run grades.
+  - **Ruling:** Dev 1 owns `tests/test_p3_e2e.py`, `tests/p3_gate_rules.py`
+    and this file.
+  - Dev 3, who owns the suite, its truth and its grader, approves the
+    criterion before Part 2 merges.
+  - The first graded run happens in CI or is run by Dev 3. Its raw outputs
+    are committed verbatim before any commentary.
+  - After that run, the criterion changes only with Dev 2's and Dev 3's
+    approval.
+- **D3. "Elaborates once".** It is about Track B, not clustering.
+  - **Ruling:** split G2 into G2a (met) and G2b (Neil, a counting test in
+    Part 2).
+  - Neil chooses the batch mechanism.
