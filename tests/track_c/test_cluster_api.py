@@ -11,6 +11,7 @@ about clustering quality.
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -103,9 +104,11 @@ def test_a_new_state_dir_is_private_and_ignored_by_git(tmp_path: Path, artifacts
     .gitignore, and holds 0600 files."""
     state = tmp_path / "project" / ".waveroot"
     path = save_cluster_report(state, mock_report(), artifacts)
-    assert state.stat().st_mode & 0o777 == 0o700
+    if os.name == "posix":
+        assert state.stat().st_mode & 0o777 == 0o700
     assert (state / ".gitignore").read_text().splitlines()[-1] == "*"
-    assert path.stat().st_mode & 0o777 == 0o600
+    if os.name == "posix":
+        assert path.stat().st_mode & 0o777 == 0o600
 
 
 def test_each_branch_keeps_its_own_latest(state: Path, artifacts: Path) -> None:

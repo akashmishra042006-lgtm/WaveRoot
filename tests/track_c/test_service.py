@@ -382,7 +382,9 @@ def test_saved_record_is_readable_only_by_the_user(tmp_path: Path) -> None:
     import stat
 
     path = saved_record(tmp_path)
-    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    assert path.is_file()
+    if os.name == "posix":
+        assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
 
 
 def test_saved_record_rejects_an_unknown_adapter_kind(tmp_path: Path) -> None:
