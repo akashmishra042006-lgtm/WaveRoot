@@ -37,7 +37,7 @@ def test_schedules_are_not_the_held_out_set(case) -> None:  # type: ignore[no-un
     """Part 1's merge rules were designed on held-out 01-08 (#91); the suite must not reuse them."""
     held = {held_out.generate_case(case, i)[0].split("\n", 2)[2] for i in range(1, len(held_out.PROFILES[case.case_id]) + 1)}
     held_profiles = set(held_out.PROFILES[case.case_id])
-    for i in range(1, 7):
+    for i in range(1, suite.DEFAULT_SEEDS + 1):
         schedule = suite.generate_schedule(case, i)
         body = schedule.text.split("\n", 4)[4]
         assert all(body not in h for h in held)
@@ -80,6 +80,23 @@ def test_summary_counts_ground_truth_by_construction() -> None:
     assert counts["false_positives"] == 1 and counts["errors"] == 1
     assert counts["expected_root_causes"] == 2  # a and c; b's mutant was not detected
     assert counts["by_case"]["b"] == {"mutant_runs": 1, "mutant_failing": 0, "localized": 0}
+
+
+def test_failure_target_is_measured_against_24_total_and_5_per_bug() -> None:
+    def counts(per_case: dict[str, int]) -> dict[str, object]:
+        return {"failing_with_bug": sum(per_case.values()),
+                "by_case": {c: {"mutant_runs": 10, "mutant_failing": n, "localized": n} for c, n in per_case.items()}}
+
+    # The first 6-seed run (#96): 19 failing, MAC at 3.
+    first = suite.target_status(counts({"fifo": 5, "axi": 5, "mac": 3, "alu": 6}), full_suite=True)
+    assert not first["met"] and first["bugs_below_floor"] == ["mac"]
+    # Every bug at the floor but 20 in total: the total still misses.
+    assert not suite.target_status(counts({"a": 5, "b": 5, "c": 5, "d": 5}), full_suite=True)["met"]
+    assert suite.target_status(counts({"a": 5, "b": 9, "c": 5, "d": 5}), full_suite=True)["met"]
+    # A --cases subset is held to the per-bug floor only.
+    subset = suite.target_status(counts({"a": 5}), full_suite=False)
+    assert subset["met"] and subset["min_failing"] is None
+    assert suite.DEFAULT_SEEDS == 10
 
 
 def test_localized_follows_spec_18_1_2() -> None:
