@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shlex
 import shutil
 import subprocess
 import sys
@@ -178,3 +179,41 @@ def test_prepare_applies_an_external_patch_like_a_named_bug(tmp_path: Path) -> N
 def test_runner_refuses_a_missing_patch_with_exit_2(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
     assert picorv32_run.main(["--patch", str(tmp_path / "missing.patch"), "--out", str(tmp_path)]) == 2
     assert json.loads(capsys.readouterr().out)["status"] == "error"
+
+
+def test_runner_exits_2_when_a_patch_does_not_apply(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+    """Exit 1 means "detected" to the picker, so a patch that fails must be 2."""
+    bad = tmp_path / "bad.patch"
+    bad.write_text("diff --git a/rtl/picorv32.v b/rtl/picorv32.v\n--- a/rtl/picorv32.v\n+++ b/rtl/picorv32.v\n"
+                   "@@ -1,1 +1,1 @@\n-this line is not in the core\n+neither is this one\n", encoding="utf-8")
+    assert picorv32_run.main(["--patch", str(bad), "--out", str(tmp_path / "out")]) == 2
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "error" and "cannot prepare the core" in result["message"]
+
+
+def test_runner_exits_2_when_cocotb_is_missing(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """An uncaught ImportError would exit 1, which the picker would read as a detection."""
+    good = tmp_path / "good.patch"
+    shutil.copy2(picorv32_run.HERE / "patches" / "bug_01_branch_bgeu_signed.patch", good)
+    monkeypatch.setitem(sys.modules, "cocotb", None)
+    monkeypatch.setitem(sys.modules, "cocotb.runner", None)
+    assert picorv32_run.main(["--patch", str(good), "--out", str(tmp_path / "out")]) == 2
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "error" and "ModuleNotFoundError" in result["message"] and "cocotb" in result["message"]
+
+
+def test_select_exits_1_when_fewer_sites_are_detected_than_asked(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    seed = tmp_path / "seed"
+    seed.write_bytes(b"a secret seed of enough length")
+    rtl = tmp_path / "top.v"
+    rtl.write_text(DESIGN, encoding="utf-8")
+    never = f"{shlex.quote(sys.executable)} -c \"import sys; sys.exit(0)\" {{patch}}"
+    code = ss.main(["select", "--seed-file", str(seed), "--rtl", str(rtl), "--patch-path", "rtl/top.v",
+                    "--count", "2", "--out", str(tmp_path / "sealed"), "--detect", never])
+    summary = json.loads(capsys.readouterr().out)
+    assert code == 1
+    assert summary["kept"] == 0 and summary["tried"] == len(ss.candidate_sites(DESIGN))

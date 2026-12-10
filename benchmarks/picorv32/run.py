@@ -166,6 +166,18 @@ def write_monitor_contexts(anchors: Path, trace: Path) -> dict[str, object]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Exit 0 pass, 1 a test failed, 2 anything else. Exit 1 must only ever mean
+    a test failed (the #88 picker reads it as "detected"), so an unexpected
+    exception, e.g. cocotb not installed, is reported as an error with exit 2
+    instead of Python's own exit 1 for an uncaught traceback."""
+    try:
+        return _main(argv)
+    except Exception as exc:  # noqa: BLE001 - every unexpected failure is a tool error
+        print(json.dumps({"status": "error", "message": f"{type(exc).__name__}: {exc}"[:500]}))
+        return 2
+
+
+def _main(argv: list[str] | None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     which = ap.add_mutually_exclusive_group()
     which.add_argument("--bug", choices=bugs(), default=None, help="inject one bug (default: the clean core)")
@@ -179,11 +191,6 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"variant": "patch", "status": "error", "message": f"patch file {args.patch} does not exist"}))
         return 2
 
-    from cocotb.runner import get_runner  # imported here so --help works without cocotb
-
-    # The runner passes its own sys.path to the simulator's Python.
-    sys.path.insert(0, str(HERE / "tb"))
-
     variant = (args.bug or "clean") if args.patch is None else \
         "patch-" + hashlib.sha256(args.patch.read_bytes()).hexdigest()[:12]
     work = (args.out / variant).resolve()
@@ -194,6 +201,11 @@ def main(argv: list[str] | None = None) -> int:
         # Exit 2, never an uncaught traceback's exit 1: 1 means "a test failed".
         print(json.dumps({"variant": variant, "status": "error", "message": f"cannot prepare the core: {exc}"[:500]}))
         return 2
+
+    from cocotb.runner import get_runner  # imported here so --help and prepare work without cocotb
+
+    # The runner passes its own sys.path to the simulator's Python.
+    sys.path.insert(0, str(HERE / "tb"))
     runner = get_runner("verilator")
     summary: dict[str, object] = {
         "variant": variant,
