@@ -128,6 +128,9 @@ class AnalysisInputs:
     # these RTL files and top, so a batch elaborates once (gate G2b). It is checked
     # against the RTL before use; None elaborates the RTL, as before.
     design_graph: Path | None = None
+    # False resolves the failure but runs no Track B analysis (a batch whose one
+    # elaboration failed reports that failure for every artifact instead).
+    causal: bool = True
 
 
 def _sha(path: Path) -> str | None:
@@ -436,6 +439,10 @@ def analyze_resolved(
     """
     from src.app.bounded import CausalCancelled, CausalTimeout, analyze_bounded
 
+    if not inputs.causal:
+        return AnchorOutcome(
+            AnalysisStatus.FAIL, evidence, failure, None, notes=notes + ("Causal analysis not run by request.",)
+        )
     assert inputs.trace_scope is not None
     files, root = rtl_sources(inputs.rtl)
     graph = str(inputs.design_graph) if inputs.design_graph is not None else None
