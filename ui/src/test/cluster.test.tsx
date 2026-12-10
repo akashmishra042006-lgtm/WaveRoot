@@ -159,8 +159,20 @@ describe("cluster view", () => {
   it("says when members point outside the representative's lines, and only then", async () => {
     const user = userEvent.setup();
     render(<App />);
-    let view = await openClusters(user);
+    // Both bounds are inclusive: runs at 37 and at 38 are inside the cone's 37-38.
+    const inside = fixture();
+    inside.clusters[0].members[1].top_suspect_line = 38;
+    let view = await openClusters(user, inside);
     await user.click(within(view).getAllByTestId("cause-toggle")[0]!);
+    expect(within(view).queryByTestId("where-other-lines")).not.toBeInTheDocument();
+
+    // A merged near-duplicate has its own signature and lines, so it never counts.
+    const merged = fixture();
+    const skid = merged.clusters[1];
+    const nearDuplicate = skid.members.find((m: Json) => m.signature_id !== skid.signature.signature_id);
+    nearDuplicate.top_suspect_line = 60;
+    view = await openClusters(user, merged);
+    await user.click(within(view).getAllByTestId("cause-toggle")[1]!);
     expect(within(view).queryByTestId("where-other-lines")).not.toBeInTheDocument();
 
     // Same signature after a line shift: the cone spans 37-38, two runs now point at 47.
@@ -168,7 +180,10 @@ describe("cluster view", () => {
     for (const m of doc.clusters[0].members.slice(5)) m.top_suspect_line = 47;
     view = await openClusters(user, doc);
     await user.click(within(view).getAllByTestId("cause-toggle")[0]!);
-    expect(within(view).getByTestId("where-other-lines")).toHaveTextContent("Some runs point at line 47");
+    const note = within(view).getByTestId("where-other-lines");
+    expect(note).toHaveTextContent("These are the representative run's lines. Some runs point at line 47");
+    const results = await axe.run(within(view).getByTestId("cause-detail"), { rules: { "color-contrast": { enabled: false } } });
+    expect(results.violations).toEqual([]);
   });
 
   it("expands a cause to its members, merged ids and candidate assertion", async () => {

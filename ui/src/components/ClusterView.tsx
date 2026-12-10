@@ -106,7 +106,7 @@ function CauseDetail({ cluster, onInspect, live }: { cluster: FailureCluster; on
           <div><dt>Where</dt><dd><code>{cone.rtl_file}:{cone.line_start}{cone.line_end !== cone.line_start ? `-${cone.line_end}` : ""}</code> in <code>{cone.module_name}</code>
             {otherLines.length > 0 && (
               <span className="muted where-note" data-testid="where-other-lines">
-                The representative run&apos;s lines. Some runs point at line{otherLines.length > 1 ? "s" : ""} {otherLines.join(", ")}: line numbers can shift between commits without changing the cause.
+                These are the representative run&apos;s lines. Some runs point at line{otherLines.length > 1 ? "s" : ""} {otherLines.join(", ")}: line numbers can shift between commits without changing the cause.
               </span>
             )}
           </dd></div>
