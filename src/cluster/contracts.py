@@ -259,6 +259,12 @@ class NormalizedCone(ContractModel):
         _require_sorted_unique([p.line for p in self.active_predicates], "active_predicates (by line)")
         return self
 
+    def driver_key(self) -> tuple[str, str, str, str]:
+        """The register this cone's statement drives: file, module, signal and
+        archetype. Two clusters with equal keys are "same register" (§18.3.6):
+        one bug that Track B ranked differently by seed, or two bugs."""
+        return (self.rtl_file, self.module_name, self.signal_stem, self.archetype.value)
+
     def identity(self) -> dict[str, object]:
         """The hashed part of the cone: everything except line numbers."""
         return {
@@ -392,6 +398,7 @@ class FailureCluster(ContractModel):
     representative_report_path: RelPath | None = None
     members: tuple[ClusterMember, ...]
     merged_signature_ids: tuple[SignatureId, ...] = ()
+    same_register_as: tuple[SignatureId, ...] = ()
     suggested_sva: CandidateAssertion | None = None
 
     @model_validator(mode="after")
@@ -404,6 +411,9 @@ class FailureCluster(ContractModel):
         _require_sorted_unique(list(self.affected_modules), "affected_modules")
         _require_sorted_unique([m.key() for m in self.members], "members (by test_name, artifact_path)")
         _require_sorted_unique(list(self.merged_signature_ids), "merged_signature_ids")
+        _require_sorted_unique(list(self.same_register_as), "same_register_as")
+        if self.same_register_as and sig.kind is not SignatureKind.ROOT_CAUSE:
+            raise ValueError("only root_cause clusters drive a register")
         for member in self.members:
             if kind_for_status(member.status) is not sig.kind:
                 raise ValueError(f"a {member.status.value} member cannot join a {sig.kind.value} cluster")
@@ -528,4 +538,14 @@ class ClusterReport(ContractModel):
                 raise ValueError("a new cluster is first seen at this report's commit")
         if owned & {r.signature_id for r in self.resolved}:
             raise ValueError("a resolved signature cannot also be a current cluster")
+        drivers = {
+            c.signature.signature_id: c.signature.normalized_cone.driver_key()
+            for c in self.clusters
+            if c.signature.normalized_cone is not None
+        }
+        for cluster in self.clusters:
+            own = cluster.signature.signature_id
+            expected = sorted(o for o, key in drivers.items() if o != own and key == drivers.get(own))
+            if list(cluster.same_register_as) != expected:
+                raise ValueError("same_register_as must list exactly the other clusters that drive the same register")
         return self
