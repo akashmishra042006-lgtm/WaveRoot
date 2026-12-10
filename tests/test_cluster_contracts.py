@@ -332,6 +332,18 @@ def test_merged_members_may_name_another_file() -> None:
     assert ClusterReport.model_validate(data).clusters[1].merged_signature_ids
 
 
+def test_same_register_links_are_recomputed_from_the_cones() -> None:
+    """§18.3.6: the fixture's clusters drive different registers, so none may
+    claim a link; a fallback bucket never drives one."""
+    assert all(c.same_register_as == () for c in ClusterReport.model_validate_json(FIXTURE.read_text()).clusters)
+    data = raw()
+    data["clusters"][0]["same_register_as"] = [data["clusters"][1]["signature"]["signature_id"]]
+    rejects(data, "same_register_as must list exactly")
+    data = raw()
+    data["clusters"][2]["same_register_as"] = [data["clusters"][0]["signature"]["signature_id"]]
+    rejects(data, "only root_cause clusters drive a register")
+
+
 def test_members_are_sorted() -> None:
     data = raw()
     data["clusters"][0]["members"].reverse()

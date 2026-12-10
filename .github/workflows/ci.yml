@@ -61,7 +61,8 @@ jobs:
       - name: Install locked dependencies
         run: uv sync --locked
       - name: Integration tests (real simulator runs)
-        run: uv run pytest -m integration -q --durations=10
+        # The Phase 3 end-to-end gate runs in its own workflow (p3-gate.yml).
+        run: uv run pytest -m integration -q --durations=10 --ignore=tests/test_p3_e2e.py
       - uses: actions/setup-node@v4
         if: hashFiles('ui/scripts/live_check.py') != ''
         with:

@@ -72,6 +72,22 @@ describe("cluster report validation", () => {
     rejects(doc, /localized member cannot join a timeout cluster|representative_member must be one of the members/);
   });
 
+  it("refuses a member with the cluster's signature in another file", () => {
+    const doc = fixture();
+    const first = doc.clusters[0].members[0];
+    first.top_suspect_file = "rtl/other.sv";
+    doc.clusters[0].representative_member = first;
+    rejects(doc, /top suspect in the cone's file/);
+  });
+
+  it("accepts one signature at different lines (lines are not hashed)", () => {
+    const doc = fixture();
+    // The fixture's cone spans lines 37-38; line 47 is outside it, as after an
+    // edit above the bug that keeps the signature.
+    for (const m of doc.clusters[0].members.slice(1)) m.top_suspect_line += 10;
+    expect(parseClusterReport(doc).clusters[0]?.blast_radius).toBe(7);
+  });
+
   it("refuses merged ids that do not match the members", () => {
     const doc = fixture();
     doc.clusters[1].merged_signature_ids = [];
@@ -88,6 +104,16 @@ describe("cluster report validation", () => {
     const extra = fixture();
     extra.clusters[0].confidence = 0.9;
     rejects(extra, /unknown field "confidence"/);
+  });
+
+  it("recomputes same-register links from the cones (spec §18.3.6)", () => {
+    expect(parseClusterReport(fixture()).clusters.every((c) => c.same_register_as.length === 0)).toBe(true);
+    const stale = fixture();
+    stale.clusters[0].same_register_as = [stale.clusters[1].signature.signature_id];
+    rejects(stale, /same_register_as must list exactly the other clusters that drive the same register/);
+    const bucket = fixture();
+    bucket.clusters[2].same_register_as = [bucket.clusters[0].signature.signature_id];
+    rejects(bucket, /only root_cause clusters drive a register/);
   });
 
   it("refuses a resolved entry that is also a current cluster", () => {
@@ -138,6 +164,36 @@ describe("cluster view", () => {
     expect(within(buckets).getAllByTestId("member")[0]).toHaveTextContent("backward slice exceeded the 120 s per-trace limit");
     expect(within(view).getByTestId("resolved-item")).toHaveTextContent("MAC wide sum overflow (mac.sv:21)");
     expect(within(view).getByTestId("resolved-item")).toHaveTextContent("4 runs last time");
+  });
+
+  it("says when members point outside the representative's lines, and only then", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    // Both bounds are inclusive: runs at 37 and at 38 are inside the cone's 37-38.
+    const inside = fixture();
+    inside.clusters[0].members[1].top_suspect_line = 38;
+    let view = await openClusters(user, inside);
+    await user.click(within(view).getAllByTestId("cause-toggle")[0]!);
+    expect(within(view).queryByTestId("where-other-lines")).not.toBeInTheDocument();
+
+    // A merged near-duplicate has its own signature and lines, so it never counts.
+    const merged = fixture();
+    const skid = merged.clusters[1];
+    const nearDuplicate = skid.members.find((m: Json) => m.signature_id !== skid.signature.signature_id);
+    nearDuplicate.top_suspect_line = 60;
+    view = await openClusters(user, merged);
+    await user.click(within(view).getAllByTestId("cause-toggle")[1]!);
+    expect(within(view).queryByTestId("where-other-lines")).not.toBeInTheDocument();
+
+    // Same signature after a line shift: the cone spans 37-38, two runs now point at 47.
+    const doc = fixture();
+    for (const m of doc.clusters[0].members.slice(5)) m.top_suspect_line = 47;
+    view = await openClusters(user, doc);
+    await user.click(within(view).getAllByTestId("cause-toggle")[0]!);
+    const note = within(view).getByTestId("where-other-lines");
+    expect(note).toHaveTextContent("These are the representative run's lines. Some runs point at line 47");
+    const results = await axe.run(within(view).getByTestId("cause-detail"), { rules: { "color-contrast": { enabled: false } } });
+    expect(results.violations).toEqual([]);
   });
 
   it("expands a cause to its members, merged ids and candidate assertion", async () => {
@@ -195,6 +251,14 @@ describe("cluster view", () => {
     await user.upload(screen.getByTestId("inspect-input"), new File([JSON.stringify(record)], "report.json"));
     expect(await screen.findByTestId("failure-strip")).toBeInTheDocument();
     expect(screen.getByTestId("breadcrumb")).toHaveTextContent("Representative run of FIFO write pointer drops its wrap bit");
+    // The drill-down reaches the dependency graph and the waveform (Phase 3 gate G6).
+    expect(screen.getByTestId("flow-graph")).toBeInTheDocument();
+    expect(screen.queryByTestId("graph-empty")).not.toBeInTheDocument();
+    expect(screen.getAllByTestId(/^node-/).length).toBeGreaterThan(0);
+    expect(screen.getByTestId("wave-tracks")).toBeInTheDocument();
+    expect(screen.queryByTestId("waveform-none")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("signal-missing")).not.toBeInTheDocument();
+    expect(screen.getByTestId("failure-marker-time")).toHaveTextContent("55,000 ps"); // the real record's failure time
     await user.click(screen.getByTestId("back-to-clusters"));
     view = await screen.findByTestId("cluster-view");
     expect(within(view).getAllByTestId("cause")).toHaveLength(2);

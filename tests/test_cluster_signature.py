@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from src.cluster.canonicalize import (
     DEFAULT_TESTBENCH_ROOTS,
@@ -776,3 +777,29 @@ def test_warm_indexes_sign_identically_in_worker_processes(method: str) -> None:
     with ProcessPoolExecutor(max_workers=2, mp_context=mp.get_context(method)) as pool:
         pooled = list(pool.map(_sign_in_worker, jobs))
     assert pooled == serial
+
+
+def test_a_same_register_split_is_linked_both_ways_in_the_report() -> None:
+    """§18.3.6 on real data: the FIFO bug's two clusters (lines 38 and 40 of
+    `wptr`) each list the other; the other bugs list none; and a report that
+    drops the link is rejected."""
+    signed = [sign(n) for n in all_real()]
+    clusters = group(signed)
+    fifo = [c for c in clusters if c.signature.normalized_cone and c.signature.normalized_cone.signal_stem == "wptr"]
+    assert len(fifo) == 2
+    a, b = fifo
+    assert (a.same_register_as, b.same_register_as) == ((b.signature.signature_id,), (a.signature.signature_id,))
+    assert all(c.same_register_as == () for c in clusters if c not in fifo)
+    counts = {s: sum(m.status is s for c in clusters for m in c.members) for s in MemberStatus}
+    data = dict(
+        schema_version=1, provenance={"kind": "analysis", "note": "test"}, run_id="r1", commit_sha=None,
+        created_at_utc="2026-12-10T00:00:00Z", scanned_artifacts=len(signed), total_artifacts=len(signed),
+        localized_count=counts[MemberStatus.LOCALIZED], unlocalized_count=counts[MemberStatus.UNLOCALIZED],
+        compile_error_count=counts[MemberStatus.COMPILE_ERROR], timeout_count=counts[MemberStatus.TIMEOUT],
+        clusters=[c.model_dump(mode="json") for c in clusters],
+    )
+    ClusterReport.model_validate(data)
+    for cluster in data["clusters"]:  # type: ignore[union-attr]
+        cluster["same_register_as"] = []  # type: ignore[index]
+    with pytest.raises(ValidationError, match="same_register_as must list exactly"):
+        ClusterReport.model_validate(data)
