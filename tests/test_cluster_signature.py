@@ -114,7 +114,7 @@ def test_stem_is_relative_to_the_declared_trace_scope() -> None:
     instance named ``tb`` keeps its level; a testbench top named ``top`` loses it."""
     assert relative_to_scope("top.u_core.tb.q", "top.u_core") == "tb.q"
     assert relative_to_scope("TOP.tb.dut.full", "TOP.tb.dut") == "full"
-    for outside in ("tb.other.q", "tb.dutx.q", "tb.dut"):
+    for outside in ("tb.other.q", "tb.dutx.q", "tb.dut", "tb.dut."):
         with pytest.raises(CanonicalizationError) as err:
             relative_to_scope(outside, "tb.dut")
         assert err.value.code == "SIGNAL_OUTSIDE_SCOPE"
@@ -614,6 +614,7 @@ def test_a_warm_source_index_pickles_for_worker_processes() -> None:
     b = sign_report(report, test_name="t", artifact_path="a", anchor_source=None, report_path="a/r.json",
                     sources=clone, trace_scope=V1_SCOPE)
     assert b == a
+    assert clone._parsed  # the clone arrives warm: nothing is reparsed in the worker
     assert pickle.loads(pickle.dumps(a)) == a
 
 
@@ -648,6 +649,24 @@ def test_end_else_if_lines_are_conditions(tmp_path: Path) -> None:
     sha = hashlib.sha256(src).hexdigest()
     assert index.facts("m.sv", sha, 5, 5).is_condition
     assert not index.facts("m.sv", sha, 6, 6).is_condition
+    assert index.facts("m.sv", sha, 7, 7).is_condition  # `end : blk else if`
+
+
+def test_identical_statements_get_their_occurrence_index(tmp_path: Path) -> None:
+    """Two identical statements in one module are told apart by occurrence,
+    end to end through SourceIndex (not only the contract helper)."""
+    src = (
+        "module m(input clk, output reg q, output reg r);\n"
+        "always @(posedge clk) q <= 0;\n"
+        "always @(posedge clk) q <= 0;\n"
+        "endmodule\n"
+    ).encode()
+    (tmp_path / "m.sv").write_bytes(src)
+    index = SourceIndex(tmp_path)
+    sha = hashlib.sha256(src).hexdigest()
+    facts_by_line = [index.facts("m.sv", sha, line, line) for line in (2, 3)]
+    assert [f.statement_text for f in facts_by_line] == ["always @(posedge clk) q <= 0;"] * 2
+    assert [f.statement_occurrence for f in facts_by_line] == [0, 1]
 
 
 def test_non_utf8_bytes_do_not_shift_predicates(tmp_path: Path) -> None:
@@ -678,6 +697,11 @@ def test_non_utf8_bytes_do_not_shift_predicates(tmp_path: Path) -> None:
         ("rd_cnt_q", "rd_cnt_q <= 0;", FailureArchetype.COUNTER_OR_PTR_WRAP),
         ("s_ready", "s_ready <= 0;", FailureArchetype.HANDSHAKE_DROP),
         ("full_q", "full_q <= 1'b0;", FailureArchetype.HANDSHAKE_DROP),
+        ("request_q", "request_q <= 0;", FailureArchetype.UNKNOWN),  # trailing boundary
+        ("headroom", "headroom <= 0;", FailureArchetype.UNKNOWN),
+        ("wptr0", "wptr0 <= 0;", FailureArchetype.COUNTER_OR_PTR_WRAP),  # digit suffix
+        ("WPTR", "WPTR <= 0;", FailureArchetype.COUNTER_OR_PTR_WRAP),  # case-insensitive
+        ("S_READY", "S_READY <= 0;", FailureArchetype.HANDSHAKE_DROP),
     ],
 )
 def test_archetype_names_match_whole_segments(leaf: str, text: str, expected: FailureArchetype) -> None:
