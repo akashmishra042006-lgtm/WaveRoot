@@ -1013,6 +1013,16 @@ signature); it is not analysis output.
    - It is a display link, never a merge. The clusters may be one bug that
      Track B ranked differently by seed (the FIFO bug splits between lines 38
      and 40 of `wptr`), or two bugs in one register.
+   - The link applies only within this `ClusterReport`. It does not link to
+     earlier runs or change drift classification. A signature that appears
+     only in history is not included; cross-run same-register context is
+     separate history-store work (P2-T10).
+   - Compatibility: the field defaults to an empty tuple in cluster schema 1,
+     but report validation still requires every same-register link. A saved
+     report written before this field was introduced may fail validation if
+     it contains a same-register split and omits those links. Reports with
+     no such split can still omit the field, subject to the other validation
+     rules; no schema-version bump is implied by this clarification.
    - Displays show it ("same register as …"). That is what makes a
      same-register split visible to users, which the Phase 3 gate relies on
      (`docs/phase3_gate.md`, D1 and G6).
