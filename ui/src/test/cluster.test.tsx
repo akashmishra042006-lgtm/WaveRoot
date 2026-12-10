@@ -156,6 +156,21 @@ describe("cluster view", () => {
     expect(within(view).getByTestId("resolved-item")).toHaveTextContent("4 runs last time");
   });
 
+  it("says when members point outside the representative's lines, and only then", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    let view = await openClusters(user);
+    await user.click(within(view).getAllByTestId("cause-toggle")[0]!);
+    expect(within(view).queryByTestId("where-other-lines")).not.toBeInTheDocument();
+
+    // Same signature after a line shift: the cone spans 37-38, two runs now point at 47.
+    const doc = fixture();
+    for (const m of doc.clusters[0].members.slice(5)) m.top_suspect_line = 47;
+    view = await openClusters(user, doc);
+    await user.click(within(view).getAllByTestId("cause-toggle")[0]!);
+    expect(within(view).getByTestId("where-other-lines")).toHaveTextContent("Some runs point at line 47");
+  });
+
   it("expands a cause to its members, merged ids and candidate assertion", async () => {
     const user = userEvent.setup();
     render(<App />);

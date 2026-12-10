@@ -90,12 +90,26 @@ function Members({ cluster }: { cluster: FailureCluster }) {
 function CauseDetail({ cluster, onInspect, live }: { cluster: FailureCluster; onInspect: (c: FailureCluster) => void; live: boolean }) {
   const cone = cluster.signature.normalized_cone;
   const sva = cluster.suggested_sva;
+  // Line numbers are not part of a signature (spec §18.2.3): after a line shift,
+  // members of this signature can point outside the representative's span.
+  const otherLines = cone
+    ? [...new Set(cluster.members
+        .filter((m) => m.signature_id === cluster.signature.signature_id && m.top_suspect_line !== null &&
+          (m.top_suspect_line < cone.line_start || m.top_suspect_line > cone.line_end))
+        .map((m) => m.top_suspect_line as number))].sort((a, b) => a - b)
+    : [];
   return (
     <div className="cause-detail" data-testid="cause-detail">
       {cone && (
         <dl className="cause-fields">
           <div><dt>Statement</dt><dd><code data-testid="cone-statement">{cone.statement_text}</code></dd></div>
-          <div><dt>Where</dt><dd><code>{cone.rtl_file}:{cone.line_start}{cone.line_end !== cone.line_start ? `-${cone.line_end}` : ""}</code> in <code>{cone.module_name}</code></dd></div>
+          <div><dt>Where</dt><dd><code>{cone.rtl_file}:{cone.line_start}{cone.line_end !== cone.line_start ? `-${cone.line_end}` : ""}</code> in <code>{cone.module_name}</code>
+            {otherLines.length > 0 && (
+              <span className="muted where-note" data-testid="where-other-lines">
+                The representative run&apos;s lines. Some runs point at line{otherLines.length > 1 ? "s" : ""} {otherLines.join(", ")}: line numbers can shift between commits without changing the cause.
+              </span>
+            )}
+          </dd></div>
           <div><dt>Drives</dt><dd><code>{cone.signal_stem}</code></dd></div>
           {cone.active_predicates.length > 0 && (
             <div><dt>Under</dt><dd>{cone.active_predicates.map((p) => <code key={p.line} className="pred">{p.text}</code>)}</dd></div>
