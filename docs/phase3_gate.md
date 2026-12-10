@@ -152,14 +152,17 @@ two parallel CLI runs here.
 - Any unlocalized run is recorded here once, as found, with its fallback key
   (`fail:truncated`, `fail:<code>`). It is a Track B finding, not a
   clustering failure, and nothing is retuned on the suite to remove it.
-- The end-to-end test fails on it only when the loss is systemic: more than 1
-  per bug, or more than 2 across the suite (cap ruling, below).
+- The end-to-end test fails on it only when the loss is systemic, above T2's
+  caps, which scale with the suite (cap ruling, below).
 
 ## End-to-end run (playbook §5 Step 3, `tests/test_p3_e2e.py`)
 
-**E1. The clustering criterion.** The test generates the default suite (6
-seeds × 4 cases, mutant and correct: 48 runs) and runs the real CLI with 4
-workers and a fresh history database. Then it grades with
+**E1. The clustering criterion.** The test generates the default suite (10
+seeds × 4 cases, mutant and correct, since #112). If the suite misses its
+recorded failure target (`target.met` in `expected_clusters.json`: at least
+24 failing runs, at least 5 per bug), the test stops **before clustering**,
+so the reserved first run stays unused. Otherwise it runs the real CLI with
+4 workers and a fresh history database. Then it grades with
 `benchmarks/regression_suite/grade.py` and checks the criterion in
 `tests/p3_gate_rules.py`.
 
@@ -181,8 +184,10 @@ marks localized, and `U` is the rest.
   drive the same register (`related_by_driver`). A split across two
   registers fails.
 - **C5.** The largest of those clusters holds at least half of `L`.
-- **T2.** Track B's unlocalized runs, `U`, may number at most 1 per bug and 2
-  across the suite. Below that they are recorded under G7.
+- **T2.** Track B's unlocalized runs, `U`, may number at most
+  `max(1, n_bug // 5)` per bug (`n_bug` is the bug's failing runs) and
+  `max(2, failing // 10)` across the suite. Below that they are recorded
+  under G7.
 
 The test prints `grade.py`'s full JSON (ARI, splits) as found. With
 `WAVEROOT_P3_E2E_OUT=DIR` it also saves `cluster_report.json`, `grade.json`
@@ -229,11 +234,15 @@ round, before the ruling.
     capped at 0: C1.
   - Track B's own unlocalized runs are expected to be 0, as on the
     development set. They are recorded as a Track B finding (G7) and fail
-    the test only when systemic, more than 1 per bug or 2 across the suite
-    (T2).
+    the test only when systemic (T2).
   - Why not a cap of 0 on Track B's runs: 0 of 41 only bounds Track B's rate
     below about 7%. At a true 2% rate, a cap of 0 would fail the 24 suite
     runs 38% of the time; a cap of 1 per bug, about 2%.
+  - **Scaled on December 10, before the first run.** #112 raised the suite to
+    10 seeds (about 32 failing runs). The fixed caps of 1 and 2 would then
+    fail a healthy suite about 4.8% of the time. The caps now scale as in
+    T2, which gives about 2.6%, while a systemic 15% loss still fails 78% of
+    the time. Dev 3 approves this with the rest of the criterion (D2).
   - That kind of failure can't be fixed legitimately either: retuning or
     re-seeding on the suite is forbidden.
 - **D2. Who runs Step 3.** CLAUDE.md gives final end-to-end integration to

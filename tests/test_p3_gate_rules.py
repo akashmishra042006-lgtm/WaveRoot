@@ -15,7 +15,7 @@ from src.cluster.contracts import ClusterReport, MemberStatus
 from src.cluster.grouper import group
 from src.cluster.signature import SignedArtifact, sign_report
 from src.contracts import CausalReport
-from tests.p3_gate_rules import check
+from tests.p3_gate_rules import check, max_unlocalized_per_bug, max_unlocalized_total
 
 REPO = Path(__file__).resolve().parents[1]
 REAL = REPO / "tests/fixtures/cluster/real"
@@ -106,9 +106,29 @@ def test_systemic_track_b_loss_fails(runs: int, expected: list[str]) -> None:
     assert codes(check(report_of(a), truth_of(a, unlocalized=lost))) == expected
 
 
-def test_more_than_two_unlocalized_runs_across_the_suite_fail() -> None:
-    lost = {fifo(1)[0], *sorted(p.stem for p in REAL.glob("case_02_axi_skid__*.json"))[:1],
-            *sorted(p.stem for p in REAL.glob("case_03_mac_overflow__*.json"))[:1]}
+def runs_of(case: str, n: int) -> list[str]:
+    return sorted(p.stem for p in REAL.glob(f"{case}__*.json"))[:n]
+
+
+def test_the_caps_scale_with_the_suite() -> None:
+    """T2 (ruled Dec 10 after #112): one per five failing runs per bug, one
+    per ten across the suite, never below 1 and 2."""
+    assert [max_unlocalized_per_bug(n) for n in (3, 5, 9, 10, 12)] == [1, 1, 1, 2, 2]
+    assert [max_unlocalized_total(n) for n in (19, 29, 32, 41)] == [2, 2, 3, 4]
+
+
+@pytest.mark.parametrize(("runs", "expected"), [(2, []), (3, ["T2"])])
+def test_a_bigger_bug_tolerates_more(runs: int, expected: list[str]) -> None:
+    """The AXI bug has 12 failing runs, so its cap is 2."""
+    lost = set(runs_of("case_02_axi_skid", runs))
+    a = signed(truncate=lost)
+    assert codes(check(report_of(a), truth_of(a, unlocalized=lost))) == expected
+
+
+def test_a_suite_wide_loss_above_the_cap_fails() -> None:
+    """41 failing runs: suite cap 4. Five lost, none over its bug's cap."""
+    lost = {*runs_of("case_01_fifo_wrap", 1), *runs_of("case_02_axi_skid", 2),
+            *runs_of("case_03_mac_overflow", 1), *runs_of("case_04_alu_xprop", 1)}
     a = signed(truncate=lost)
     assert codes(check(report_of(a), truth_of(a, unlocalized=lost))) == ["T2"]
 

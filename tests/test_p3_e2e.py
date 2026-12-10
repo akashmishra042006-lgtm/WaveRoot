@@ -62,8 +62,10 @@ pytestmark = [
 
 @pytest.fixture(scope="module")
 def suite(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """The default suite (6 seeds x 4 cases, mutant and correct: 48 runs),
-    generated through the real simulators."""
+    """The default suite (10 seeds x 4 cases, mutant and correct, #112),
+    generated through the real simulators. Generating is not the reserved
+    first clustering run, so a suite that misses its recorded size target
+    stops here, before anything is clustered or graded."""
     for tool in ("verilator", "iverilog"):
         if shutil.which(tool) is None:
             pytest.fail(f"{tool} is required (hard gate, not a skip)")
@@ -74,6 +76,10 @@ def suite(tmp_path_factory: pytest.TempPathFactory) -> Path:
         cwd=REPO, capture_output=True, text=True, timeout=3600, check=False,
     )
     assert proc.returncode == 0, proc.stderr[-3000:]
+    target = json.loads((out / "expected_clusters.json").read_text()).get("target")
+    if not (isinstance(target, dict) and target.get("met") is True):
+        pytest.fail(f"the suite misses its failure target, so it was NOT clustered (the reserved run is "
+                    f"unused); raise --seeds in a new namespace before grading: {target}")
     return out
 
 

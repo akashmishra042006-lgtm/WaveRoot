@@ -24,8 +24,11 @@ For each bug, ``L`` is its failing runs that the truth file marks ``localized``
   - T1. the expectation is ``|U| == 0`` per bug, as on the development set
     (41/41 localized). Any ``U`` is recorded as a Track B finding, with its
     fallback keys;
-  - T2. a hard failure only when the loss is systemic: more than 1 per bug,
-    or more than 2 across the suite.
+  - T2. a hard failure only when the loss is systemic. The caps scale with
+    the suite (ruled Dec 10, after #112 raised it to 10 seeds), so a healthy
+    Track B with a ~2% loss rate fails the gate only ~2.6% of the time:
+    at most ``max(1, n_bug // 5)`` per bug, where ``n_bug`` is the bug's
+    failing runs, and at most ``max(2, failing // 10)`` across the suite.
 
 Coverage, false merges and false positives are checked by ``grade.py``.
 """
@@ -39,8 +42,18 @@ from dataclasses import dataclass, field
 from src.cluster.contracts import ClusterReport, SignatureKind
 from src.cluster.grouper import related_by_driver
 
-MAX_UNLOCALIZED_PER_BUG = 1
-MAX_UNLOCALIZED_TOTAL = 2
+MIN_UNLOCALIZED_PER_BUG = 1
+MIN_UNLOCALIZED_TOTAL = 2
+
+
+def max_unlocalized_per_bug(failing_runs: int) -> int:
+    """T2's per-bug cap: one unlocalized run per five failing runs, at least 1."""
+    return max(MIN_UNLOCALIZED_PER_BUG, failing_runs // 5)
+
+
+def max_unlocalized_total(failing_runs: int) -> int:
+    """T2's suite-wide cap: one per ten failing runs, at least 2."""
+    return max(MIN_UNLOCALIZED_TOTAL, failing_runs // 10)
 
 
 @dataclass
@@ -92,10 +105,12 @@ def check(report: ClusterReport, truth: Mapping[str, object]) -> GateResult:
             result.violations.append(f"C5 {bug}: largest cluster holds {max(sizes.values())} of {len(runs_l)}")
         if runs_u:
             result.track_b_findings[bug] = sorted(str(where[p][2]) if p in where else "missing" for p in runs_u)
-        if len(runs_u) > MAX_UNLOCALIZED_PER_BUG:
-            result.violations.append(f"T2 {bug}: {len(runs_u)} unlocalized runs (Track B), more than "
-                                     f"{MAX_UNLOCALIZED_PER_BUG}")
+        cap = max_unlocalized_per_bug(len(runs_l) + len(runs_u))
+        if len(runs_u) > cap:
+            result.violations.append(f"T2 {bug}: {len(runs_u)} unlocalized runs (Track B), more than {cap}")
     total = sum(len(v) for v in unlocalized.values())
-    if total > MAX_UNLOCALIZED_TOTAL:
-        result.violations.append(f"T2 suite: {total} unlocalized runs (Track B), more than {MAX_UNLOCALIZED_TOTAL}")
+    failing = total + sum(len(v) for v in localized.values())
+    if total > max_unlocalized_total(failing):
+        result.violations.append(f"T2 suite: {total} unlocalized runs (Track B), more than "
+                                 f"{max_unlocalized_total(failing)}")
     return result
