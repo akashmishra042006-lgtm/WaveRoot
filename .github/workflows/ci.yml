@@ -61,7 +61,7 @@ jobs:
       - name: Install locked dependencies
         run: uv sync --locked
       - name: Integration tests (real simulator runs)
-        # The Phase 3 end-to-end gate runs in its own job (e2e below).
+        # The Phase 3 end-to-end gate runs in its own workflow (p3-gate.yml).
         run: uv run pytest -m integration -q --durations=10 --ignore=tests/test_p3_e2e.py
       - uses: actions/setup-node@v4
         if: hashFiles('ui/scripts/live_check.py') != ''
@@ -77,51 +77,6 @@ jobs:
           uv run --with "playwright==${PLAYWRIGHT_VERSION}" python ui/scripts/live_check.py
         env:
           PLAYWRIGHT_VERSION: "1.65.2"
-
-  e2e:
-    # The Phase 3 end-to-end gate (tests/test_p3_e2e.py, docs/phase3_gate.md).
-    # It generates the 10-seed regression suite (about 8 minutes of
-    # simulation) and clusters it, so it has its own job and timeout instead
-    # of sharing the simulators job's 30 minutes. Its raw outputs are always
-    # uploaded: the first graded run is committed verbatim (D2), and pytest
-    # discards printed numbers on a pass.
-    name: E2E · Phase 3 gate
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      - name: Detect the gate test
-        id: detect
-        run: |
-          if [ -f tests/test_p3_e2e.py ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; echo "No tests/test_p3_e2e.py yet; E2E gate skipped."; fi
-      - uses: astral-sh/setup-uv@v6
-        if: steps.detect.outputs.present == 'true'
-      - name: Install simulators and FST tools
-        if: steps.detect.outputs.present == 'true'
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq verilator iverilog gtkwave
-      - name: Record tool versions
-        if: steps.detect.outputs.present == 'true'
-        run: |
-          verilator --version
-          iverilog -V 2>&1 | head -1
-      - name: Install locked dependencies
-        if: steps.detect.outputs.present == 'true'
-        run: uv sync --locked
-      - name: Phase 3 end-to-end gate
-        if: steps.detect.outputs.present == 'true'
-        run: uv run pytest tests/test_p3_e2e.py -m integration -v -rs --durations=10
-        env:
-          WAVEROOT_P3_E2E_OUT: ${{ runner.temp }}/p3-e2e
-      - name: Upload the gate's raw outputs
-        if: always() && steps.detect.outputs.present == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: p3-e2e-outputs
-          path: ${{ runner.temp }}/p3-e2e/
-          if-no-files-found: ignore
-          retention-days: 90
 
   ui:
     name: UI · tests, build, layout check
