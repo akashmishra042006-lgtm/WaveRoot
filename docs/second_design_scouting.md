@@ -80,9 +80,11 @@ treats as an error.
 - **A deep datapath, traced completely.** The adder unpacks both operands,
   aligns exponents, adds or subtracts the mantissas, normalizes, and rounds
   with guard, round and sticky bits, including denormals. Track B traces every
-  driver: 0 of 25 are unsupported. A localization miss on it is a ranking
-  result, not a front-end gap or a truncated slice. That separates the ranking
-  question from the slice-size question PicoRV32 raises.
+  driver: 0 of 25 are unsupported, so there is no front-end gap. A truncated
+  slice is still possible on long exponent alignments (see "Operand
+  distribution" below), so truncated reports are counted separately and never
+  as ranking misses. With that, a localization miss is a ranking result, which
+  separates the ranking question from the slice-size question PicoRV32 raises.
 - **An exact reference model.** The library claims IEEE 754 with denormals and
   round-to-nearest, ties to even (its README). Python's `float` is IEEE 754
   binary64 with that rounding, so the testbench can compare every result bit
@@ -101,15 +103,23 @@ treats as an error.
   the ranking generalizes beyond a CPU, not whether it scales. PicoRV32 stays
   the scale test.
 - **One process.** The unit is a single `always @(posedge clk)` state machine,
-  so every register is driven from one process. The FIFO benchmark case has
-  the same shape, and Track B ranks statements, not processes, so this should
-  be fine. Dev 2 should confirm.
+  so every register is driven from one process. Dev 2 confirmed this is fine
+  (#114 review):
+  - Track B ranks assignments, not processes;
+  - the overlapping nonblocking writes (`b_m`, `pack`'s `z`) resolve bit by
+    bit, last write wins;
+  - there are no blocking assignments;
+  - the synchronous reset overrides the `case`.
+
+  One expected effect is that `state <= …` transitions sit in every cone and
+  compete for rank 1. Item 1 measures that; it isn't a reason to switch.
 - **NaN encoding.** The unit's NaN bit pattern may differ from Python's.
   Proposal: the testbench compares NaN results as "is NaN", and every other
   result bit for bit. This would be documented in the grader, not silently
   relaxed.
-- **Fallbacks:** if Dev 2 sees a Track B reason against the adder, use the
-  double multiplier (58 sites) or divider (68 sites). They have the same
+- **Fallbacks:** Dev 2 found no Track B reason against the adder. If the
+  operand-distribution condition can't be met, use the double multiplier
+  (58 sites), and the divider (68 sites) last. They have the same
   style, licence and reference model. The fallback is chosen before any
   analysis runs, never after seeing results.
 - **Runner-up:** `i2c_master` (897 lines, 0 unsupported). It's control-heavy
@@ -117,16 +127,50 @@ treats as an error.
   checks must be on data read back, not bus timing, because protocol-history
   checks are out (§17.3).
 
-## Next steps (after Dev 2's review)
+## Operand distribution (Dev 2's condition)
+
+`align` shifts the smaller operand one bit per cycle until the exponents match
+(`double_adder.v` lines 159-172). It has no early exit once the mantissa has
+been shifted out, so `align` takes |exp_a − exp_b| cycles, up to about 2,046.
+- **Uniform random 64-bit operands** give a mean exponent gap of about 682
+  cycles (2048/3). A bug upstream of `align` (unpack, special cases, the
+  exponent compare) then sits hundreds of cycles before the output.
+- **Each `align` cycle adds about 3-4 slice nodes**, by Dev 2's estimate.
+  Track B's default budget is `max_nodes = 5000` with no cycle limit, so gaps
+  beyond roughly 1,200-1,600 cycles can hit the budget and mark the report
+  `truncated`.
+
+So the testbench fixes its operand distribution before any selection:
+- **Seeded random operands** draw the exponent gap from 0-64 for most
+  operations. That covers every shift that changes the mantissa, guard, round
+  or sticky bits: `a_m`/`b_m` are 56 bits (`reg [55:0]`, line 53), so after
+  56 shifts only the sticky bit remains. The exact mix is written in the
+  testbench and its README before the #88 selection runs, and never changed
+  after seeing results.
+- **Extreme gaps** (up to the maximum, and infinities, NaNs and denormals
+  against normal numbers) are **directed tests only**, few and named.
+- **The item 1 grade reports truncated reports separately**: their count and
+  which bugs they belong to. A budget stop is never counted as a ranking miss,
+  matching Part 1's rule that a truncated report isn't a root cause.
+
+If this condition turns out to be unworkable, Dev 2 prefers the multiplier
+over the divider. The multiplier's latency is fixed apart from normalizing
+denormals (at most 52 cycles). The divider always runs a 108-iteration, about
+216-cycle loop.
+
+## Next steps
 
 1. Vendor `double_adder.v` unchanged under `benchmarks/fpu_adder/rtl/`, with
    an `UPSTREAM.md` holding its source, commit, SHA-256 and licence, as
    PicoRV32 does. Its hash is pinned by a test.
 2. A cocotb testbench and runner, modeled on `benchmarks/picorv32/run.py`:
-   - directed and seeded random operands: denormals, infinities, NaNs, ties,
-     cancellation, and exponent extremes;
+   - seeded random operands with exponent gaps mostly in 0-64, and directed
+     tests for denormals, infinities, NaNs, ties, cancellation and extreme
+     exponent gaps (see "Operand distribution");
    - the Python `float` reference model;
-   - the same exit codes as `run.py`, and `--patch` for #88.
+   - the same exit codes as `run.py`, and `--patch` for #88;
+   - `reset_path`/`reset_active` passed to Track B for the synchronous `rst`,
+     as PicoRV32's runner does.
 3. The #88 picker then runs on `double_adder.v` with a fresh sealed seed.
    Dev 3 runs the selection, never with `--waveroot`.
 
