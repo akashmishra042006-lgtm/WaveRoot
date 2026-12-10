@@ -219,6 +219,8 @@ project opts in.
 - It's documented well enough for the pilot partner to adopt in under an hour.
 - A test pull request with a suite mutant gets a comment naming the cause.
   That is a **demo, not evidence**: the suite's bugs are our own.
+- A test shows the Action makes no network call other than posting its
+  comment to the repository it runs in (the pilot's no-telemetry term, item 4).
 
 **Dependencies:**
 - Part 2 (#108), P3C-07, #105, and contracts C-A and C-B (for drift).
@@ -258,8 +260,10 @@ are a new namespace (`v2`) with their own single grade, never a re-run of v1.
 
 ## 4. Pilot with one design-partner team (owner: Dev 3)
 
-**Owner:** Dev 3 handles partner contact and support. Dev 1 approves the data
-terms below before any partner is contacted.
+**Owner:** Dev 3 handles partner contact and support. Dev 1 approved the data
+terms below on #100, with the four additions marked "(Dev 1)". Before the first
+install, the partner's lead accepts these terms by email. Their employer's or
+university's rules decide whether they may take part. (Dev 1)
 
 **Scope:** one team whose designs fit spec §1.1, using Verilator or Icarus
 with VCD or FST traces. Their designs must have:
@@ -285,15 +289,28 @@ Partners are told that result as it is, including the misses.
   design construct).
 
 Nothing else.
+- **No telemetry** (Dev 1): WaveRoot sends no telemetry. The CLI makes no
+  network calls, and the Action's only call is posting its comment to the
+  partner's own repository through GitHub's API. (Checked for the CLI: nothing
+  in `src/` makes an outbound call; the UI talks only to the local `serve` on
+  loopback.) The Action has a test that it makes no other calls (item 2).
 - **Reduced cases:** only with the partner's written consent for that case.
-  They're stored in a private location the three of us can read, and deleted
-  at the partner's request or at the end of Phase 4, whichever comes first.
+  They're stored in a private repository readable only by Dev 1, Dev 2 and
+  Dev 3, named to the partner before consent, and never committed to WaveRoot
+  or used as a CI fixture. (Dev 1) They're deleted at the partner's request or
+  at the end of Phase 4, whichever comes first. When a case is deleted, Dev 3
+  confirms it to the partner in writing, local copies included. (Dev 1)
 - **Never:** their full RTL, traces, or Action comments copied out of their
   repository.
+  - If a partner sends us such content by any route (an issue, a PR, Slack,
+    email or a screenshot), we delete it wherever it landed, tell the partner
+    what it was, and ask for feature names only. Support runs in one named
+    private channel, never a public WaveRoot issue. (Dev 1)
 
 **We measure (pre-registered):**
 - Top cause correct: at least 2 of 3 of the failures they review, with **at
-  least 6 reviewed failures** before the result counts.
+  least 6 reviewed failures** before the result counts. Reported as raw k/n:
+  at this size it supports a go/no-go call, not an accuracy claim.
 - Clusters they would split or merge by hand.
 - Setup problems: configuration they had to declare, scope errors, refusals.
 - Unsupported simulators, trace formats and design features. This decides
@@ -345,7 +362,7 @@ more localization work, and the pilot stays at one team.
 | P2-T5 | Dev 2 | `src/cluster/discovery.py`, `src/cluster/batch.py` |
 | Held-out bugs (#88), second design (scouting, harness) | Dev 3 | `benchmarks/` |
 | Action, Windows CI job, suite seeds | Dev 3 | `.github/` (each change in its own focused PR), `benchmarks/regression_suite/`, `src/app/cluster_cli.py` |
-| Pilot | Dev 3 (Dev 1 approves data terms) | `docs/` |
+| Pilot | Dev 3 (data terms approved by Dev 1) | `docs/` |
 
 Grouping (`src/cluster/grouper.py`) is Part 1, owned by Dev 1, and frozen until
 the Phase 3 grade; no Phase 4 item changes it before then.
@@ -390,8 +407,10 @@ Answers from Dev 3 (Track C) to Dev 1's questions on #100:
    B-05 optional; Dev 3 takes the second-design scouting (Dev 1's suggestion
    on #100, accepted).
 3. **Pilot:** Dev 3 owns contact and support. Only yes/no answers, counts and
-   unsupported-feature names leave a partner. Stop rules as above. **Open for
-   Dev 1:** approving these data terms.
+   unsupported-feature names leave a partner. Stop rules as above. Dev 1
+   approved the data terms on #100 with four additions, now in item 4:
+   inbound data, the reduced-case repository, email acceptance, and no
+   telemetry.
 
 Still open:
 - The second design (Dev 3 proposes it after checking it against §1.1; Dev 2
