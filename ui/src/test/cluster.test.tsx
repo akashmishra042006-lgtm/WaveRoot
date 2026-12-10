@@ -72,6 +72,22 @@ describe("cluster report validation", () => {
     rejects(doc, /localized member cannot join a timeout cluster|representative_member must be one of the members/);
   });
 
+  it("refuses a member with the cluster's signature in another file", () => {
+    const doc = fixture();
+    const first = doc.clusters[0].members[0];
+    first.top_suspect_file = "rtl/other.sv";
+    doc.clusters[0].representative_member = first;
+    rejects(doc, /top suspect in the cone's file/);
+  });
+
+  it("accepts one signature at different lines (lines are not hashed)", () => {
+    const doc = fixture();
+    // The fixture's cone spans lines 37-38; line 47 is outside it, as after an
+    // edit above the bug that keeps the signature.
+    for (const m of doc.clusters[0].members.slice(1)) m.top_suspect_line += 10;
+    expect(parseClusterReport(doc).clusters[0]?.blast_radius).toBe(7);
+  });
+
   it("refuses merged ids that do not match the members", () => {
     const doc = fixture();
     doc.clusters[1].merged_signature_ids = [];
@@ -195,6 +211,14 @@ describe("cluster view", () => {
     await user.upload(screen.getByTestId("inspect-input"), new File([JSON.stringify(record)], "report.json"));
     expect(await screen.findByTestId("failure-strip")).toBeInTheDocument();
     expect(screen.getByTestId("breadcrumb")).toHaveTextContent("Representative run of FIFO write pointer drops its wrap bit");
+    // The drill-down reaches the dependency graph and the waveform (Phase 3 gate G6).
+    expect(screen.getByTestId("flow-graph")).toBeInTheDocument();
+    expect(screen.queryByTestId("graph-empty")).not.toBeInTheDocument();
+    expect(screen.getAllByTestId(/^node-/).length).toBeGreaterThan(0);
+    expect(screen.getByTestId("wave-tracks")).toBeInTheDocument();
+    expect(screen.queryByTestId("waveform-none")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("signal-missing")).not.toBeInTheDocument();
+    expect(screen.getByTestId("failure-marker-time")).toHaveTextContent("55,000 ps"); // the real record's failure time
     await user.click(screen.getByTestId("back-to-clusters"));
     view = await screen.findByTestId("cluster-view");
     expect(within(view).getAllByTestId("cause")).toHaveLength(2);

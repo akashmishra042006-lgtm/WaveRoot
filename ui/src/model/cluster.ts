@@ -284,10 +284,12 @@ function cluster(value: unknown, where: string): FailureCluster {
   }
   const cn = sig.normalized_cone;
   if (cn) {
+    // Only the file is checked, not the line span: line numbers are not part
+    // of the identity (spec §18.2.3), so one batch may hold the same bug
+    // before and after a line shift, at different lines.
     for (const m of c.members) {
-      if (m.signature_id === sig.signature_id && !(m.top_suspect_file === cn.rtl_file && m.top_suspect_line !== null &&
-          cn.line_start <= m.top_suspect_line && m.top_suspect_line <= cn.line_end)) {
-        fail(where, "a member with the cluster's signature has its top suspect in the cone span");
+      if (m.signature_id === sig.signature_id && !(m.top_suspect_file === cn.rtl_file && m.top_suspect_line !== null)) {
+        fail(where, "a member with the cluster's signature has its top suspect in the cone's file");
       }
     }
     if (c.representative_report_path === null) fail(where, "a root_cause cluster links its representative report");
