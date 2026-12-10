@@ -106,6 +106,16 @@ describe("cluster report validation", () => {
     rejects(extra, /unknown field "confidence"/);
   });
 
+  it("recomputes same-register links from the cones (spec §18.3.6)", () => {
+    expect(parseClusterReport(fixture()).clusters.every((c) => c.same_register_as.length === 0)).toBe(true);
+    const stale = fixture();
+    stale.clusters[0].same_register_as = [stale.clusters[1].signature.signature_id];
+    rejects(stale, /same_register_as must list exactly the other clusters that drive the same register/);
+    const bucket = fixture();
+    bucket.clusters[2].same_register_as = [bucket.clusters[0].signature.signature_id];
+    rejects(bucket, /only root_cause clusters drive a register/);
+  });
+
   it("refuses a resolved entry that is also a current cluster", () => {
     const doc = fixture();
     doc.resolved[0].signature_id = doc.clusters[0].signature.signature_id;
