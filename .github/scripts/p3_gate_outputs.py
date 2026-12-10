@@ -3,10 +3,10 @@
 Reads the gate's JUnit file and decides whether the grade was attempted:
 - **skipped**: every gate test was skipped (Part 2 not on the branch). There
   are no outputs to keep, and that is expected.
-- **attempted**: any gate test ran, or the JUnit file is missing or unreadable
-  (pytest crashed, so the run can't be shown to be a skip). An attempted grade
-  must leave every raw output in ``WAVEROOT_P3_E2E_OUT``; if one is missing,
-  this exits 1 so the loss can't pass unnoticed.
+- **attempted**: any gate test ran, or the JUnit file is missing, malformed or
+  can't be opened (pytest crashed, so the run can't be shown to be a skip).
+  An attempted grade must leave every raw output in ``WAVEROOT_P3_E2E_OUT``;
+  if one is missing, this exits 1 so the loss can't pass unnoticed.
 
 Writes ``attempted=true|false`` to ``GITHUB_OUTPUT`` and a short summary to
 ``GITHUB_STEP_SUMMARY`` when those are set.
@@ -28,8 +28,8 @@ def classify(junit: Path) -> tuple[bool, str]:
         return True, f"no JUnit file at {junit}: pytest did not finish, so this is not a known skip"
     try:
         cases = list(ET.parse(junit).getroot().iter("testcase"))
-    except ET.ParseError as exc:
-        return True, f"unreadable JUnit file ({exc}): not a known skip"
+    except (ET.ParseError, OSError) as exc:
+        return True, f"unreadable JUnit file ({type(exc).__name__}: {exc}): not a known skip"
     if not cases:
         return True, "the JUnit file lists no gate tests: not a known skip"
     skips = [s for s in (c.find("skipped") for c in cases) if s is not None]

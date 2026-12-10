@@ -67,7 +67,9 @@ jobs:
         if: always() && steps.detect.outputs.present == 'true'
         run: uv run python .github/scripts/p3_gate_outputs.py
       - name: Upload the gate's raw outputs and log
-        if: always() && steps.classify.outputs.attempted == 'true'
+        # Uploads unless the run is a known skip. If classification itself
+        # fails (no `attempted` output), the diagnostics are still kept.
+        if: always() && steps.detect.outputs.present == 'true' && steps.classify.outputs.attempted != 'false'
         uses: actions/upload-artifact@v4
         with:
           name: p3-e2e-outputs
