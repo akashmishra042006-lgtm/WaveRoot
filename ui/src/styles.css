@@ -768,6 +768,7 @@ button:hover {
 .clusters .panel { padding: 0.6rem 0.75rem; }
 .clusters .panel h2 { margin: 0 0 0.5rem; }
 .clusters .muted { color: var(--muted); }
+.clusters .where-note { display: block; font-size: 0.88em; margin-top: 0.2rem; }
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.5rem; }
 .kpi { display: flex; flex-direction: column; gap: 0.15rem; padding: 0.6rem 0.75rem; border: 1px solid var(--line);
   border-radius: 8px; background: var(--panel); }
