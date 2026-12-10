@@ -1,9 +1,9 @@
 # Phase 4 proposal: localization on real designs, CI integration, first pilot
 
-Proposed by Dev 3 (Track C), December 9, 2026; revised December 10 after
-Dev 2's review. **For team review; nothing here
-is agreed.** `spec.md` and `src/contracts.py` stay the source of truth; any
-contract change below starts as a spec proposal.
+Proposed by Dev 3 (Track C), December 9, 2026. Revised December 10 after the
+reviews on #100 by Dev 2 and Dev 1. **For team review; nothing here is
+agreed.** `spec.md` and `src/contracts.py` stay the source of truth; every
+contract change below starts as a spec §2 PR.
 
 ## Summary
 
@@ -15,182 +15,285 @@ it where engineers already look: the pull request. In priority order:
 2. **A GitHub Action (Track C)** that runs `waveroot cluster` and posts its
    `--markdown` summary on the pull request.
 3. **Smaller items:** a Windows hashing CI job and suite seeds carried over
-   from #96. The multi-signal assertion contract (spec §17.1) is proposed for
-   Phase 5.
-4. **A design-partner pilot** inside the spec §1.1 scope, once 1 and 2 have
-   results to show.
+   from #96. The multi-signal assertion contract (spec §17.1) is a spec
+   proposal only.
+4. **A pilot with one design-partner team** inside the spec §1.1 scope, once 1
+   and 2 have results to show.
 
-Phase 4 is not a general rollout; it ends with a go/no-go decision on wider
-use (see "Rollout readiness").
-
-Phase 4 does **not** add clustering features. Clustering gets its first
-independent grade at the end of Phase 3, and changes before that grade would
-turn the suite into a development set.
+Phase 4 is not a general rollout: it ends with a go/no-go decision on wider use
+(see "Rollout readiness"). It adds no clustering features: clustering gets its
+first independent grade at the end of Phase 3, and changes before that grade
+would turn the suite into a development set.
 
 ## Entry gate
 
-Phase 4 starts when Phase 3 exits:
+Phase 4 starts when **every Phase 3 gate item in `docs/phase3_gate.md` (#102),
+G1-G7 and E1-E4, is met, or waived in writing by Dev 1.** A grade that fails
+its criterion does not open the gate by being reported. Pilot partners never
+see cluster summaries before the gate is passed.
 
-- Part 1 (#91) and Part 2 (Dev 2) are merged.
-- P3C-07 (end to end) passes on `main`.
-- The regression suite has been graded once, with the result reported as
-  found (ARI, false merges, split bugs), whether or not it meets the target.
-- The #96 decisions are made or explicitly deferred to Phase 4 (item 3c).
+**Prep that may start now**, because it doesn't use Part 2's output:
+- the sealed held-out bugs (#88, item 1);
+- choosing the second design and building its testbench (item 1).
+
+The Action skeleton waits for the drift contract below: built earlier, it
+would be designed around a baseline nobody has defined.
+
+## Critical path
+
+```
+Part 2 (#108) -> P3C-07 / #102 gate -> Phase 4 entry
+                                        |
+   #88 sealed bugs + second design ----+--> item 1: P1-T6, B-06, B-05, ranking
+   (prep, now)                         |     -> held-out grade (once)
+                                        |
+   contracts C-A, C-B (Dev 1) ---------+--> item 2: Action (needs #105, P2-T4, P2-T5)
+                                        |
+                                        +--> pilot (one team) -> go/no-go
+```
+
+- **Dev 2 carries the most:** Part 2's follow-ups (P2-T1, P2-T8), then P1-T6,
+  B-06 and B-05 and the ranking, with P2-T4 and P2-T5 before the pilot. Whether
+  that sequence fits Phase 4 is Dev 2's call (see "Decisions").
+- **Dev 1:** the two contract changes (C-A, C-B), the gate, and the pilot's data
+  terms.
+- **Dev 3:** running the mechanical bug selection (#88), the second design's
+  testbench and runner, the Action, and the pilot.
+
+## Contract prerequisites (Dev 1, spec §2 PRs)
+
+- **C-A. Analyzer version in history.** B-05, B-06 and ranking changes move top
+  suspects, and B-05 also changes `active_predicates`, so they change signature
+  ids. History would then show unchanged bugs as resolved plus new. Nothing
+  records the analyzer version today: `Provenance` has none, and history rows
+  store only the schema version. C-A records it and scopes drift comparisons
+  to one analyzer version.
+- **C-B. A baseline across branches.** Drift comes from `history.db`, not from
+  `.waveroot/clusters/latest-<branch>.json`, which exists for `waveroot serve`
+  and holds a machine-local `artifacts_root`. Comparing a pull request with its
+  base branch isn't defined: §18.4.3 leaves lookback to Part 2, and history
+  rows have no cross-branch rule.
+
+Until C-A and C-B land, the Action reports drift as `unknown`, and the pilot
+doesn't rely on drift.
 
 ## Why: the evidence
 
-From `benchmarks/picorv32/README.md` and `docs/release-notes.md`:
+From `benchmarks/picorv32/README.md` and `docs/release-notes.md`. Two eras,
+kept apart:
 
-| Bug | Phase 2 path | Golden path | Full-list rank (with #85) |
-| --- | --- | --- | ---: |
-| `bug_01_branch_bgeu_signed` | Resolved; mutated line not in the top 10 | Not ranked | 116 (line 1260) |
-| `bug_02_axi_wvalid_held` | Both captures refused: protocol check (spec §17.3) | **Rank 1**, line 2781 | — |
-| `bug_03_alu_slt_unsigned` | Resolved; mutated line not in the top 10 | Not ranked | 153 (line 1262) |
+**Phase 2 rerun (top 10 suspects, before #85):**
+
+| Bug | Phase 2 path | Golden path |
+| --- | --- | --- |
+| `bug_01_branch_bgeu_signed` | Resolved; mutated line not in the top 10 | Not ranked |
+| `bug_02_axi_wvalid_held` | Both captures refused: protocol check (spec §17.3) | **Rank 1**, line 2781 |
+| `bug_03_alu_slt_unsigned` | Resolved; mutated line not in the top 10 | Not ranked |
 
 - **Phase 2 path:** top-1 0/3, top-3 0/3. **Golden path:** top-1 1/3, top-3 1/3.
+- Raising the slice limit from 5,000 to 50,000 nodes did not help: the slice
+  stopped at blocking assignments inside clocked processes (B-06, #67) and at
+  generate blocks (B-05).
+
+**Since #85 (B-06 step 1, full suspect list):** the slice reaches the mutated
+lines. Bug 1's line 1260 ranks 116, and bug 3's line 1262 ranks 153. The ranking
+puts the fewest storage boundaries first, so the memory state machine next to
+the failing store outranks the ALU, 4 to 5 boundaries away. **Ranking is now
+the bottleneck, not reach**: finishing B-06 alone is not expected to fix the
+0/3.
+
+**Also:**
+- **Truncation:** PicoRV32 slices still stop at `SLICE_NODE_LIMIT`, and Part 1
+  signs them as `fail:truncated` fallbacks, never root causes.
 - **Phase 1 benchmarks:** 12/12 ranked, top-2 12/12. These designs are small
   and were the development set.
-- **Cause:** raising the slice limit from 5,000 to 50,000 nodes does not help.
-  The slice stops at blocking assignments inside clocked processes (B-06, #67)
-  and at generate blocks (B-05). The ranking puts the fewest storage
-  boundaries first, so the memory state machine next to the failing store
-  outranks the ALU, which is 4 to 5 boundaries away. With #85 (B-06 step 1)
-  the slice already reaches bugs 1 and 3's lines (ranks 116 and 153), so the
-  remaining gap is mostly **ranking**, not reach: finishing B-06 alone is not
-  expected to fix the 0/3.
-- **Truncation:** PicoRV32 slices still stop at `SLICE_NODE_LIMIT`, and Part 1
-  then signs them as `fail:truncated` fallbacks, never root causes.
-- **Consequence for clustering:** clusters are keyed on top suspects. On a
-  design where localization misses, two different bugs can share one wrong top
-  suspect and look like a false merge (#96 item 2). Clustering quality is
-  capped by localization quality.
+- **Consequence for clustering:** clusters are keyed on top suspects. Where
+  localization misses, two different bugs can share one wrong top suspect and
+  look like a false merge (#96 item 2). Clustering quality is capped by
+  localization quality.
 
 ## 1. Localization on realistic designs (Track B, Dev 2)
 
 **Work:**
-- Finish B-06: versioned values per statement, so reads of a blocking-written
-  value inside a clocked process are no longer left unknown.
-- B-05: traverse generate blocks.
-- Ranking: the main gap (see "Why"). Tune it only against the development set
-  below.
-- Complete slices on PicoRV32-sized designs, so reports aren't truncated.
+- **P1-T6: rank-1 stability across seeds.** The FIFO bug splits 5/4 between
+  lines 38 and 40 because Track B's top suspect varies by seed, and "zero split
+  bugs" (#102 D1) waits on this. After P1-T6, the suite's C4 criterion is
+  re-graded once, and that re-grade is reported as found.
+- **Ranking**, the main gap (see "Why"), tuned only on the development set.
+- **Complete slices** on PicoRV32-sized designs, so reports aren't truncated.
+- **B-06** (versioned values per statement) and **B-05** (generate blocks), as
+  far as the ranking work needs them.
 
-**Evaluation, set up before the work starts:**
+**Evaluation, pre-registered before the work starts:**
 - **Development set:** the three existing PicoRV32 bugs and the four Phase 1
-  cases. Track B may tune on these freely.
-- **Held-out set:** 10 new injected bugs, on PicoRV32 and on at least one
-  more open-source design (at least 3 bugs there).
-  - **PicoRV32 half:** the sealed bugs #88 already asks Dev 3 for, under #88's
-    rules: hashed first, no WaveRoot runs, and Dev 1 not told the lines. Not a
-    second process.
-  - **Sites chosen mechanically**, since on a team of three nobody is fully
-    blind to the ranking: a fixed list of mutation operators, sites drawn from
-    a seed committed by hash first, and a site kept only if the unchanged
+  cases. The four Phase 1 cases are the regression suite's RTL, so **Track B
+  never tunes on suite v1 runs**, only on the cases' own benchmark schedules.
+- **Held-out set:** 10 new injected bugs, at least 3 of them on a second
+  design.
+  - **PicoRV32 half:** the sealed bugs of #88, under #88's rules: hashed
+    first, no WaveRoot runs, and Dev 1 not told the lines.
+  - **Sites chosen mechanically**, since all three of us have seen the
+    PicoRV32 results: a fixed list of mutation operators, sites drawn from a
+    seed committed by hash first, and a site kept only if the unchanged
     testbench detects it. Dev 3 runs this without `--waveroot`, as in #88.
   - Content is revealed after grading.
-- **Second design:** it must pass spec §1.1 first (one clock, synchronous
-  reset, synthesizable RTL); many open cores are out because they use an
+- **Second design:** it must pass spec §1.1 first: one clock, synchronous
+  reset, synthesizable RTL, and no input or reset change at a clock edge
+  (PicoRV32 hit `RESET_AT_EDGE`). Many open cores are out because they use an
   asynchronous active-low reset. A non-CPU design with a deep datapath (a
   peripheral or DSP block) tests generality better than a second RISC-V core.
   Dev 2 proposes it after checking reset style, clocking and pyslang
-  elaboration.
-- **Graded once**, at the end of the work, and reported as found.
+  elaboration; Dev 3 builds its testbench and runner.
+- **Graded once**, at the end of the work, and reported as found. Adding
+  PicoRV32 rows to the suite later does not re-grade Phase 3.
 
-**Proposed target** (for discussion): on the Phase 2 path, the injected line
-in the top 3 for **at least half of all held-out bugs**, with complete
-(untruncated) slices. One denominator: a bug that isn't captured, doesn't
-resolve, is refused or truncates counts as a miss. Reported beside it:
-- top-1 as well as top-3, since clusters are keyed on the top suspect and #96
-  item 2 makes "ranked first" the bar for a bug to join the suite;
-- capture, resolve, refusal, truncation and run-error counts.
+**Target** (pre-registered, for agreement): on the Phase 2 path, the injected
+line in the **top 3 for at least 5 of the 10 held-out bugs**, with complete
+(untruncated) slices.
+- **One denominator: all 10 bugs.** A bug that isn't captured, doesn't
+  resolve, is refused, truncates or errors counts as a miss.
+- **Reported beside it, never instead of it:**
+  - the conditional rate over bugs that were captured, resolved and complete;
+  - top-1, because clusters are keyed on the top suspect;
+  - capture, resolve, refusal, truncation and run-error counts.
+- **Uncertainty:** with 10 bugs, 5/10 has a 95% interval of roughly 24% to 76%
+  (Wilson). The result shows whether the ranking reaches real designs at all,
+  not a precise rate.
+- **Top 3 vs "ranked first":** the target is top 3. "Ranked first" (#96 item
+  2) is a different bar, for a bug joining the regression suite as its own
+  row, because a bug clusters on its top suspect.
 
-**Dependencies:** none outside Track B. The second design needs a testbench and
-runner (Track C can do this, as for PicoRV32).
-
-**Order of Dev 2's work:** P2-T1 (single elaboration, a Phase 3 gate item) and
-P2-T8 (two-process store test) finish Phase 3; then item 1 (B-06 / #67, then
-B-05 and ranking); with P2-T4 and P2-T5 (item 2's dependencies) slotted in
-before the pilot needs them.
-
-**Effect on the suite:** a PicoRV32 bug joins the regression suite once it
-meets the bar agreed in #96 item 2, as its own row.
+**Dependencies:** the second design's testbench and runner (Dev 3); the
+mechanical bug selection (Dev 3, #88); Dev 2's capacity for the sequence above.
 
 ## 2. GitHub Action for `waveroot cluster` (Track C, Dev 3)
 
 **What it does:** after a project's simulation job, it runs `waveroot cluster`
 over the run's artifacts and posts or updates one pull-request comment with
-the `--markdown` summary (already capped at 15,000 bytes, with no external
-URLs). The cluster report is uploaded as a workflow artifact for the UI.
+the `--markdown` summary (capped at 15,000 bytes, no external URLs). The
+cluster report is uploaded as a workflow artifact for the UI. It is
+**comment-only by default**: it never fails the project's checks unless the
+project opts in.
 
 **Design points:**
-- **Drift baseline:** compare against the base branch's latest report from the
-  cluster store (`.waveroot/clusters/latest-<branch>.json`), restored from a
-  workflow artifact or cache. No server.
-- **Fork pull requests:** the job that reads untrusted traces has a read-only
-  token. A separate `workflow_run` job posts the comment and never checks out
-  or runs pull-request code.
-- **Exit codes** follow spec §18.5.5. The comment is posted on exit 1 (failures
-  found), and a short "batch unusable" note on exit 2. Whether exit 1 fails
-  the check is the project's choice.
-- **No trace data leaves the runner** except through the project's own
-  workflow artifacts.
+- **Drift:** reported as `unknown` until contracts C-A and C-B land. After
+  that, the baseline is restored only from runs on pushes to the base branch,
+  never from pull-request runs.
+- **Two jobs:**
+  - The job that reads traces runs with a read-only token and never posts.
+  - A separate `workflow_run` job posts the comment. It never checks out or
+    runs pull-request code.
+- **The posting job treats the uploaded artifact as untrusted data:**
+  - it takes the pull-request number from the event, never from the artifact;
+  - it re-sanitizes the Markdown: no HTML, no `@` mentions, size cap
+    re-checked.
+- **Permissions:** least-privilege `permissions:` per job, with
+  `pull-requests: write` in the posting job only.
+- **Pinning:** the Action is pinned by commit SHA in every example.
+- **Exit codes** follow spec §18.5.5.
+  - On exit 1 the comment lists the clusters.
+  - On exit 2 it posts a short "batch unusable" note.
+  - On exit 0 it updates a stale comment instead of leaving old failures
+    showing.
+- **Resolved entries:** handles `ResolvedSignature.signature` being `None`
+  (#93).
+- **Same-register splits** are shown as "same register as …" (#105).
 
-**Success:** runs in WaveRoot's own CI on the regression suite. A test pull
-request with a known mutant gets a comment naming the right cause. Documented
-well enough for a pilot partner to adopt in under an hour.
+**Privacy:**
+- Cluster reports and the Markdown carry `statement_text` and predicate texts:
+  excerpts of the RTL. They end up in PR comments and in workflow caches,
+  which matters for confidential RTL.
+- The Action defaults to `--history-without-source`.
+- Its documentation says plainly what the comment contains. A comment mode
+  without source text is part of this item.
+
+**Success:**
+- It runs in WaveRoot's own CI on the regression suite.
+- It's documented well enough for the pilot partner to adopt in under an hour.
+- A test pull request with a suite mutant gets a comment naming the cause.
+  That is a **demo, not evidence**: the suite's bugs are our own.
 
 **Dependencies:**
-- Part 2 merged (#108) and P3C-07.
+- Part 2 (#108), P3C-07, #105, and contracts C-A and C-B (for drift).
 - **P2-T4 (Dev 2): log and waveform pairs.** Today `waveroot cluster` finds
   WaveRoot run records, saved causal reports and cocotb anchor captures. A
   partner running plain Verilator or Icarus produces a log and an FST or VCD,
   which the Action finds nothing in until P2-T4 discovers those pairs (clock
   and reset declared in `.waveroot.yml`).
-- **P2-T5 (Dev 2): cocotb `results.xml`.** cocotb captures exist only for
-  failures, so until P2-T5 reads the passing tests, drift can never report
-  `resolved` or `flaky`: the PR comment would show every fixed bug as still
-  `persistent`.
+- **P2-T5 (Dev 2): cocotb `results.xml`.** Captures exist only for failures,
+  so until P2-T5 reads the passing tests, drift can never report `resolved` or
+  `flaky`.
 
-Both are in `docs/plan_p3_part2.md` (#108).
+P2-T4 and P2-T5 are in `docs/plan_p3_part2.md` (#108).
 
 ## 3. Smaller items
 
-**a. Multi-signal assertion contract (Dev 1, spec §17.1).** Monitor evidence
-today covers one predicate: one HDL vector against an expected value. Partial
-or byte-masked writes, address-only errors, extra or missing transactions and
-protocol-history checks (bug 2's duplicate W beat) are excluded, so bug 2's
-captures are refused. Start with a spec proposal, then the fixture, then
-engines. **Proposed for Phase 5:** bug 2's refusal is honest today, item 1's
-target already counts it as a miss, and it shouldn't compete with B-06 and
-ranking for Phase 4 time.
+**a. Multi-signal assertion contract (Dev 1, spec §17.1): a spec proposal
+only.** Monitor evidence today covers one predicate: one HDL vector against an
+expected value. Partial or byte-masked writes, address-only errors, extra or
+missing transactions and protocol-history checks (bug 2's duplicate W beat)
+are excluded, so bug 2's captures are refused. Phase 4 writes the proposal;
+fixtures and engine work wait for Phase 5, so it doesn't compete with Dev 2's
+time. Bug 2's refusal is honest today, and item 1's target counts it as a miss.
 
 **b. Windows hashing CI job (Track C, shared CI config).** #96 item 3(b): a
 `windows-latest` job that runs only the cluster contract and signature tests,
 with no simulators. Native Windows simulation stays unsupported (WSL2 ruling);
-this job only proves the same failure gets the same `signature_id`.
+this job only proves the same failure gets the same `signature_id`. #106 is
+the kind of difference it catches.
 
-**c. Suite seeds (Track C).** #96 item 1 (at least 24 failing runs, at least 5
-per bug, starting at 10 seeds per case), if it isn't settled in Phase 3.
+**c. Suite seeds (Track C).** #96 item 1 is settled before the Phase 3
+end-to-end run. If the seed count changes after that run, the new schedules
+are a new namespace (`v2`) with their own single grade, never a re-run of v1.
 
-## 4. Design-partner pilot (all tracks; Dev 1 coordinates)
+## 4. Pilot with one design-partner team (owner: Dev 3)
 
-**Scope:** one or two teams whose designs fit spec §1.1: Verilator or Icarus,
-one clock domain, synchronous reset, synthesizable RTL, VCD or FST traces.
-Everything runs on their machines or their CI runners.
+**Owner:** Dev 3 handles partner contact and support. Dev 1 approves the data
+terms below before any partner is contacted.
 
-**Starts when:** item 2 works in our own CI and item 1 has its held-out result.
+**Scope:** one team whose designs fit spec §1.1, using Verilator or Icarus
+with VCD or FST traces. Their designs must have:
+- one clock domain and a synchronous reset;
+- synthesizable RTL;
+- no input or reset change at a clock edge.
+
+Protocol-history checks are out (spec §17.3). Everything runs on their
+machines or their CI runners.
+
+**Starts when:**
+- the entry gate is passed;
+- the Action works in our own CI;
+- item 1 has its held-out result.
+
 Partners are told that result as it is, including the misses.
 
-**We measure:**
-- Did the top cause point at the line they fixed? (They confirm; we don't
-  infer it.)
+**What may leave the partner's environment:**
+- yes/no answers ("did the top cause point at the line you fixed?");
+- counts;
+- the names of unsupported features they hit (simulator, trace format,
+  design construct).
+
+Nothing else.
+- **Reduced cases:** only with the partner's written consent for that case.
+  They're stored in a private location the three of us can read, and deleted
+  at the partner's request or at the end of Phase 4, whichever comes first.
+- **Never:** their full RTL, traces, or Action comments copied out of their
+  repository.
+
+**We measure (pre-registered):**
+- Top cause correct: at least 2 of 3 of the failures they review, with **at
+  least 6 reviewed failures** before the result counts.
 - Clusters they would split or merge by hand.
 - Setup problems: configuration they had to declare, scope errors, refusals.
-- Which simulators, trace formats and design features they hit that we don't
-  support. This decides Phase 5.
+- Unsupported simulators, trace formats and design features. This decides
+  Phase 5.
 
-**We don't collect:** their RTL or traces, unless a partner chooses to share a
-reduced case.
+**Stop and roll back** (the partner removes the workflow; nothing else to
+undo, since the Action is comment-only) if any of these happens:
+- a false merge the partner can't explain;
+- any request or need to move RTL out of their environment;
+- the Action fails or blocks their CI;
+- the partner asks to stop.
 
 ## Rollout readiness
 
@@ -208,44 +311,71 @@ widening use, made on the evidence it produces.
 - Install and upgrade, compatibility promises for the report format, support,
   and a security review for teams with confidential RTL are not planned yet.
 
-**Go/no-go at the end of Phase 4.** Widen to more teams only if:
+**Go/no-go at the end of Phase 4.** Widen to more teams only if all of these
+hold:
 1. The held-out localization target (item 1) is met, as graded once.
-2. Each pilot partner confirms the top cause matched their fix on at least 2
-   of 3 failures they reviewed (each partner reported separately, not
-   pooled), and reports no false merge they couldn't explain.
-3. A pilot partner set up the Action without our help.
+2. The pilot meets its pre-registered measure: the top cause is right on at
+   least 2 of 3 reviewed failures, over at least 6. No false merge goes
+   unexplained.
+3. The pilot partner set up the Action without our help.
 
-If these hold, the first wider audience is teams already inside spec §1.1
-(Verilator or Icarus, single clock, synchronous reset): open-source cores,
-startups and university groups. Commercial-simulator teams wait for Phase 5
-support chosen by the pilot. If they don't hold, Phase 5 is more localization
-work, and the pilot stays small.
+If these hold, the first wider audience is teams already inside spec §1.1:
+open-source cores, startups and university groups. Commercial-simulator teams
+wait for Phase 5 support chosen by the pilot. If they don't hold, Phase 5 is
+more localization work, and the pilot stays at one team.
+
+## Owned paths and milestones
+
+| Item | Owner | Paths |
+| --- | --- | --- |
+| Contracts C-A, C-B; §17.1 proposal | Dev 1 | `spec.md`, `src/cluster/contracts.py`, `src/contracts.py` |
+| Item 1: P1-T6, ranking, B-05, B-06 | Dev 2 | `src/causal/`, `src/cluster/` (grouping), `tests/test_causal.py` |
+| P2-T4, P2-T5 | Dev 2 | `src/cluster/discovery.py`, `src/cluster/batch.py` |
+| Held-out bugs (#88), second design harness | Dev 3 | `benchmarks/` |
+| Action, Windows CI job, suite seeds | Dev 3 | `.github/`, `benchmarks/regression_suite/`, `src/app/cluster_cli.py` |
+| Pilot | Dev 3 (Dev 1 approves data terms) | `docs/` |
+
+**Milestones, in order** (dates set once Part 2 merges, when Dev 2's capacity
+is known):
+1. Phase 3 gate passed; prep done (sealed bugs, second design and testbench).
+2. C-A and C-B merged; P1-T6 merged and C4 re-graded.
+3. Ranking and slice work done; held-out grade, once.
+4. Action in our own CI; pilot starts.
+5. Pilot measured; go/no-go.
 
 ## Not in Phase 4
 
-- **The multi-signal assertion contract** (spec §17.1, item 3a): Phase 5.
+- **Multi-signal assertion engines** (spec §17.1): only the spec proposal is in
+  Phase 4.
 - **New clustering features** (signature or merge-rule changes) before the
   Phase 3 grade. After the grade, changes need a new held-out suite.
 - **Ranking tuning on the three existing PicoRV32 bugs as evidence.** They are
-  the development set now; only the held-out bugs count.
+  the development set; only the held-out bugs count.
 - **Commercial simulators** (VCS, Xcelium, Questa): their log formats and FSDB
-  traces. FST is already read through `fst2vcd`. Candidates for Phase 5, picked
-  by what pilot partners run.
+  traces. Candidates for Phase 5, picked by what pilot partners run. FST is
+  read through `fst2vcd` today, although spec §1.2 still lists it as excluded
+  (a spec follow-up for Dev 1).
 - **Spec §1.2 exclusions** (multiple clock domains, asynchronous reset,
   latches, gate level, escaped identifiers), unless the pilot shows one blocks
   most real use. Each would need its own contract work.
 
 ## Decisions
 
-Dev 2 reviewed this on #100 (December 10) and agreed with 1, 2 (as revised
-above), 4, 5 and 6. Still open:
+Answers from Dev 3 (Track C) to Dev 1's questions on #100:
 
-1. **Entry gate:** Dev 2 agrees; waiting on Dev 1.
-2. **Item 1's target and held-out set:** revised with Dev 2's points (one
-   denominator, top-1 and top-3, complete slices, #88 as the PicoRV32 half,
-   mechanically chosen sites). Waiting on Dev 1.
-3. **Second design:** Dev 2 to propose one after checking it against §1.1.
-4. **Item 3a:** moved to Phase 5 (Dev 2 agrees); waiting on Dev 1.
-5. **Pilot:** in scope as gated (Dev 2). Who contacts partners is open.
-6. **Go/no-go:** "most failures" is at least 2 of 3 per partner, reported
-   separately (Dev 2's wording). Waiting on Dev 1.
+1. **Entry gate:** accepted: every #102 item met or waived by Dev 1. Prep that
+   starts now: the sealed bugs (#88) and the second design's testbench. The
+   Action skeleton waits for C-A and C-B.
+2. **Held-out bug authors:** sites are chosen mechanically (Dev 2's method)
+   and Dev 3 runs the selection without `--waveroot`, under #88's rules.
+   **Open for Dev 2:** whether Part 2's follow-ups, P1-T6, and B-06/B-05 with
+   the ranking fit one after another in Phase 4.
+3. **Pilot:** Dev 3 owns contact and support. Only yes/no answers, counts and
+   unsupported-feature names leave a partner. Stop rules as above. **Open for
+   Dev 1:** approving these data terms.
+
+Still open:
+- The second design (Dev 2 proposes it after checking it against §1.1).
+- Agreement on item 1's pre-registered target and on the pilot measure
+  (Dev 1, Dev 2).
+- Contracts C-A and C-B (Dev 1).
