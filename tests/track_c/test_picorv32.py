@@ -237,7 +237,7 @@ def test_localization_measurement_runs_end_to_end(tmp_path: Path) -> None:
 def _explain(capture: str, rtl: Path, waveroot: dict[str, object]) -> tuple[int, dict[str, object]]:
     cmd = [sys.executable, "-m", "src.app.cli", "explain", "--anchor", capture, "--rtl", str(rtl),
            "--trace-scope", str(waveroot["trace_scope"]), "--top", "picorv32_axi", "--json"]
-    # No --unnamed-root: the context records the layout's mapping (spec Â§17.5 item 9).
+    # No --unnamed-root: the context records the layout's mapping (spec §17.5 item 9).
     proc = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True, timeout=900)
     assert proc.stdout, proc.stderr[-2000:]
     return proc.returncode, json.loads(proc.stdout)
@@ -246,7 +246,7 @@ def _explain(capture: str, rtl: Path, waveroot: dict[str, object]) -> tuple[int,
 @pytest.mark.integration
 @pytest.mark.parametrize("bug", ["bug_01_branch_bgeu_signed", "bug_03_alu_slt_unsigned"])
 def test_waveroot_monitor_evidence_is_explained(bug: str, tmp_path: Path) -> None:
-    """Spec Â§17.5 item 10: a wrong full-word store becomes monitor evidence that
+    """Spec §17.5 item 10: a wrong full-word store becomes monitor evidence that
     `waveroot explain --anchor` resolves against the run's own trace. Localization
     rank is not asserted (Track B; see docs/plan_p2_part3.md)."""
     code, summary = _run(bug, tmp_path, waveroot=True)
@@ -281,7 +281,7 @@ def test_waveroot_monitor_evidence_is_explained(bug: str, tmp_path: Path) -> Non
 @pytest.mark.parametrize("bug", [None, "bug_02_axi_wvalid_held"])
 def test_waveroot_monitor_evidence_only_for_data_checks(bug: str | None, tmp_path: Path) -> None:
     """The clean core captures nothing; bug 2's duplicate-W protocol error stays
-    a plain capture (spec Â§17.3 excludes protocol-history checks)."""
+    a plain capture (spec §17.3 excludes protocol-history checks)."""
     code, summary = _run(bug, tmp_path, waveroot=True)
     waveroot = summary["waveroot"]
     assert waveroot["monitor_contexts"] == [], waveroot
