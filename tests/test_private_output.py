@@ -33,11 +33,18 @@ def test_write_private_is_0600_and_replaces_a_loose_file(tmp_path: Path) -> None
 
 def test_create_private_makes_an_empty_0600_file(tmp_path: Path) -> None:
     path = tmp_path / "history.db"
-    path.write_text("stale")
-    path.chmod(0o644)
-    create_private(path)
+    assert create_private(path) is True
     assert path.read_bytes() == b""
     assert _mode(path) == 0o600
+
+
+def test_create_private_never_touches_an_existing_file(tmp_path: Path) -> None:
+    """Two runs opening one new history.db at once: the second must not
+    delete or empty the database the first just created (#108 review)."""
+    path = tmp_path / "history.db"
+    path.write_bytes(b"SQLite format 3\x00 live data")
+    assert create_private(path) is False
+    assert path.read_bytes() == b"SQLite format 3\x00 live data"
 
 
 def test_new_state_dir_is_0700_with_an_ignore_all_gitignore(tmp_path: Path) -> None:

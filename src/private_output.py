@@ -29,14 +29,16 @@ STATE_GITIGNORE: Final = (
 )
 
 
-def create_private(path: Path) -> None:
-    """Create ``path`` empty with mode 0600, replacing any existing file, so a
-    looser mode or another owner is never inherited."""
+def create_private(path: Path) -> bool:
+    """Create ``path`` empty with mode 0600 if it does not exist yet; return
+    whether this call created it. An existing file is never touched: a
+    database another run just created must not be deleted, so call this
+    before every ``sqlite3.connect``, not behind an ``exists()`` check (#108)."""
     try:
-        path.unlink()
-    except FileNotFoundError:
-        pass
-    os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    except FileExistsError:
+        return False
+    return True
 
 
 def write_private(path: Path, text: str) -> None:
