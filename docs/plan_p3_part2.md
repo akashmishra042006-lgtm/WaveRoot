@@ -213,6 +213,16 @@ parallel CLI runs (#102) remain Dev 1's end-to-end check.
 After the Part 2 PR's review settles §18.4.3, Dev 1 folds the rules from
 `store.py`'s docstring into `spec.md` §18.4 in a contract PR.
 
+### P2-T10 Same-register history for drift (after the Phase 3 grade)
+#105's `same_register_as` links clusters within one report only. When the
+seeds move a bug's top suspect from one line of a register to another between
+runs (FIFO 38 -> 40), the new signature is `new` and nothing points at the old
+one, which is not resolved either because its tests still fail. Keep a hash of
+`NormalizedCone.driver_key()` per stored signature (a hash, so
+`--history-without-source` still keeps no names) and report "new, same
+register as <id>, last seen <commit>". Spec change via §18.4.3 with Dev 1; not
+before the suite's first grade. Raised in the #105 review.
+
 ### Ticket 0 (last, conditional) Native FST reader
 Only if P2-T7 measures over 1.5 s per trace: a `pywellen` reader in Track A's
 `src/waveform/`. That is Track A's directory, so it's a proposal to Track A,
