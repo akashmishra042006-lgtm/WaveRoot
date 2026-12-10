@@ -293,7 +293,7 @@ Nothing else.
   network calls, and the Action's only call is posting its comment to the
   partner's own repository through GitHub's API. (Checked for the CLI: nothing
   in `src/` makes an outbound call; the UI talks only to the local `serve` on
-  loopback.) The Action has a test that it makes no other calls (item 2).
+  loopback.) The Action must have a test that it makes no other calls (item 2).
 - **Reduced cases:** only with the partner's written consent for that case.
   They're stored in a private repository readable only by Dev 1, Dev 2 and
   Dev 3, named to the partner before consent, and never committed to WaveRoot
