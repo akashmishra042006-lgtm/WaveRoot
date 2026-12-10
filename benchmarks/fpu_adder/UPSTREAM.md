@@ -29,5 +29,8 @@ no errors, all from the upstream style:
 - `WIDTHTRUNC` ×3 (lines 128, 134, 140): 53-bit selects into 52-bit fields;
 - `CASEINCOMPLETE` ×1 (line 63): the state `case` has no `default`.
 
-The runner will waive these by name, not with a blanket `-Wno-fatal`, so a
-new warning from a patched copy still shows up.
+`run.py` waives these three warning kinds by name rather than with a blanket
+`-Wno-lint`. It also passes `-Wno-fatal`, as PicoRV32's runner does, so any
+other warning from a patched copy is printed in the build log without failing
+the build. A held-out mutant is then never discarded just for a new width
+warning.
