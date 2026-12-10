@@ -5,7 +5,8 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { ApiClient, ApiError } from "../api/client";
 import { App } from "../App";
 import { parseClusterReport } from "../model/cluster";
 import { ValidationError } from "../model/validate";
@@ -206,7 +207,7 @@ describe("cluster view", () => {
     await user.click(within(view).getAllByTestId("cause-toggle")[0]!);
     await user.click(within(view).getByTestId("inspect"));
     await user.upload(screen.getByTestId("inspect-input"), new File([JSON.stringify(realFifoFail)], "report.json"));
-    expect(await screen.findByRole("status")).toHaveTextContent("representative run of this cluster first fails at 85,000 ps");
+    expect(await screen.findByText("representative run of this cluster first fails at 85,000 ps", { exact: false, selector: "p.toast" })).toBeInTheDocument();
     expect(screen.getByTestId("cluster-view")).toBeInTheDocument();
     expect(screen.queryByTestId("failure-strip")).not.toBeInTheDocument();
   });
@@ -221,5 +222,133 @@ describe("cluster view", () => {
     const results = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });
     expect(results.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
     delete document.documentElement.dataset.theme;
+  });
+});
+
+describe("cluster reports from the local service", () => {
+  const CASES = [{ case_id: "case_01_fifo_wrap", variants: ["correct", "mutant"], schedules: ["directed"], simulator: "verilator", modes: ["cycle"] }];
+
+  const MAIN = { branch: "main", run_id: "nightly-2026-12-07", created_at_utc: "2026-12-07T06:00:00Z" };
+  const FEATURE = { branch: "feature/fifo", run_id: "feature-run", created_at_utc: "2026-12-08T06:00:00Z" };
+
+  function liveClient(over: Record<string, unknown> = {}): ApiClient {
+    return {
+      base: "http://127.0.0.1:8765",
+      health: vi.fn().mockResolvedValue(undefined),
+      cases: vi.fn().mockResolvedValue(CASES),
+      clusterBranches: vi.fn().mockResolvedValue([MAIN]),
+      latestClusters: vi.fn().mockResolvedValue(fixture()),
+      representative: vi.fn().mockResolvedValue(realFifoFail),
+      ...over,
+    } as unknown as ApiClient;
+  }
+
+  /** The fixture, with the FIFO cluster's representative at the real record's failure time. */
+  function matching(): Json {
+    const doc = fixture();
+    const time = String((realFifoFail as Json).causal.failure.observation.time_ps);
+    for (const m of [doc.clusters[0].representative_member, doc.clusters[0].members[0]]) m.fail_time_ps = time;
+    return doc;
+  }
+
+  it("opens the latest report and fetches the representative by signature id", async () => {
+    const user = userEvent.setup();
+    const client = liveClient({ latestClusters: vi.fn().mockResolvedValue(matching()) });
+    render(<App client={client} />);
+    await user.click(await screen.findByTestId("open-clusters"));
+    const view = await screen.findByTestId("cluster-view");
+    await user.click(within(view).getAllByTestId("cause-toggle")[0]!);
+    expect(within(view).getByTestId("cause-detail")).toHaveTextContent("from the local service");
+    await user.click(within(view).getByTestId("inspect"));
+    expect(await screen.findByTestId("failure-strip")).toBeInTheDocument();
+    expect(client.latestClusters).toHaveBeenCalledWith("main");
+    expect(client.representative).toHaveBeenCalledWith("6d7b64f593559025", "main");
+    expect(screen.getByTestId("breadcrumb")).toHaveTextContent("FIFO write pointer drops its wrap bit");
+    await user.click(screen.getByTestId("back-to-clusters"));
+    expect(await screen.findByTestId("cluster-view")).toBeInTheDocument();
+  });
+
+  it("refuses a served representative that is not that run", async () => {
+    const user = userEvent.setup();
+    render(<App client={liveClient()} />);
+    await user.click(await screen.findByTestId("open-clusters"));
+    const view = await screen.findByTestId("cluster-view");
+    await user.click(within(view).getAllByTestId("cause-toggle")[0]!);
+    await user.click(within(view).getByTestId("inspect"));
+    expect(await screen.findByText("first fails at 85,000 ps", { exact: false, selector: "p.toast" })).toBeInTheDocument();
+    expect(screen.getByTestId("cluster-view")).toBeInTheDocument();
+  });
+
+  it("shows the service's reason when the representative is unavailable", async () => {
+    const user = userEvent.setup();
+    const representative = vi.fn().mockRejectedValue(
+      new ApiError("the representative report is not available", "refused", 404, "REPORT_UNAVAILABLE"));
+    render(<App client={liveClient({ representative })} />);
+    await user.click(await screen.findByTestId("open-clusters"));
+    const view = await screen.findByTestId("cluster-view");
+    await user.click(within(view).getAllByTestId("cause-toggle")[0]!);
+    await user.click(within(view).getByTestId("inspect"));
+    expect(await screen.findByText("the representative report is not available", { exact: false, selector: "p.toast" })).toBeInTheDocument();
+  });
+
+  it("says when no cluster report is stored", async () => {
+    const user = userEvent.setup();
+    const client = liveClient({ clusterBranches: vi.fn().mockResolvedValue([]) });
+    render(<App client={client} />);
+    await user.click(await screen.findByTestId("open-clusters"));
+    expect(await screen.findByTestId("run-error")).toHaveTextContent("No cluster report has been stored yet");
+    expect(client.latestClusters).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("cluster-view")).not.toBeInTheDocument();
+  });
+
+  it("asks which branch when several have a report, and keeps that branch for the representative", async () => {
+    const user = userEvent.setup();
+    const feature = { ...matching(), run_id: "feature-run", branch: "feature/fifo" };
+    const client = liveClient({
+      clusterBranches: vi.fn().mockResolvedValue([FEATURE, MAIN]),
+      latestClusters: vi.fn().mockResolvedValue(feature),
+    });
+    render(<App client={client} />);
+    await user.click(await screen.findByTestId("open-clusters"));
+    const pick = await screen.findByTestId("cluster-branch");
+    expect(client.latestClusters).not.toHaveBeenCalled(); // never guessed
+    expect(within(pick).getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "feature/fifo · 2026-12-08T06:00:00Z", "main · 2026-12-07T06:00:00Z",
+    ]);
+    await user.click(screen.getByTestId("open-clusters"));
+    const view = await screen.findByTestId("cluster-view");
+    expect(client.latestClusters).toHaveBeenCalledWith("feature/fifo");
+    expect(screen.queryByTestId("cluster-branch")).not.toBeInTheDocument();
+    await user.click(within(view).getAllByTestId("cause-toggle")[0]!);
+    await user.click(within(view).getByTestId("inspect"));
+    expect(await screen.findByTestId("failure-strip")).toBeInTheDocument();
+    expect(client.representative).toHaveBeenCalledWith("6d7b64f593559025", "feature/fifo");
+  });
+
+  it("validates a served report like a file", async () => {
+    const user = userEvent.setup();
+    const bad = fixture();
+    bad.total_artifacts = 3;
+    render(<App client={liveClient({ latestClusters: vi.fn().mockResolvedValue(bad) })} />);
+    await user.click(await screen.findByTestId("open-clusters"));
+    expect(await screen.findByTestId("load-error")).toHaveTextContent("total_artifacts must equal the number of members");
+  });
+
+  it("the client names ids only, with the token", async () => {
+    const fetchImpl = vi.fn().mockImplementation(() => Promise.resolve(new Response("{}", { status: 200 })));
+    const client = new ApiClient("http://127.0.0.1:8765", fetchImpl as unknown as typeof fetch, "t".repeat(40));
+    await client.latestClusters();
+    await client.representative("6d7b64f593559025");
+    await client.latestClusters("feature/fifo");
+    await client.representative("6d7b64f593559025", null);
+    expect(fetchImpl.mock.calls.map((c) => c[0])).toEqual([
+      "http://127.0.0.1:8765/api/clusters/latest",
+      "http://127.0.0.1:8765/api/clusters/6d7b64f593559025/representative",
+      "http://127.0.0.1:8765/api/clusters/latest?branch=feature%2Ffifo",
+      "http://127.0.0.1:8765/api/clusters/6d7b64f593559025/representative?branch=",
+    ]);
+    expect((fetchImpl.mock.calls[0]![1] as RequestInit).headers).toEqual({ Authorization: `Bearer ${"t".repeat(40)}` });
+    await expect(client.representative("../latest")).rejects.toThrow("Not a signature id");
+    expect(fetchImpl).toHaveBeenCalledTimes(4);
   });
 });

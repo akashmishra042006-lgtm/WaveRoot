@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from src.app import cli, cluster_cli
+from src.app.cluster_store import load_latest
 from src.cluster.contracts import (
     ClusterMember,
     ClusterReport,
@@ -29,6 +30,12 @@ from src.cluster.contracts import (
 from src.contracts import Provenance, ProvenanceKind
 
 MOCK = Path(__file__).parents[1] / "fixtures" / "cluster" / "mock_cluster_report.json"
+
+
+@pytest.fixture(autouse=True)
+def _own_working_directory(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A built report is stored under ./.waveroot; keep it out of the repository."""
+    monkeypatch.chdir(tmp_path_factory.mktemp("cwd"))
 
 
 def run(*argv: str) -> tuple[int, str, str]:
@@ -157,12 +164,86 @@ def test_unusable_inputs_are_exit_2(tmp_path: Path) -> None:
     assert code == 2 and "--top, --workers apply only when clustering ARTIFACTS" in err
 
 
-def test_artifacts_directory_needs_part_2(tmp_path: Path) -> None:
+def test_empty_artifacts_directory_is_unusable(tmp_path: Path) -> None:
+    """Exit 2 either way: without Part 2 the command says it needs the batch
+    runner; with it, Part 2 finds no artifacts (BatchUnusableError)."""
     code, out, err = run(str(tmp_path), "--color", "never")
     assert code == 2 and not out
-    assert "needs Phase 3 Part 2's batch runner" in err and "--report" in err
+    if cluster_cli.report_builder() is None:
+        assert "needs Phase 3 Part 2's batch runner" in err and "--report" in err
+    else:
+        assert "no artifacts found" in err and "Traceback" not in err
     code, _, err = run(str(tmp_path / "nowhere"))
     assert code == 2 and "does not exist" in err
+
+
+class FakeUnusable(Exception):
+    """Stands in for Part 2's src.cluster.options.BatchUnusableError."""
+
+
+class FakeHistoryStoreError(FakeUnusable):
+    """Stands in for its subclass HistoryStoreError."""
+
+
+def raising(error: BaseException) -> object:
+    def builder(artifacts: Path, options: cluster_cli.BuildOptions) -> ClusterReport:
+        raise error
+    return lambda: builder
+
+
+@pytest.mark.parametrize("error", [
+    FakeUnusable("no artifacts found under regression/"),
+    FakeHistoryStoreError("cannot open history database .waveroot/history.db: file is not a database"),
+])
+def test_part_2_unusable_batch_exits_2_with_its_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    monkeypatch.setattr(cluster_cli, "unusable_errors", lambda: (FakeUnusable,))
+    monkeypatch.setattr(cluster_cli, "report_builder", raising(error))
+    code, out, err = run(str(tmp_path), "--json")
+    assert code == 2 and not out  # not 1: §18.5.5 keeps 1 for failing artifacts
+    assert err == f"waveroot cluster: {error}\n"
+
+
+def test_any_other_runner_exception_exits_2_with_its_traceback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cluster_cli, "unusable_errors", lambda: (FakeUnusable,))
+    monkeypatch.setattr(cluster_cli, "report_builder", raising(KeyError("signature")))
+    code, out, err = run(str(tmp_path))
+    assert code == 2 and not out
+    assert "Traceback (most recent call last)" in err and "KeyError: 'signature'" in err
+    assert "the batch runner failed unexpectedly (KeyError: 'signature'); this is a bug" in err
+
+
+def test_unusable_errors_without_part_2_and_with_a_broken_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    real = cluster_cli.importlib.import_module
+    if cluster_cli.unusable_errors():
+        pytest.skip("Part 2 is on this branch")
+    assert cluster_cli.unusable_errors() == ()
+
+    def broken(name: str) -> object:
+        if name == "src.cluster.options":
+            raise ModuleNotFoundError("No module named 'yaml'", name="yaml")
+        return real(name)
+
+    monkeypatch.setattr(cluster_cli.importlib, "import_module", broken)
+    with pytest.raises(ModuleNotFoundError):
+        cluster_cli.unusable_errors()
+
+
+def test_history_db_defaults_under_waveroot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[cluster_cli.BuildOptions] = []
+
+    def builder(artifacts: Path, options: cluster_cli.BuildOptions) -> ClusterReport:
+        seen.append(options)
+        return report([root_cause(3, runs=2)], scanned=5)
+
+    monkeypatch.setattr(cluster_cli, "report_builder", lambda: builder)
+    assert run(str(tmp_path), "--json")[0] == 1
+    assert seen[-1].db == Path(".waveroot/history.db")
+    assert cluster_cli.BuildOptions().db == Path(".waveroot/history.db")
+    assert run("--report", str(MOCK), "--json")[0] == 1  # the default is not a stray build flag
 
 
 def test_artifacts_directory_uses_part_2s_seam(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -232,3 +313,36 @@ def test_markdown_cells_cannot_break_the_table_or_link_out() -> None:
 def test_markdown_write_failure_is_exit_2(tmp_path: Path) -> None:
     code, _, err = run("--report", str(MOCK), "--markdown", str(tmp_path / "no" / "such" / "dir.md"))
     assert code == 2 and "cannot write" in err
+
+
+# -- the cluster store -----------------------------------------------------
+
+
+def test_a_built_report_is_stored_as_its_branchs_latest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    built = report([root_cause(3, runs=2)], scanned=5).model_copy(update={"branch": "feature/x"})
+    monkeypatch.setattr(cluster_cli, "report_builder", lambda: lambda artifacts, options: built)
+    state = tmp_path / "state"
+    code, out, err = run(str(tmp_path), "--state-dir", str(state), "--json")
+    assert code == 1 and not err and ClusterReport.model_validate_json(out) == built
+    stored = load_latest(state, "feature/x")
+    assert stored is not None and stored.report == built and stored.artifacts_root == tmp_path.resolve()
+    assert load_latest(state, None) is None  # another branch's latest is untouched
+    assert run(str(tmp_path))[0] == 1
+    assert load_latest(Path(".waveroot"), "feature/x") is not None  # the default state directory
+
+
+def test_a_report_that_cannot_be_stored_is_still_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    built = report([root_cause(3, runs=2)], scanned=5)
+    monkeypatch.setattr(cluster_cli, "report_builder", lambda: lambda artifacts, options: built)
+    blocked = tmp_path / "state"
+    blocked.write_text("a file, not a directory")
+    code, out, err = run(str(tmp_path), "--state-dir", str(blocked), "--json")
+    assert code == 1 and ClusterReport.model_validate_json(out) == built  # §18.5.5: still the report's code
+    assert "warning: the report was not stored for waveroot serve" in err
+
+
+def test_rendering_a_saved_report_stores_nothing() -> None:
+    assert run("--report", str(MOCK), "--json")[0] == 1
+    assert not Path(".waveroot").exists()
+    code, _, err = run("--report", str(MOCK), "--state-dir", "s")
+    assert code == 2 and "--state-dir apply only when clustering ARTIFACTS" in err

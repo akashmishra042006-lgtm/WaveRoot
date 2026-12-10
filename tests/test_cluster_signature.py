@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import pickle
 import random
 import shutil
 import subprocess
@@ -24,6 +25,7 @@ from src.cluster.canonicalize import (
     SourceIndex,
     canonicalize,
     classify_archetype,
+    declared_trace_scope,
     normalize_rtl_path,
     relative_to_scope,
     strip_testbench_root,
@@ -48,9 +50,10 @@ def real(name: str) -> tuple[CausalReport, Path]:
     return CausalReport.model_validate(data["causal"]), REPO / "benchmarks" / data["case_id"]
 
 
-# The scope `waveroot analyze` declared for every V1 report: trace_scope_prefix ""
-# plus the manifests' top "tb" and DUT instance "dut" (src/app/adapters.py).
-V1_SCOPE = "tb.dut"
+# The scope `waveroot analyze` declared for every committed V1 report: they were
+# recorded with trace_scope_prefix "" (Verilator 5.054), and the manifests
+# declare top "tb" and DUT instance "dut". A live run reads its own prefix.
+V1_SCOPE = declared_trace_scope("", "tb", "dut")
 
 
 def sign(name: str, *, test: str | None = None, sources: SourceIndex | None = None) -> SignedArtifact:
@@ -87,15 +90,6 @@ def test_windows_and_wsl_spellings_normalize_identically() -> None:
         ("./rtl/x/../fifo.sv", None),
     ]
     assert {normalize_rtl_path(raw, root) for raw, root in spellings} == {"rtl/fifo.sv"}
-
-
-def test_windows_spelling_of_a_real_source_hashes_identically(tmp_path: Path) -> None:
-    """A cone built from a Windows-style source path equals the POSIX one."""
-    report, root = real("case_01_fifo_wrap__directed")
-    posix = canonicalize(report, SourceIndex(root))
-    windows_path = normalize_rtl_path("C:\\ci\\case\\rtl\\mutant\\fifo.sv", "C:\\ci\\case")
-    windows = posix.model_copy(update={"rtl_file": windows_path})
-    assert windows == posix
 
 
 @pytest.mark.parametrize(
@@ -174,7 +168,7 @@ endmodule
 
 
 def facts(tmp_path: Path, line: int, end: int | None = None) -> Any:
-    (tmp_path / "x.sv").write_text(SV)
+    (tmp_path / "x.sv").write_bytes(SV.encode())
     digest = hashlib.sha256(SV.encode()).hexdigest()
     return SourceIndex(tmp_path).facts("x.sv", digest, line, end or line)
 
@@ -192,7 +186,7 @@ def test_source_facts_find_module_and_enclosing_conditions(tmp_path: Path) -> No
 
 
 def test_source_facts_refuse_changed_or_missing_sources(tmp_path: Path) -> None:
-    (tmp_path / "x.sv").write_text(SV)
+    (tmp_path / "x.sv").write_bytes(SV.encode())
     with pytest.raises(CanonicalizationError) as error:
         SourceIndex(tmp_path).facts("x.sv", "0" * 64, 6, 6)
     assert error.value.code == "SOURCE_CHANGED"
@@ -305,7 +299,7 @@ def test_unlocalized_and_changed_sources_go_to_fallback_buckets(tmp_path: Path) 
     report, root = real("case_01_fifo_wrap__directed")
     changed = tmp_path / "rtl/mutant"
     changed.mkdir(parents=True)
-    (changed / "fifo.sv").write_text((root / "rtl/mutant/fifo.sv").read_text() + "// edited\n")
+    (changed / "fifo.sv").write_bytes((root / "rtl/mutant/fifo.sv").read_bytes() + b"// edited\n")
     a = sign("case_01_fifo_wrap__directed", sources=SourceIndex(tmp_path))
     assert a.member.status is MemberStatus.UNLOCALIZED
     assert a.signature.fallback_key == "canonicalize:SOURCE_CHANGED"
@@ -507,7 +501,7 @@ def test_fallback_buckets_stay_apart_and_report_validates() -> None:
     counts = {s: sum(m.status is s for c in clusters for m in c.members) for s in MemberStatus}
     ClusterReport.model_validate(dict(
         schema_version=1, provenance={"kind": "analysis", "note": "test"}, run_id="r1", commit_sha=None,
-        created_at_utc="2026-12-07T00:00:00Z", total_artifacts=len(signed),
+        created_at_utc="2026-12-07T00:00:00Z", scanned_artifacts=len(signed), total_artifacts=len(signed),
         localized_count=counts[MemberStatus.LOCALIZED], unlocalized_count=counts[MemberStatus.UNLOCALIZED],
         compile_error_count=counts[MemberStatus.COMPILE_ERROR], timeout_count=counts[MemberStatus.TIMEOUT],
         clusters=[c.model_dump(mode="json") for c in clusters],
@@ -566,10 +560,14 @@ def test_live_analyze_runs_cluster_without_mixing_bugs(tmp_path: Path) -> None:
                 cwd=REPO, capture_output=True, text=True, timeout=600, check=False,
             )
             assert proc.returncode == 1, (case, schedule, proc.stderr[-2000:])
-            report = CausalReport.model_validate(json.loads(proc.stdout)["causal"])
+            out = json.loads(proc.stdout)
+            report = CausalReport.model_validate(out["causal"])
+            manifest = json.loads((REPO / "benchmarks" / case / "manifest.json").read_text())
+            # Verilator 5.020 (CI) records "TOP.", 5.054 records "": read it, never assume it.
+            scope = declared_trace_scope(out["run"]["trace_scope_prefix"], manifest["top"], manifest["dut_instance"])
             a = sign_report(report, test_name=case, artifact_path=f"{case}/{schedule}",
                             report_path=f"{case}/{schedule}/report.json", anchor_source=AnchorSource.GOLDEN_DIFF,
-                            sources=SourceIndex(REPO / "benchmarks" / case), trace_scope=V1_SCOPE)
+                            sources=SourceIndex(REPO / "benchmarks" / case), trace_scope=scope)
             assert a.member.status is MemberStatus.LOCALIZED, (case, schedule, a.member.detail)
             signed.append(a)
     per_case = clusters_by_case(group(signed))
@@ -577,3 +575,123 @@ def test_live_analyze_runs_cluster_without_mixing_bugs(tmp_path: Path) -> None:
     assert per_case["case_01_fifo_wrap"] in (1, 2)  # 2 when Track B's rank-1 splits it (P1-T1)
     assert all(per_case[c] == 1 for c in LIVE if c != "case_01_fifo_wrap"), per_case
     assert set(clusters_by_case(group(signed, merge_same_driver=True)).values()) == {1}
+
+
+# --------------------------------------------------------------------------
+# #91 review fixes
+# --------------------------------------------------------------------------
+
+
+def test_declared_trace_scope_matches_analyze() -> None:
+    """One rule for the scope (src/app/adapters.py): prefix + top + DUT instance."""
+    assert declared_trace_scope("", "tb", "dut") == "tb.dut"
+    assert declared_trace_scope("TOP.", "tb", "dut") == "TOP.tb.dut"
+    report, root = real("case_01_fifo_wrap__directed")
+    data = report.model_dump(mode="json")
+    for node in data["nodes"]:  # the same run as Verilator 5.020 names it
+        node["signal_path"] = "TOP." + node["signal_path"]
+    for key in ("signal_path", "clock_path"):
+        data["failure"][key] = "TOP." + data["failure"][key]
+    top = CausalReport.model_validate(data)
+    assert canonicalize(top, SourceIndex(root), trace_scope=declared_trace_scope("TOP.", "tb", "dut")) == canonicalize(
+        report, SourceIndex(root), trace_scope=V1_SCOPE
+    )
+    for bad in (("TOP", "tb", "dut"), (".TOP.", "tb", "dut"), ("", "", "dut"), ("", "tb", "")):
+        with pytest.raises(CanonicalizationError) as err:
+            declared_trace_scope(*bad)
+        assert err.value.code == "SCOPE_UNDECLARED"
+
+
+def test_a_warm_source_index_pickles_for_worker_processes() -> None:
+    """Neil, #91 A: Part 2 ships indexes to ProcessPoolExecutor workers; no
+    pyslang object may be inside one, and a round trip gives the same facts."""
+    report, root = real("case_01_fifo_wrap__directed")
+    index = SourceIndex(root)
+    a = sign_report(report, test_name="t", artifact_path="a", anchor_source=None, report_path="a/r.json",
+                    sources=index, trace_scope=V1_SCOPE)
+    assert a.member.status is MemberStatus.LOCALIZED
+    clone = pickle.loads(pickle.dumps(index))
+    b = sign_report(report, test_name="t", artifact_path="a", anchor_source=None, report_path="a/r.json",
+                    sources=clone, trace_scope=V1_SCOPE)
+    assert b == a
+    assert pickle.loads(pickle.dumps(a)) == a
+
+
+def test_runs_of_one_bug_at_two_line_positions_group_together() -> None:
+    """Line numbers are not hashed, so one batch may hold the same bug before
+    and after a line shift (lines 38 and 39); grouping must not reject it."""
+    shifted_root = REPO / "tests/fixtures/cluster/line_shift"
+    before = sign("case_01_fifo_wrap__directed")
+    data = json.loads((shifted_root / "reports/case_01_fifo_wrap__directed.json").read_text())["causal"]
+    after = sign_report(CausalReport.model_validate(data), test_name="shifted", artifact_path="shifted",
+                        anchor_source=None, report_path="shifted/r.json", sources=SourceIndex(shifted_root),
+                        trace_scope=V1_SCOPE)
+    assert (before.member.top_suspect_line, after.member.top_suspect_line) == (38, 39)
+    clusters = group([before, after])
+    assert [c.blast_radius for c in clusters] == [2]
+
+
+def test_end_else_if_lines_are_conditions(tmp_path: Path) -> None:
+    src = (
+        "module m(input a, input b, output reg q);\n"
+        "always @* begin\n"
+        "  if (a) begin\n"
+        "    q = 0;\n"
+        "  end else if (b) begin\n"
+        "    q = 1;\n"
+        "  end : blk else if (a) q = 0;\n"
+        "end\n"
+        "endmodule\n"
+    ).encode()
+    (tmp_path / "m.sv").write_bytes(src)
+    index = SourceIndex(tmp_path)
+    sha = hashlib.sha256(src).hexdigest()
+    assert index.facts("m.sv", sha, 5, 5).is_condition
+    assert not index.facts("m.sv", sha, 6, 6).is_condition
+
+
+def test_non_utf8_bytes_do_not_shift_predicates(tmp_path: Path) -> None:
+    """A Latin-1 byte (0xA9) in a header comment must not move later offsets."""
+    body = b"module m(input a, output reg q);\nalways @* begin\n  if (a == 1'b1)\n    q = 1;\nend\nendmodule\n"
+    clean, latin = b"// (c) acme\n" + body, b"// \xa9 acme\n" + body
+    for name, data in (("c.sv", clean), ("l.sv", latin)):
+        (tmp_path / name).write_bytes(data)
+    index = SourceIndex(tmp_path)
+    f_clean = index.facts("c.sv", hashlib.sha256(clean).hexdigest(), 5, 5)
+    f_latin = index.facts("l.sv", hashlib.sha256(latin).hexdigest(), 5, 5)
+    assert f_clean.predicates == f_latin.predicates == ((4, "a == 1'b1"),)
+    assert f_clean.module_name == f_latin.module_name == "m"
+
+
+@pytest.mark.parametrize(
+    ("leaf", "text", "expected"),
+    [
+        ("q", "4'b1???: q <= a + b;", FailureArchetype.ARITHMETIC_OVERFLOW),  # casez wildcard, not X
+        ("q", "q <= s ? 2'b11?a:b;", FailureArchetype.UNKNOWN),
+        ("q", "q <= 4'bx1z0;", FailureArchetype.X_PROPAGATION),
+        ("q", "q <= 'x;", FailureArchetype.X_PROPAGATION),
+        ("freq_div", "freq_div <= 0;", FailureArchetype.UNKNOWN),
+        ("audio_feedback", "audio_feedback <= a + b;", FailureArchetype.ARITHMETIC_OVERFLOW),
+        ("account", "account <= 0;", FailureArchetype.UNKNOWN),
+        ("detail", "detail <= 0;", FailureArchetype.UNKNOWN),
+        ("wptr", "wptr <= 0;", FailureArchetype.COUNTER_OR_PTR_WRAP),
+        ("rd_cnt_q", "rd_cnt_q <= 0;", FailureArchetype.COUNTER_OR_PTR_WRAP),
+        ("s_ready", "s_ready <= 0;", FailureArchetype.HANDSHAKE_DROP),
+        ("full_q", "full_q <= 1'b0;", FailureArchetype.HANDSHAKE_DROP),
+    ],
+)
+def test_archetype_names_match_whole_segments(leaf: str, text: str, expected: FailureArchetype) -> None:
+    assert classify_archetype(leaf, text, is_condition=False) is expected
+
+
+def test_truncated_reports_share_one_bucket_with_or_without_suspects() -> None:
+    report, root = real("case_01_fifo_wrap__directed")
+    data = report.model_dump(mode="json")
+    data.update(truncated=True, diagnostics=[{"code": "SLICE_DEPTH_LIMIT", "message": "depth"}])
+    with_suspects = CausalReport.model_validate(data)
+    data.update(suspects=[], assertions=[])
+    without = CausalReport.model_validate(data)
+    common: dict[str, Any] = dict(test_name="t", artifact_path="a", anchor_source=None, report_path="a/r.json",
+                                  sources=SourceIndex(root), trace_scope=V1_SCOPE)
+    keys = {sign_report(r, **common).signature.fallback_key for r in (with_suspects, without)}
+    assert keys == {"fail:truncated"}

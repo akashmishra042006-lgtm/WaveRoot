@@ -29,3 +29,6 @@ ui/dist/
 artifacts/
 obj_dir/
 .waveroot-cache/
+# Local state: stored cluster reports and the drift history database (spec §18.4).
+# The .waveroot.yml config file is a different name and stays trackable.
+.waveroot/
