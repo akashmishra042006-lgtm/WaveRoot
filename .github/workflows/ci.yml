@@ -7,6 +7,8 @@
 #                 Track A <-> benchmark self-check agreement tests
 #   - ui:         behavior tests, strict build, and a Chrome layout check at
 #                 1440/1024/768/375 px (screenshots uploaded as an artifact)
+#   - windows:    the PicoRV32 patch tests with core.autocrlf=true, as Git for
+#                 Windows sets it; Linux cannot see CRLF written by git apply
 #
 # Integration tests FAIL rather than skip when a required tool is missing
 # (spec.md section 13), so a green simulators job means the tools really ran.
@@ -41,6 +43,28 @@ jobs:
         run: uv run mypy src/
       - name: Unit tests
         run: uv run pytest -m "not integration" -q
+
+  windows:
+    name: Windows · PicoRV32 patches (autocrlf)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Install locked dependencies
+        run: uv sync --locked
+      - name: Patch tests (no simulator)
+        # Force core.autocrlf=true whatever the runner image sets, so this job
+        # always tests the setting that wrote CRLF into the patched core (#96,
+        # #106). The vendored-core test checks .gitattributes kept LF on checkout.
+        shell: bash
+        env:
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: "true"
+        run: >-
+          uv run pytest -q tests/track_c/test_picorv32.py
+          -k "test_vendored_core_is_the_pinned_upstream_file or test_patch_changes_exactly_the_graded_line"
 
   simulators:
     name: Simulators · Verilator, Icarus, GTKWave
