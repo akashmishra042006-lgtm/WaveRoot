@@ -1005,6 +1005,17 @@ signature); it is not analysis output.
    the artifacts root).
 5. `suggested_sva` reuses schema-1 `CandidateAssertion`, so an unvalidated
    assertion is never shown as validated.
+6. **Same register.** `same_register_as` lists, sorted, the other clusters in
+   the report whose cone drives the same register: equal `rtl_file`,
+   `module_name`, `signal_stem` and `archetype`
+   (`NormalizedCone.driver_key()`). Validation recomputes it from the cones, so
+   it can't be missing or stale. Fallback buckets list none.
+   - It is a display link, never a merge. The clusters may be one bug that
+     Track B ranked differently by seed (the FIFO bug splits between lines 38
+     and 40 of `wptr`), or two bugs in one register.
+   - Displays show it ("same register as …"). That is what makes a
+     same-register split visible to users, which the Phase 3 gate relies on
+     (`docs/phase3_gate.md`, D1 and G6).
 
 ### 18.4 Drift
 
