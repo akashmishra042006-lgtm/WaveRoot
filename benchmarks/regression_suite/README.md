@@ -4,14 +4,32 @@ A generated nightly regression of the four Phase 1 benchmark cases, with ground
 truth, for `waveroot cluster` (spec §18) to collapse into root causes.
 
 ```sh
-uv run python -m benchmarks.regression_suite.generate --out DIR [--seeds 6] [--cases case_01_fifo_wrap ...]
+uv run python -m benchmarks.regression_suite.generate --out DIR [--seeds 10] [--cases case_01_fifo_wrap ...]
 ```
 
 For each case and seed, the generator writes one fresh stimulus schedule. It
 then runs both the mutant and the correct variant through the real analysis
 path: Track A's comparison and Track B's causal engine, bounded, exactly as
 `waveroot analyze --json` does. Each run record is one artifact. The default is
-6 seeds per case: 24 schedules and 48 runs.
+10 seeds per case: 40 schedules and 80 runs.
+
+## Failure target
+
+Agreed on #96 (decision 1):
+- **Target:** at least 24 failing runs over the full suite, and at least 5
+  failing mutant runs per bug. One run per bug can't show whether a bug is
+  split across clusters, so the per-bug floor matters as much as the total.
+- **Default:** 10 seeds per case. The first run, with 6 seeds, gave 19 failing
+  runs, and MAC overflow failed on only 3 of 6, so 6 was short.
+- **If a run misses the target, raise `--seeds`. Never hand-pick seeds.**
+  Schedule `rs_NN` depends only on the case and `NN`, so a higher count keeps
+  every earlier schedule and adds new ones. Choosing which seeds to keep would
+  bias the grade. Report the count that first meets the target, as found.
+
+`expected_clusters.json` records the outcome under `target`: `met`,
+`failing_with_bug` and `bugs_below_floor`. The generator prints a warning on a
+miss but still exits 0, because the directory it wrote is valid. A `--cases`
+subset is held to the per-bug floor only (`min_failing` is `null`).
 
 ## Layout
 
