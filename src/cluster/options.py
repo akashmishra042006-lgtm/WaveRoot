@@ -47,15 +47,19 @@ class BuildOptions:
       and saved causal reports are already analyzed and do not use them, except
       that a saved bare ``CausalReport`` is signed against the ``rtl`` source
       root and ``trace_scope``.
-    * ``workers``: artifacts processed at once. Track B runs in a killable child
-      process per artifact (``src.app.bounded``), so workers are threads that
-      each wait on one child.
+    * ``workers``: artifacts signed at once, by threads. They share one
+      locked ``SourceIndex`` per source root, so each source file is parsed
+      once whatever the count; an anchor capture's Track B analysis runs in a
+      killable child process the thread waits on (``src.app.bounded``). The
+      report is identical for every ``workers`` value (gate G4 as restated on
+      #108).
     * ``db``: the history database for drift (spec §18.4); ``None`` leaves
       every cluster's drift ``unknown``.
     * ``case_dirs``: extra directories searched for ``<case_id>/manifest.json``
       when a run record's case is not under ``ARTIFACTS_DIR/cases``.
-    * ``run_id``/``created_at_utc``: injected for deterministic output; by
-      default the current UTC time and a random suffix.
+    * ``run_id``/``created_at_utc``: by default the current UTC time, and a
+      run id derived from it and the inputs (``src.cluster.batch``), so the
+      same inputs at the same time give the same report.
     """
 
     rtl: tuple[Path, ...] = ()

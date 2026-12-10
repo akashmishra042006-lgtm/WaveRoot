@@ -1,7 +1,10 @@
 """History of cluster runs, drift classification, and saved reports (spec §18.4).
 
 ``HistoryStore`` keeps ``.waveroot/history.db`` (stdlib ``sqlite3``, WAL mode,
-busy timeout). Per spec §18.4.4 it holds **no RTL files, waveforms or logs**:
+busy timeout). Per spec §18.4.4 it holds **no RTL files, waveforms or logs**,
+and since it does hold design names and (by default) normalized statement
+text, the file is created 0600 and ``.waveroot/`` gets a ``.gitignore``
+(``src.private_output``):
 
 * ``runs``: run id, branch, commit, time, cluster schema version, scanned count;
 * ``signatures``: per ``(cluster_schema_version, signature_id)`` the kind, the
@@ -25,8 +28,11 @@ its own signature id plus its merged ones.
 * ``flaky``: an id occurred earlier in the window, not in the previous run,
   and some run after that occurrence cleared it.
 * ``resolved`` (listed in ``ClusterReport.resolved``, never a cluster): an id
-  that occurred in the previous run, occurs in no current cluster, and the
-  current run clears it.
+  that occurred anywhere in the window, occurs in no current cluster, was not
+  cleared by any stored run after its latest occurrence (so it is reported
+  resolved once), and the current run clears it. ``last_seen_commit`` and
+  ``last_blast_radius`` describe that latest occurrence. So "failed, then not
+  run, then passed" reports ``resolved`` on the run that passed.
 
 A run **clears** an id when every test that failed with it at its occurrence
 was scanned in that run and passed, and none of those tests failed. A test
@@ -37,9 +43,19 @@ transaction that classifies it, after the report is built), so they cannot
 create gaps. ``first_seen_commit`` is the commit of the earliest stored
 occurrence on the branch (this run's commit for ``new``).
 
+Test identity is ``TestOutcome.test_name``, which discovery derives one way per
+artifact kind whether or not the file could be read (``src.cluster.discovery``:
+a run record's location under the artifacts root, an anchor capture's cocotb
+test name).
+
 Classification and recording happen in one ``BEGIN IMMEDIATE`` transaction,
 so two concurrent ``waveroot cluster --db`` runs serialize instead of both
-reading the same "previous run".
+reading the same "previous run". Opening retries the switch to WAL mode while
+another process holds the new database (SQLite's busy handler does not cover
+that pragma), up to ``BUSY_TIMEOUT_MS``. The store's version and source mode
+are checked before any schema statement runs, so an older build never alters
+a newer database, and a SQLite file that is not a WaveRoot history database is
+refused untouched.
 
 Full ``ClusterReport`` files are not kept here: Track C's
 ``src/app/cluster_store.py`` owns them (``.waveroot/clusters/``), agreed on #94.
@@ -47,7 +63,9 @@ Full ``ClusterReport`` files are not kept here: Track C's
 
 from __future__ import annotations
 
+import random
 import sqlite3
+import time
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -64,6 +82,7 @@ from src.cluster.contracts import (
     SignatureKind,
 )
 from src.cluster.options import DEFAULT_LOOKBACK_RUNS, HistoryStoreError
+from src.private_output import create_private, protect_state_dir
 
 STORE_VERSION: Final = 1
 BUSY_TIMEOUT_MS: Final = 30_000
@@ -138,6 +157,77 @@ def _branch_key(branch: str | None) -> str:
     return branch or ""
 
 
+def _prepare_private_file(path: Path) -> None:
+    """Create the database file 0600 before SQLite opens it, so its ``-wal`` and
+    ``-shm`` files (which take its mode) are private too. Under ``.waveroot/``
+    the folder also gets its ``.gitignore``. ``create_private`` only ever
+    creates, so a database another run just created is left as it is."""
+    protect_state_dir(path.parent)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    create_private(path)
+
+
+_SQLITE_BUSY: Final = 5
+_SQLITE_LOCKED: Final = 6
+
+
+def _is_busy(error: sqlite3.Error) -> bool:
+    code = getattr(error, "sqlite_errorcode", None)
+    if isinstance(code, int):
+        return code & 0xFF in (_SQLITE_BUSY, _SQLITE_LOCKED)
+    text = str(error).lower()
+    return "locked" in text or "busy" in text
+
+
+def _enable_wal(connection: sqlite3.Connection, deadline: float) -> None:
+    """``PRAGMA journal_mode = WAL``, retried while another connection holds
+    the database: the first switch needs an exclusive lock, and SQLite's busy
+    handler does not wait for it (two runs opening a new database at once)."""
+    while True:
+        try:
+            row = connection.execute("PRAGMA journal_mode = WAL").fetchone()
+        except sqlite3.OperationalError as error:
+            if not _is_busy(error) or time.monotonic() >= deadline:
+                raise
+            time.sleep(random.uniform(0.005, 0.05))
+            continue
+        mode = str(row[0]).lower() if row else None
+        if mode != "wal":
+            raise sqlite3.OperationalError(f"the database cannot use WAL journaling (journal mode {mode!r})")
+        return
+
+
+def _initialise(connection: sqlite3.Connection, path: Path, mode: str) -> None:
+    """Check, then (for a new database) create, inside the caller's transaction."""
+    tables = {
+        name
+        for (name,) in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+        )
+    }
+    if "meta" in tables:
+        meta = dict(connection.execute("SELECT key, value FROM meta").fetchall())
+        if meta.get("store_version") != str(STORE_VERSION):
+            raise HistoryStoreError(
+                f"{path} has history store version {meta.get('store_version')!r}; this code reads {STORE_VERSION}"
+            )
+        if meta.get("history_without_source") != mode:
+            stored = "without" if meta.get("history_without_source") == "1" else "with"
+            raise HistoryStoreError(
+                f"{path} keeps history {stored} source text; a run with the other setting would mix modes "
+                "(spec §18.4.4). Use the same --history-without-source setting, or another database."
+            )
+        return
+    if tables:
+        raise HistoryStoreError(f"{path} is a SQLite database but not a WaveRoot history database")
+    for statement in filter(str.strip, _SCHEMA.split(";")):
+        connection.execute(statement)
+    connection.executemany(
+        "INSERT INTO meta (key, value) VALUES (?, ?)",
+        [("store_version", str(STORE_VERSION)), ("history_without_source", mode)],
+    )
+
+
 class HistoryStore:
     """One open history database. Use :meth:`open` as a context manager."""
 
@@ -154,41 +244,26 @@ class HistoryStore:
         database of a version this code reads, or was created with the other
         ``history_without_source`` setting (spec §18.4.4: modes never mix).
         """
+        deadline = time.monotonic() + BUSY_TIMEOUT_MS / 1000
         try:
-            path.parent.mkdir(parents=True, exist_ok=True)
+            _prepare_private_file(path)
             connection = sqlite3.connect(path, timeout=BUSY_TIMEOUT_MS / 1000, isolation_level=None)
         except (OSError, sqlite3.Error) as error:
             raise HistoryStoreError(f"cannot open history database {path}: {error}") from None
         try:
             try:
                 connection.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
-                connection.execute("PRAGMA journal_mode = WAL")
+                _enable_wal(connection, deadline)
                 connection.execute("PRAGMA foreign_keys = ON")
                 connection.execute("BEGIN IMMEDIATE")
-                for statement in filter(str.strip, _SCHEMA.split(";")):
-                    connection.execute(statement)
-                meta = dict(connection.execute("SELECT key, value FROM meta").fetchall())
-                mode = "1" if without_source else "0"
-                if not meta:
-                    connection.executemany(
-                        "INSERT INTO meta (key, value) VALUES (?, ?)",
-                        [("store_version", str(STORE_VERSION)), ("history_without_source", mode)],
-                    )
+                _initialise(connection, path, "1" if without_source else "0")
                 connection.execute("COMMIT")
-            except sqlite3.Error as error:
+            except (sqlite3.Error, HistoryStoreError) as error:
                 if connection.in_transaction:
                     connection.execute("ROLLBACK")
+                if isinstance(error, HistoryStoreError):
+                    raise
                 raise HistoryStoreError(f"{path} is not a usable WaveRoot history database: {error}") from None
-            if meta and meta.get("store_version") != str(STORE_VERSION):
-                raise HistoryStoreError(
-                    f"{path} has history store version {meta.get('store_version')!r}; this code reads {STORE_VERSION}"
-                )
-            if meta and meta.get("history_without_source") != mode:
-                stored = "without" if meta.get("history_without_source") == "1" else "with"
-                raise HistoryStoreError(
-                    f"{path} keeps history {stored} source text; a run with the other setting would mix modes "
-                    "(spec §18.4.4). Use the same --history-without-source setting, or another database."
-                )
             yield cls(connection, without_source=without_source)
         finally:
             connection.close()
@@ -318,24 +393,30 @@ class HistoryStore:
                 )
 
             resolved: list[ResolvedSignature] = []
-            if window:
-                previous = window[0]
-                for sid, failures in sorted(occurrences[previous.seq].items()):
-                    if sid in current_ids:
-                        continue
-                    if not self._clears({sid}, outcomes_of(previous.seq), outcomes):
-                        continue
-                    kind, label, signature = self._signature(sid)
-                    resolved.append(
-                        ResolvedSignature(
-                            signature_id=sid,
-                            kind=kind,
-                            human_label=label if signature is None else signature.human_label,
-                            signature=signature,
-                            last_seen_commit=previous.commit_sha,
-                            last_blast_radius=failures,
-                        )
+            latest_of: dict[str, _Run] = {}  # each id in the window -> the newest run it occurred in
+            for run in window:
+                for sid in occurrences[run.seq]:
+                    latest_of.setdefault(sid, run)
+            for sid, at in sorted(latest_of.items()):
+                if sid in current_ids:
+                    continue
+                ids = {sid}
+                before = outcomes_of(at.seq)
+                if any(self._clears(ids, before, outcomes_of(r.seq)) for r in window if r.seq > at.seq):
+                    continue  # already cleared, so already reported resolved
+                if not self._clears(ids, before, outcomes):
+                    continue
+                kind, label, signature = self._signature(sid)
+                resolved.append(
+                    ResolvedSignature(
+                        signature_id=sid,
+                        kind=kind,
+                        human_label=label if signature is None else signature.human_label,
+                        signature=signature,
+                        last_seen_commit=at.commit_sha,
+                        last_blast_radius=occurrences[at.seq][sid],
                     )
+                )
         except sqlite3.Error as error:
             raise HistoryStoreError(f"cannot read history: {error}") from None
         return DriftResult(tuple(labelled), tuple(resolved))

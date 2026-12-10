@@ -1,4 +1,4 @@
-"""Cluster a regression's artifacts into a ``ClusterReport`` (spec Â§18; Phase 3 Part 2).
+"""Cluster a regression's artifacts into a ``ClusterReport`` (spec §18; Phase 3 Part 2).
 
 ``build_cluster_report(artifacts_dir, options)`` is the seam ``waveroot cluster
 ARTIFACTS_DIR`` calls (#94):
@@ -17,17 +17,27 @@ ARTIFACTS_DIR`` calls (#94):
    * an anchor capture is resolved and analyzed with Track C's
      ``resolve_anchor``, which runs Track B in a killable child process bounded
      by ``options.trace_timeout_s`` (``src/app/bounded.py``). Its report is
-     written under ``ARTIFACTS_DIR/.waveroot/cluster/reports/<run_id>/`` when it
-     is a cluster's representative, so ``representative_report_path`` names a
-     file inside the artifacts root.
+     written to ``ARTIFACTS_DIR/.waveroot/clusters/reports/<run_id>/<the
+     capture's own relative path>`` when it is a cluster's representative, so
+     ``representative_report_path`` names a file inside the artifacts root. The
+     file is written 0600 and atomically, and ``.waveroot/`` gets a
+     ``.gitignore`` (``src.private_output``): it holds the design's names and
+     statements. A read-only artifacts folder therefore makes a batch with
+     anchor representatives unusable (exit 2).
 
    One artifact that is unreadable, fails to build, times out or raises
    becomes a member of its fallback bucket with a ``detail``; it never aborts
-   the batch (spec Â§18.5.5).
+   the batch (spec §18.5.5).
 3. **Group** with Part 1's ``group``.
 4. **Drift**: with ``options.db``, classify against and record into the
    history store in one transaction (``src.cluster.store``); without it every
    cluster's drift is ``unknown``.
+
+``run_id`` defaults to ``<created_at_utc, compact>-<8 hex>``, the hex being a
+hash of the creation time, branch, commit, the options that change the result
+and every scanned artifact's path and bytes: the same inputs give the same
+report (spec §18.5.4). Recording the same run twice in one history database is
+refused as a duplicate ``run_id``.
 
 Workers are threads. Track B's expensive work already runs in a separate,
 killable interpreter per artifact (the ``src/app/bounded.py`` convention:
@@ -44,8 +54,9 @@ needs a Track C seam in ``src/app/anchor.py``; it is ticket P2-T1 in
 
 from __future__ import annotations
 
+import hashlib
 import json
-import secrets
+import os
 import threading
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
@@ -71,7 +82,8 @@ from src.cluster.grouper import group
 from src.cluster.options import BatchUnusableError, BuildOptions
 from src.cluster.signature import SignedArtifact, sign_report, sign_without_report
 from src.cluster.store import HistoryStore, TestOutcome
-from src.contracts import AnchorSource, CausalReport, Provenance, ProvenanceKind
+from src.contracts import AnalysisStatus, AnchorSource, CausalReport, Provenance, ProvenanceKind
+from src.private_output import protect_state_dir, write_private
 
 __all__ = ["BuildOptions", "as_build_options", "build_cluster_report", "sign_artifact", "signed_batch"]
 
@@ -122,12 +134,18 @@ class _Context:
             return self._indexes[key]
 
     def case(self, case_id: str) -> _CaseContext | None:
+        """The case directory named ``case_id`` under ``cases/`` or a case
+        directory; ``None`` for a name that is not one plain path component or
+        that resolves outside its base (a record cannot point elsewhere)."""
         with self._lock:
             if case_id in self._cases:
                 return self._cases[case_id]
         found: _CaseContext | None = None
-        for base in (self.root / "cases", *self.options.case_dirs):
+        plain = case_id not in ("", ".", "..") and not any(c in case_id for c in "/\\:\0")
+        for base in (self.root / "cases", *self.options.case_dirs) if plain else ():
             manifest_path = base / case_id / "manifest.json"
+            if not manifest_path.resolve().is_relative_to(base.resolve()):
+                continue
             if manifest_path.is_file():
                 try:
                     found = _CaseContext(manifest_path.parent.resolve(), load_manifest(manifest_path))
@@ -175,21 +193,20 @@ def _sign_causal(
     anchor_source: AnchorSource | None,
     key_prefix: str,
 ) -> SignedArtifact:
-    try:
-        return sign_report(
-            report,
-            test_name=artifact.test_name,
-            artifact_path=artifact.rel_path,
-            anchor_source=anchor_source,
-            report_path=report_path,
-            sources=ctx.index(source_root),
-            trace_scope=trace_scope,
-            unnamed_root=ctx.options.unnamed_root if trace_scope is None else None,
-            localize_truncated=ctx.options.localize_truncated,
-        )
-    except ValueError as error:  # a pass report under a failing artifact
-        return _fallback(artifact, MemberStatus.UNLOCALIZED, f"{key_prefix}:causal_{report.status.value}",
-                         str(error), anchor_source=anchor_source)
+    if report.status is AnalysisStatus.PASS:  # a passing report under a failing artifact
+        return _fallback(artifact, MemberStatus.UNLOCALIZED, f"{key_prefix}:causal_pass",
+                         "the artifact failed but its causal report says pass", anchor_source=anchor_source)
+    return sign_report(
+        report,
+        test_name=artifact.test_name,
+        artifact_path=artifact.rel_path,
+        anchor_source=anchor_source,
+        report_path=report_path,
+        sources=ctx.index(source_root),
+        trace_scope=trace_scope,
+        unnamed_root=ctx.options.unnamed_root if trace_scope is None else None,
+        localize_truncated=ctx.options.localize_truncated,
+    )
 
 
 def _diagnostic_codes(data: Mapping[str, Any]) -> list[tuple[str, str]]:
@@ -264,8 +281,8 @@ def _sign_causal_report(artifact: Artifact, ctx: _Context) -> SignedArtifact:
 
 
 def _planned_report_path(ctx: _Context, artifact: Artifact) -> str:
-    flat = artifact.rel_path.removesuffix(".json").replace("/", "__")
-    return f"{OUTPUT_DIR}/reports/{ctx.run_id}/{flat}.json"
+    """Mirrors the capture's own relative path, so two captures never share one."""
+    return f"{OUTPUT_DIR}/{ctx.run_id}/{artifact.rel_path}"
 
 
 def _resolve(path: Path, inputs: AnalysisInputs) -> AnchorOutcome:
@@ -322,7 +339,7 @@ _SIGNERS: Final[dict[ArtifactKind, Callable[[Artifact, _Context], SignedArtifact
 
 
 def sign_artifact(artifact: Artifact, ctx: _Context) -> SignedArtifact:
-    """Sign one failing artifact; never raises for a bad artifact (spec Â§18.5.5)."""
+    """Sign one failing artifact; never raises for a bad artifact (spec §18.5.5)."""
     if artifact.problem is not None:
         return _fallback(artifact, MemberStatus.UNLOCALIZED, f"discovery:{artifact.problem}",
                          artifact.detail or artifact.problem)
@@ -361,16 +378,42 @@ def _commit(sha: str | None) -> str | None:
 
 
 def _write_representatives(root: Path, clusters: tuple[FailureCluster, ...], ctx: _Context) -> None:
+    """Write each anchor cluster's representative report: 0600, via a temporary
+    file and ``os.replace``, under a ``.waveroot/`` that keeps itself out of git."""
     for cluster in clusters:
         path = cluster.representative_report_path
         if path is None or path not in ctx.analyzed:
             continue
         target = root / path
+        temporary = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
         try:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(ctx.analyzed[path].model_dump_json(indent=2) + "\n", encoding="utf-8")
+            # The artifacts root's own .waveroot/ (the mirrored path may hold another).
+            protect_state_dir(root / OUTPUT_DIR)
+            target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            write_private(temporary, ctx.analyzed[path].model_dump_json(indent=2) + "\n")
+            os.replace(temporary, target)
         except OSError as error:
+            temporary.unlink(missing_ok=True)
             raise BatchUnusableError(f"cannot write representative report {target}: {error}") from None
+
+
+_RUN_ID_OPTIONS: Final = (
+    "rtl", "top", "rtl_root", "trace_scope", "unnamed_root", "trace_timeout_s", "case_dirs",
+    "localize_truncated", "fuzzy_threshold", "merge_same_driver", "history_without_source", "lookback_runs",
+)
+
+
+def _default_run_id(created: str, options: BuildOptions, commit_sha: str | None, found: Discovery) -> str:
+    """``<compact created>-<8 hex>``: a hash of everything that decides the report."""
+    payload = {
+        "created_at_utc": created,
+        "branch": options.branch,
+        "commit_sha": commit_sha,
+        "options": {name: str(getattr(options, name)) for name in _RUN_ID_OPTIONS},
+        "artifacts": [[a.rel_path, a.sha256, a.problem] for a in found.artifacts],
+    }
+    digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()[:8]
+    return f"{created.replace('-', '').replace(':', '')}-{digest}"
 
 
 def as_build_options(options: object) -> BuildOptions:
@@ -394,7 +437,7 @@ def as_build_options(options: object) -> BuildOptions:
 
 
 def build_cluster_report(artifacts_dir: Path, options: BuildOptions | object) -> ClusterReport:
-    """Discover, sign, group and (with ``options.db``) classify drift. Spec Â§18.
+    """Discover, sign, group and (with ``options.db``) classify drift. Spec §18.
 
     ``options`` may also be the CLI's own options dataclass (see
     :func:`as_build_options`). Raises ``BatchUnusableError`` (exit 2) for a
@@ -408,13 +451,13 @@ def build_cluster_report(artifacts_dir: Path, options: BuildOptions | object) ->
     root = artifacts_dir.resolve()
     commit_sha = _commit(options.commit_sha)
     created = options.created_at_utc or _now_utc()
-    run_id = options.run_id or f"{created.replace('-', '').replace(':', '')}-{secrets.token_hex(4)}"
 
     found = discover(root)
     if found.scanned == 0:
         raise BatchUnusableError(
             f"no artifacts found under {artifacts_dir} (run records, causal reports or anchor captures)"
         )
+    run_id = options.run_id or _default_run_id(created, options, commit_sha, found)
     ctx = _Context(root, options, run_id)
     signed = signed_batch(found, ctx)
     clusters = group(signed, fuzzy_threshold=options.fuzzy_threshold, merge_same_driver=options.merge_same_driver)

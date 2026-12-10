@@ -24,12 +24,33 @@ What counts, and what does not:
   broken artifact is not evidence that its run passed.
 * Any other JSON (manifests, goldens, ``expected_clusters.json``) is ignored
   and listed in ``Discovery.ignored``.
-* The batch runner's own outputs under ``.waveroot/cluster/`` and every other
+* WaveRoot's own cluster output under ``.waveroot/clusters/`` (the batch's
+  representative reports and Track C's stored cluster reports) and every other
   hidden directory except ``.waveroot`` are skipped.
+* A file larger than ``MAX_ARTIFACT_BYTES``, or JSON nested too deeply to
+  parse, never fails the batch. One whose location makes it an artifact (a
+  ``report.json``, a file in ``anchors/``) is a failing artifact with
+  ``problem`` ``UNREADABLE``; any other is ignored like any unparseable JSON.
+* A file symlink that resolves outside ``root`` is not followed (it is listed
+  in ``Discovery.ignored``); directory symlinks are never followed.
 
-Duplicates are removed deterministically: a symlink or hard link to a file
-already seen, or a byte-identical copy, keeps only the first path in sorted
-order and is listed in ``Discovery.duplicates``.
+**Test identity** (the ``test_name`` drift compares across runs, spec §18.4.3)
+is one rule per kind, the same whether or not the file can be read:
+
+* a run record: its location relative to ``root``, without ``/report.json``
+  (or ``.json``), e.g. ``runs/case_02_axi_skid/directed/mutant``. A regression
+  that writes each test's record to the same path every run keeps its
+  identity; to show a fix, the passing record goes where the failing one was;
+* a saved ``CausalReport``: its relative path without ``.json``;
+* an anchor capture: the capture's own ``test_name`` (the cocotb test), so
+  cocotb's ``results.xml`` can later name the passing tests (P2-T5). A capture
+  that cannot be read is named by its path, so it never clears an earlier
+  failure of a test it cannot be shown to be.
+
+Duplicates are removed deterministically, keeping the first path in sorted
+order and listing the rest in ``Discovery.duplicates``: a symlink or hard link
+to a file already seen, or a byte-identical copy **with the same test
+identity** (two tests that happen to save identical reports are both kept).
 
 Paths are POSIX and relative to ``root``. A ``:`` or ``\\`` in a file name,
 which the cluster contract's paths cannot hold, is percent-encoded
@@ -41,20 +62,23 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import Final, cast
+from typing import Final
 
 from src.app.service import RECORD_NAME, load_report
 from src.contracts import AnalysisStatus, CausalReport
 
-OUTPUT_DIR: Final = ".waveroot/cluster"
+OUTPUT_DIR: Final = ".waveroot/clusters/reports"  # beside Track C's .waveroot/clusters/ store
+SKIPPED_DIR: Final = ".waveroot/clusters"
 RUN_RECORD_FILE: Final = "report.json"
+MAX_ARTIFACT_BYTES: Final = 256 * 1024 * 1024
 _CAUSAL_KEYS: Final = frozenset({"schema_version", "status", "provenance", "suspects", "nodes"})
 
 __all__ = [
+    "MAX_ARTIFACT_BYTES",
     "OUTPUT_DIR",
     "Artifact",
     "ArtifactKind",
@@ -86,6 +110,7 @@ class Artifact:
     failing: bool
     problem: str | None = None
     detail: str | None = None
+    sha256: str | None = None  # of the file's bytes; None when it could not be read
 
 
 @dataclass(frozen=True)
@@ -114,7 +139,7 @@ def contract_path(rel_posix: str) -> str:
 
 
 def _walk(root: Path) -> Iterator[Path]:
-    output = tuple(OUTPUT_DIR.split("/"))
+    output = tuple(SKIPPED_DIR.split("/"))
     for current, dirs, files in os.walk(root):
         here = Path(current)
         rel_parts = here.relative_to(root).parts
@@ -133,10 +158,8 @@ def _walk(root: Path) -> Iterator[Path]:
                 yield here / name
 
 
-def _test_name_of_record(data: Mapping[str, object], rel: str) -> str:
-    parts = [data.get("case_id"), data.get("schedule"), data.get("variant")]
-    if all(isinstance(p, str) and p for p in parts):
-        return "/".join(cast(list[str], parts))
+def _test_name_of_record(rel: str) -> str:
+    """A run record's test identity: where it lives, readable or not."""
     return rel.removesuffix("/" + RUN_RECORD_FILE).removesuffix(".json")
 
 
@@ -148,42 +171,71 @@ def _test_name_of_capture(data: object) -> str | None:
     return name if isinstance(name, str) and name else None
 
 
-def _classify(path: Path, rel: str, raw: bytes) -> Artifact | None:
+def _recognized_kind(path: Path) -> ArtifactKind | None:
+    """The kind a file is by its location alone, before reading it."""
+    if path.parent.name == "anchors":
+        return ArtifactKind.ANCHOR
+    if path.name == RUN_RECORD_FILE:
+        return ArtifactKind.RUN_RECORD
+    return None
+
+
+def _unreadable(kind: ArtifactKind, path: Path, rel: str, detail: str, digest: str | None = None) -> Artifact:
+    name = _test_name_of_record(rel) if kind is ArtifactKind.RUN_RECORD else rel.removesuffix(".json")
+    return Artifact(kind, path, rel, name, True, "UNREADABLE", detail, digest)
+
+
+def _classify(path: Path, rel: str, raw: bytes, digest: str) -> Artifact | None:
+    try:
+        return _classify_parsed(path, rel, raw, digest)
+    except (RecursionError, MemoryError) as error:  # nested too deeply to parse: never a batch failure
+        kind = _recognized_kind(path)
+        if kind is None:
+            return None  # like any other .json that cannot be parsed
+        return _unreadable(kind, path, rel, f"cannot be parsed: {type(error).__name__}", digest)
+
+
+def _classify_parsed(path: Path, rel: str, raw: bytes, digest: str) -> Artifact | None:
     stem = rel.removesuffix(".json")
     if path.parent.name == "anchors":
         try:
             data = json.loads(raw)
         except ValueError as error:
-            return Artifact(ArtifactKind.ANCHOR, path, rel, stem, True, "UNREADABLE", f"not JSON: {error}")
+            return _unreadable(ArtifactKind.ANCHOR, path, rel, f"not JSON: {error}", digest)
         name = _test_name_of_capture(data)
         if name is None:
-            return Artifact(ArtifactKind.ANCHOR, path, rel, stem, True, "UNREADABLE",
-                            "not a WaveRoot failure capture (no test_name)")
-        return Artifact(ArtifactKind.ANCHOR, path, rel, name, True)
+            return _unreadable(ArtifactKind.ANCHOR, path, rel, "not a WaveRoot failure capture (no test_name)", digest)
+        return Artifact(ArtifactKind.ANCHOR, path, rel, name, True, sha256=digest)
     try:
         data = json.loads(raw)
     except ValueError as error:
         if path.name == RUN_RECORD_FILE:
-            name = rel.removesuffix("/" + RUN_RECORD_FILE).removesuffix(".json")
-            return Artifact(ArtifactKind.RUN_RECORD, path, rel, name, True, "UNREADABLE",
-                            f"{RUN_RECORD_FILE} is not JSON ({len(raw)} bytes): {error}")
+            return _unreadable(ArtifactKind.RUN_RECORD, path, rel,
+                               f"{RUN_RECORD_FILE} is not JSON ({len(raw)} bytes): {error}", digest)
         return None
     if not isinstance(data, dict):
         return None
     if data.get("record") == RECORD_NAME:
-        name = _test_name_of_record(data, rel)
+        name = _test_name_of_record(rel)
         try:
             load_report(path)
         except (OSError, ValueError, KeyError, TypeError) as error:
-            return Artifact(ArtifactKind.RUN_RECORD, path, rel, name, True, "INVALID_RECORD", str(error))
-        return Artifact(ArtifactKind.RUN_RECORD, path, rel, name, data.get("status") != AnalysisStatus.PASS.value)
+            return Artifact(ArtifactKind.RUN_RECORD, path, rel, name, True, "INVALID_RECORD", str(error), digest)
+        failing = data.get("status") != AnalysisStatus.PASS.value
+        return Artifact(ArtifactKind.RUN_RECORD, path, rel, name, failing, sha256=digest)
     if _CAUSAL_KEYS <= data.keys():
         try:
             report = CausalReport.model_validate(data)
         except ValueError as error:
-            return Artifact(ArtifactKind.CAUSAL_REPORT, path, rel, stem, True, "INVALID_REPORT", str(error))
-        return Artifact(ArtifactKind.CAUSAL_REPORT, path, rel, stem, report.status is not AnalysisStatus.PASS)
+            return Artifact(ArtifactKind.CAUSAL_REPORT, path, rel, stem, True, "INVALID_REPORT", str(error), digest)
+        failing = report.status is not AnalysisStatus.PASS
+        return Artifact(ArtifactKind.CAUSAL_REPORT, path, rel, stem, failing, sha256=digest)
     return None
+
+
+def _read_capped(path: Path) -> bytes:
+    with path.open("rb") as handle:
+        return handle.read(MAX_ARTIFACT_BYTES + 1)
 
 
 def discover(root: Path) -> Discovery:
@@ -193,16 +245,25 @@ def discover(root: Path) -> Discovery:
     ignored: list[str] = []
     duplicates: list[tuple[str, str]] = []
     seen_files: dict[tuple[int, int], str] = {}
-    seen_bytes: dict[str, str] = {}
+    seen_bytes: dict[tuple[str, str], str] = {}  # (sha256, test identity) -> path kept
     for path in _walk(root):
         rel = contract_path(path.relative_to(root).as_posix())
+        kind = _recognized_kind(path)
         try:
+            if path.is_symlink() and not path.resolve().is_relative_to(root):
+                ignored.append(rel)  # a link out of the artifacts root is not followed
+                continue
             stat = path.stat()
-            raw = path.read_bytes()
+            raw = _read_capped(path)
         except OSError as error:
-            if path.name == RUN_RECORD_FILE or path.parent.name == "anchors":
-                kind = ArtifactKind.ANCHOR if path.parent.name == "anchors" else ArtifactKind.RUN_RECORD
-                artifacts.append(Artifact(kind, path, rel, rel.removesuffix(".json"), True, "UNREADABLE", str(error)))
+            if kind is not None:
+                artifacts.append(_unreadable(kind, path, rel, str(error)))
+            else:
+                ignored.append(rel)
+            continue
+        if len(raw) > MAX_ARTIFACT_BYTES:
+            if kind is not None:
+                artifacts.append(_unreadable(kind, path, rel, f"larger than {MAX_ARTIFACT_BYTES} bytes; not read"))
             else:
                 ignored.append(rel)
             continue
@@ -211,16 +272,17 @@ def discover(root: Path) -> Discovery:
             duplicates.append((rel, seen_files[file_key]))
             continue
         digest = hashlib.sha256(raw).hexdigest()
-        artifact = _classify(path, rel, raw)
+        artifact = _classify(path, rel, raw, digest)
         if artifact is None:
             ignored.append(rel)
             continue
-        if raw and digest in seen_bytes:
-            duplicates.append((rel, seen_bytes[digest]))
+        content_key = (digest, artifact.test_name)
+        if raw and content_key in seen_bytes:
+            duplicates.append((rel, seen_bytes[content_key]))
             continue
         if stat.st_ino:
             seen_files[file_key] = rel
         if raw:
-            seen_bytes[digest] = rel
+            seen_bytes[content_key] = rel
         artifacts.append(artifact)
     return Discovery(root, tuple(artifacts), tuple(ignored), tuple(duplicates))
