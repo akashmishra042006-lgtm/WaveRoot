@@ -1,4 +1,4 @@
-"""Cluster a regression's artifacts into a ``ClusterReport`` (spec §18; Phase 3 Part 2).
+"""Cluster a regression's artifacts into a ``ClusterReport`` (spec Â§18; Phase 3 Part 2).
 
 ``build_cluster_report(artifacts_dir, options)`` is the seam ``waveroot cluster
 ARTIFACTS_DIR`` calls (#94):
@@ -23,7 +23,7 @@ ARTIFACTS_DIR`` calls (#94):
 
    One artifact that is unreadable, fails to build, times out or raises
    becomes a member of its fallback bucket with a ``detail``; it never aborts
-   the batch (spec §18.5.5).
+   the batch (spec Â§18.5.5).
 3. **Group** with Part 1's ``group``.
 4. **Drift**: with ``options.db``, classify against and record into the
    history store in one transaction (``src.cluster.store``); without it every
@@ -56,7 +56,7 @@ from typing import Any, Final
 
 from src.app.anchor import AnalysisInputs, AnchorInputError, AnchorOutcome, resolve_anchor, rtl_sources
 from src.app.service import CaseManifest, ManifestError, load_manifest
-from src.cluster.canonicalize import SourceFacts, SourceIndex
+from src.cluster.canonicalize import CanonicalizationError, SourceFacts, SourceIndex, declared_trace_scope
 from src.cluster.contracts import (
     CLUSTER_SCHEMA_VERSION,
     ClusterMember,
@@ -234,7 +234,10 @@ def _sign_run_record(artifact: Artifact, ctx: _Context) -> SignedArtifact:
         return _fallback(artifact, MemberStatus.UNLOCALIZED, "record:NO_TRACE_SCOPE",
                          "the record's trace prefix or the manifest's top/dut_instance is missing",
                          anchor_source=src)
-    scope = f"{prefix}{manifest.top}.{manifest.dut_instance}"
+    try:  # Part 1's one rule for the declared scope (src/app/adapters.py's)
+        scope = declared_trace_scope(prefix, manifest.top, manifest.dut_instance)
+    except CanonicalizationError as error:
+        return _fallback(artifact, MemberStatus.UNLOCALIZED, "record:NO_TRACE_SCOPE", str(error), anchor_source=src)
     return _sign_causal(artifact, report, ctx, source_root=case.directory, trace_scope=scope,
                         report_path=artifact.rel_path, anchor_source=src, key_prefix="record")
 
@@ -319,7 +322,7 @@ _SIGNERS: Final[dict[ArtifactKind, Callable[[Artifact, _Context], SignedArtifact
 
 
 def sign_artifact(artifact: Artifact, ctx: _Context) -> SignedArtifact:
-    """Sign one failing artifact; never raises for a bad artifact (spec §18.5.5)."""
+    """Sign one failing artifact; never raises for a bad artifact (spec Â§18.5.5)."""
     if artifact.problem is not None:
         return _fallback(artifact, MemberStatus.UNLOCALIZED, f"discovery:{artifact.problem}",
                          artifact.detail or artifact.problem)
@@ -391,7 +394,7 @@ def as_build_options(options: object) -> BuildOptions:
 
 
 def build_cluster_report(artifacts_dir: Path, options: BuildOptions | object) -> ClusterReport:
-    """Discover, sign, group and (with ``options.db``) classify drift. Spec §18.
+    """Discover, sign, group and (with ``options.db``) classify drift. Spec Â§18.
 
     ``options`` may also be the CLI's own options dataclass (see
     :func:`as_build_options`). Raises ``BatchUnusableError`` (exit 2) for a

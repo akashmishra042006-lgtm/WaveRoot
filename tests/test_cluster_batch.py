@@ -253,6 +253,16 @@ def test_verilator_top_prefix_signs_like_no_prefix(tmp_path: Path) -> None:
     assert a.clusters[0].signature.signature_id == b.clusters[0].signature.signature_id
 
 
+def test_malformed_trace_prefix_is_a_fallback_not_a_guessed_scope(tmp_path: Path) -> None:
+    """A prefix without its trailing dot would glue onto the top module name
+    (``TOPtb``); Part 1's ``declared_trace_scope`` refuses it, and so does the batch."""
+    put(tmp_path, "case_02_axi_skid__directed", prefix="TOP")
+    (cluster,) = build_cluster_report(tmp_path, opts()).clusters
+    assert cluster.signature.kind is SignatureKind.UNLOCALIZED
+    assert cluster.signature.fallback_key == "record:NO_TRACE_SCOPE"
+    assert cluster.members[0].detail and "invalid trace scope prefix" in cluster.members[0].detail
+
+
 def test_workers_do_not_change_the_report(tmp_path: Path) -> None:
     for name in real_names():
         put(tmp_path, name)

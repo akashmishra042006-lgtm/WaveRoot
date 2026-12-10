@@ -1,16 +1,16 @@
 # Phase 3, Part 2: discovery, batch runner and history store (Dev 2 / Track B)
 
 Part 2 of `docs/PHASE3_PLAYBOOK.md` (Step 1B), on `feat/p3-batch-store`.
-Spec §18 and `src/cluster/contracts.py` are the source of truth; the playbook
+Spec Ã‚Â§18 and `src/cluster/contracts.py` are the source of truth; the playbook
 is background, and where they differ the spec wins. December 8, 2026.
 
 ## Dependencies
 
 | Needs | From | State |
 | --- | --- | --- |
-| Cluster contracts, `scanned_artifacts`, exit codes, store ruling (§18, §18.4.4, §18.5.5) | Dev 1 | Merged (#90, #93) |
-| `sign_report` / `sign_without_report` / `group` | Part 1, Dev 1 | #91, open. This branch merges it in, so it is stacked on #91 until #91 lands; then rebase on `main`. |
-| `waveroot cluster` calls `build_cluster_report(artifacts_dir, BuildOptions)` | Part 3, Dev 3 | #94, open; asked to import `BuildOptions` from `src/cluster/options.py` |
+| Cluster contracts, `scanned_artifacts`, exit codes, store ruling (Ã‚Â§18, Ã‚Â§18.4.4, Ã‚Â§18.5.5) | Dev 1 | Merged (#90, #93) |
+| `sign_report` / `sign_without_report` / `group` / `declared_trace_scope` | Part 1, Dev 1 | Merged (#91) |
+| `waveroot cluster` calls `build_cluster_report(artifacts_dir, BuildOptions)`; exit 2 on `BatchUnusableError`; per-branch report store | Part 3, Dev 3 | Merged (#94, #97, #98). Flag wiring onto our `BuildOptions` follows this PR (P2-T2). |
 | Regression suite (`runs/<case>/<schedule>/<variant>/report.json`) | Part 3, Dev 3 | Merged (#92) |
 
 ## Done in Step 1B (core)
@@ -33,20 +33,22 @@ is background, and where they differ the spec wins. December 8, 2026.
     capture, or an internal error.
   - A run record's trace scope is built from its own `trace_scope_prefix`
     plus the manifest's top and DUT instance, as `src/app/adapters.py` does.
-    So Verilator 5.020's `TOP.` signs like no prefix.
+    So Verilator 5.020's `TOP.` signs like no prefix. The scope is built by
+    Part 1's `declared_trace_scope`, so a malformed prefix is a
+    `record:NO_TRACE_SCOPE` fallback, never a guessed scope.
   - An anchor's representative report is written under
     `.waveroot/cluster/reports/<run_id>/`.
 - `src/cluster/store.py`: `HistoryStore`, using SQLite in WAL mode with a busy
   timeout and one `BEGIN IMMEDIATE` per run. Full report files are Track C's
   (`src/app/cluster_store.py`, `.waveroot/clusters/`), as agreed on #94.
-  - It stores what §18.4.4 allows. Each loaded signature is re-validated
+  - It stores what Ã‚Â§18.4.4 allows. Each loaded signature is re-validated
     (its id is recomputed).
   - It records the source mode and refuses to mix modes.
   - Ids are matched only within one schema version and one branch.
-  - Drift rules (for §18.4.3 review) are in its module docstring. In short:
+  - Drift rules (for Ã‚Â§18.4.3 review) are in its module docstring. In short:
     absent is not passed. A signature is `resolved`, and a gap counts toward
     `flaky`, only when every test that hit it was scanned again and passed.
-- `tests/test_cluster_batch.py`: 21 tests. Run records wrap Part 1's committed
+- `tests/test_cluster_batch.py`: 22 tests. Run records wrap Part 1's committed
   real Track B reports. Anchors use a mocked resolver. Each store test uses
   its own temporary SQLite database. The tests cover:
   - the drift transitions;
@@ -56,7 +58,8 @@ is background, and where they differ the spec wins. December 8, 2026.
   - a garbage database file and a duplicate run id;
   - 4 concurrent runs on one database;
   - output that is the same with 1 or 6 workers;
-  - the CLI's own options object accepted at the seam.
+  - the CLI's own options object accepted at the seam;
+  - a malformed trace prefix becoming a fallback.
 
 ## Deviations from the playbook (to confirm in review)
 
@@ -121,8 +124,8 @@ Hand Dev 3 the flag list. Each maps to a `BuildOptions` field:
 - `--history-without-source`, `--lookback`;
 - `--fuzzy-threshold` / `--no-fuzzy`, `--merge-same-driver`.
 
-Check that #94 catches `BatchUnusableError` and its subclass as exit 2 (our
-#94 review A).
+#97 already catches `BatchUnusableError` and its subclass as exit 2 (our #94
+review A).
 
 ### P2-T3 Report storage for the API (Track C owns it; agreed on #94)
 Track C's `src/app/cluster_store.py` writes `.waveroot/clusters/<run_id>.json`
@@ -131,8 +134,8 @@ and the `latest` pointer. Part 2's side:
 - `run_id` defaults to `YYYYMMDDTHHMMSSZ-<8 hex>` (no `:`, no leading `.`,
   never `latest`).
 
-Check after it lands: a run on a feature branch must not replace main's
-`latest` (requested on #94).
+Landed in #98: each branch keeps its own `latest-<branch>.json`, so a
+feature-branch run never replaces main's.
 
 ### P2-T4 Log + waveform pairs
 Discover `(sim.log, *.fst|*.vcd)` directories. Read clock and reset from an
@@ -149,11 +152,10 @@ tests, drift can never clear a signature, so it never reports `resolved` or
 tests count as scanned outcomes. Until then, anchor-only regressions report
 honestly, if conservatively: `persistent`, never `resolved`.
 
-### P2-T6 Use Part 1's scope helper
-#91 review B asks Part 1 for one public helper that builds the declared trace
-scope from a run record. When it lands, replace the inline
-`f"{prefix}{top}.{dut_instance}"` in `_sign_run_record`, and keep
-`test_verilator_top_prefix_signs_like_no_prefix`.
+### P2-T6 Use Part 1's scope helper (done)
+`_sign_run_record` calls `declared_trace_scope` (merged in #91) instead of an
+inline f-string; `test_verilator_top_prefix_signs_like_no_prefix` is kept and
+`test_malformed_trace_prefix_is_a_fallback_not_a_guessed_scope` is added.
 
 ### P2-T7 Regression suite run (integration; with Dev 3's P3C-07)
 An integration test that:
@@ -171,8 +173,8 @@ uses threads, so add an integration test with two OS processes
 (`subprocess`), on Linux CI and WSL.
 
 ### P2-T9 Drift rules into the spec (coordinate with Dev 1)
-After the Part 2 PR's review settles §18.4.3, Dev 1 folds the rules from
-`store.py`'s docstring into `spec.md` §18.4 in a contract PR.
+After the Part 2 PR's review settles Ã‚Â§18.4.3, Dev 1 folds the rules from
+`store.py`'s docstring into `spec.md` Ã‚Â§18.4 in a contract PR.
 
 ### Ticket 0 (last, conditional) Native FST reader
 Only if P2-T7 measures over 1.5 s per trace: a `pywellen` reader in Track A's
