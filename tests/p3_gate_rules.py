@@ -26,7 +26,9 @@ For each bug, ``L`` is its failing runs that the truth file marks ``localized``
     fallback keys;
   - T2. a hard failure only when the loss is systemic. The caps scale with
     the suite (ruled Dec 10, after #112 raised it to 10 seeds), so a healthy
-    Track B with a ~2% loss rate fails the gate only ~2.6% of the time:
+    for 32 failing runs and independent 2% losses, the example allocations
+    documented in the gate fail about 1.5–4.1% of the time, depending on
+    how the failing runs split across bugs:
     at most ``max(1, n_bug // 5)`` per bug, where ``n_bug`` is the bug's
     failing runs, and at most ``max(2, failing // 10)`` across the suite.
 

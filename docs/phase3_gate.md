@@ -13,8 +13,9 @@ Sources:
 - `docs/PHASE3_PLAYBOOK.md` §6 (the gate) and §5 Step 3 (the end-to-end run);
 - the gate changes agreed in the #90 and #93 reviews (spec §18).
 
-Status as of December 10, 2026, with Parts 1 and 3 merged and Part 2 not
-yet opened. Decisions D1-D3 were ruled on December 10 (see Rulings).
+Status as of December 10, 2026, with Parts 1 and 3 merged and Part 2 open
+as #108. Decisions D1-D3 were ruled on December 10 (see Rulings). Dev 3
+approved C1-C5 and scaled T2 at `9999bd0`; the first grade remains pending.
 
 ## Summary
 
@@ -28,7 +29,7 @@ yet opened. Decisions D1-D3 were ruled on December 10 (see Rulings).
 | G5 | SQLite lock resilience | pending | Part 2 store |
 | G6 | UI drill-down loop and the "same register as …" link | partial | contract field (Dev 1), Track C display and assertions, a live run |
 | G7 | Track B localization on fresh seeds | pending (recorded) | the end-to-end run |
-| E1 | Clustering criterion on the regression suite | pending | Part 2; Dev 3 approves the criterion |
+| E1 | Clustering criterion on the regression suite | pending | Part 2 and the first recorded grade; Dev 3 approved the criterion |
 | E2 | `NEW` → `PERSISTENT` → `RESOLVED` drift | pending | Part 2 identity and lookback rules |
 | E3 | Markdown comment under 15 KB | partial | the end-to-end run |
 | E4 | Exit codes and `scanned_artifacts` | partial | the end-to-end run |
@@ -239,10 +240,21 @@ round, before the ruling.
     below about 7%. At a true 2% rate, a cap of 0 would fail the 24 suite
     runs 38% of the time; a cap of 1 per bug, about 2%.
   - **Scaled on December 10, before the first run.** #112 raised the suite to
-    10 seeds (about 32 failing runs). The fixed caps of 1 and 2 would then
-    fail a healthy suite about 4.8% of the time. The caps now scale as in
-    T2, which gives about 2.6%, while a systemic 15% loss still fails 78% of
-    the time. Dev 3 approves this with the rest of the criterion (D2).
+    10 seeds (about 32 failing runs). Under independent losses, the rate
+    depends on how those failures split across bugs. Exact binomial
+    calculations for Dev 3's example allocations give:
+
+    | Failing runs per bug | 2% loss, old caps fail | 2% loss, scaled T2 fails | 15% loss, scaled T2 fails |
+    | --- | --- | --- | --- |
+    | 8 / 8 / 8 / 8 | 5.02% | 4.11% | 83.54% |
+    | 11 / 8 / 8 / 5 | 5.22% | 2.65% | 79.68% |
+    | 13 / 9 / 5 / 5 | 5.50% | 2.37% | 79.08% |
+    | 10 / 10 / 7 / 5 | 5.22% | 1.53% | 76.60% |
+
+    Thus the healthy false-fail rate is about 1.5–4.1% for these allocations,
+    and detection at 15% loss is about 77–84%. These are modeled examples,
+    not measured suite results or bounds for every allocation. The caps
+    themselves are unchanged. Dev 3 approved C1-C5 and scaled T2 under D2.
   - That kind of failure can't be fixed legitimately either: retuning or
     re-seeding on the suite is forbidden.
 - **D2. Who runs Step 3.** CLAUDE.md gives final end-to-end integration to
@@ -251,6 +263,9 @@ round, before the ruling.
     and this file.
   - Dev 3, who owns the suite, its truth and its grader, approves the
     criterion before Part 2 merges.
+    [Approval on #102](https://github.com/akashmishra042006-lgtm/WaveRoot/pull/102#issuecomment-7572721201)
+    was given for `9999bd0` on December 10. The requested statistical wording
+    correction above changes no criterion or threshold.
   - The first graded run happens in CI or is run by Dev 3. Its raw outputs
     are committed verbatim before any commentary.
   - After that run, the criterion changes only with Dev 2's and Dev 3's
