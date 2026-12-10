@@ -36,29 +36,34 @@ see cluster summaries before the gate is passed.
 - the sealed held-out bugs (#88, item 1);
 - choosing the second design and building its testbench (item 1).
 
-The Action skeleton waits for the drift contract below: built earlier, it
-would be designed around a baseline nobody has defined.
+The Action's drift handling waits for the drift contract below: built
+earlier, it would be designed around a baseline nobody has defined. A skeleton
+built against fixtures may start early, since drift stays `unknown` until C-B.
 
 ## Critical path
 
 ```
 Part 2 (#108) -> P3C-07 / #102 gate -> Phase 4 entry
                                         |
-   #88 sealed bugs + second design ----+--> item 1: P1-T6, B-06, B-05, ranking
+   #88 sealed bugs + second design ----+--> item 1: P1-T6, B-06, ranking (B-05 optional)
    (prep, now)                         |     -> held-out grade (once)
                                         |
-   contracts C-A, C-B (Dev 1) ---------+--> item 2: Action (needs #105, P2-T4, P2-T5)
+   contracts C-A, C-B (Dev 1) ---------+--> item 2: Action (needs #105, #109, P2-T5)
                                         |
                                         +--> pilot (one team) -> go/no-go
 ```
 
-- **Dev 2 carries the most:** Part 2's follow-ups (P2-T1, P2-T8), then P1-T6,
-  B-06 and B-05 and the ranking, with P2-T4 and P2-T5 before the pilot. Whether
-  that sequence fits Phase 4 is Dev 2's call (see "Decisions").
+- **The Phase 3 gate includes Part 2's follow-ups.** P2-T1 closes G2b and
+  P2-T4 closes G3, so Phase 3 doesn't sign off without them (Dev 1's ruling on
+  #108, recorded in `docs/phase3_gate.md` in #102). With the #108 fixes and P2-T8, they
+  come before Phase 4 starts and are not Phase 4 work.
+- **Dev 2 carries the most** in Phase 4: P1-T6, B-06 and the ranking, with
+  P2-T5 before the pilot. B-05 is optional, done only if the ranking work needs
+  it. Dev 3 takes the second-design scouting to lighten that load.
 - **Dev 1:** the two contract changes (C-A, C-B), the gate, and the pilot's data
   terms.
-- **Dev 3:** running the mechanical bug selection (#88), the second design's
-  testbench and runner, the Action, and the pilot.
+- **Dev 3:** running the mechanical bug selection (#88), scouting the second
+  design and building its testbench and runner, the Action, and the pilot.
 
 ## Contract prerequisites (Dev 1, spec §2 PRs)
 
@@ -118,10 +123,11 @@ the bottleneck, not reach**: finishing B-06 alone is not expected to fix the
 - **P1-T6: rank-1 stability across seeds.** The FIFO bug splits 5/4 between
   lines 38 and 40 because Track B's top suspect varies by seed, and "zero split
   bugs" (#102 D1) waits on this. After P1-T6, the suite's C4 criterion is
-  re-graded once, and that re-grade is reported as found.
+  re-graded once, and that re-grade is reported as found. It is a separate
+  record: the Phase 3 result stays as graded, and v1 is not re-run (see 3c).
 - **Ranking**, the main gap (see "Why"), tuned only on the development set.
 - **Complete slices** on PicoRV32-sized designs, so reports aren't truncated.
-- **B-06** (versioned values per statement) and **B-05** (generate blocks), as
+- **B-06** (versioned values per statement) and, optionally, **B-05** (generate blocks), as
   far as the ranking work needs them.
 
 **Evaluation, pre-registered before the work starts:**
@@ -142,8 +148,9 @@ the bottleneck, not reach**: finishing B-06 alone is not expected to fix the
   (PicoRV32 hit `RESET_AT_EDGE`). Many open cores are out because they use an
   asynchronous active-low reset. A non-CPU design with a deep datapath (a
   peripheral or DSP block) tests generality better than a second RISC-V core.
-  Dev 2 proposes it after checking reset style, clocking and pyslang
-  elaboration; Dev 3 builds its testbench and runner.
+  Dev 3 scouts and proposes it after checking reset style, clocking and
+  pyslang elaboration, and builds its testbench and runner. Dev 2 reviews the
+  choice for what it exercises in Track B.
 - **Graded once**, at the end of the work, and reported as found. Adding
   PicoRV32 rows to the suite later does not re-grade Phase 3.
 
@@ -163,7 +170,7 @@ line in the **top 3 for at least 5 of the 10 held-out bugs**, with complete
   2) is a different bar, for a bug joining the regression suite as its own
   row, because a bug clusters on its top suspect.
 
-**Dependencies:** the second design's testbench and runner (Dev 3); the
+**Dependencies:** the second design, its testbench and runner (Dev 3); the
 mechanical bug selection (Dev 3, #88); Dev 2's capacity for the sequence above.
 
 ## 2. GitHub Action for `waveroot cluster` (Track C, Dev 3)
@@ -215,16 +222,19 @@ project opts in.
 
 **Dependencies:**
 - Part 2 (#108), P3C-07, #105, and contracts C-A and C-B (for drift).
-- **P2-T4 (Dev 2): log and waveform pairs.** Today `waveroot cluster` finds
-  WaveRoot run records, saved causal reports and cocotb anchor captures. A
-  partner running plain Verilator or Icarus produces a log and an FST or VCD,
-  which the Action finds nothing in until P2-T4 discovers those pairs (clock
-  and reset declared in `.waveroot.yml`).
+- **#109 (Dev 1): private output.** The Action's caches and workflow
+  artifacts would hold `history.db` and the cluster reports, which carry RTL
+  excerpts. They must be written private and kept out of git first.
+- **P2-T4 (Dev 2): log and waveform pairs,** already required by the Phase 3
+  gate (G3). A partner running plain Verilator or Icarus produces a log and an
+  FST or VCD, which `waveroot cluster` finds nothing in until P2-T4 discovers
+  those pairs (clock and reset declared in `.waveroot.yml`). It lands before
+  Phase 4, so it is listed here only as a reminder.
 - **P2-T5 (Dev 2): cocotb `results.xml`.** Captures exist only for failures,
   so until P2-T5 reads the passing tests, drift can never report `resolved` or
   `flaky`.
 
-P2-T4 and P2-T5 are in `docs/plan_p3_part2.md` (#108).
+P2-T4 and P2-T5 are in `docs/plan_p3_part2.md` (#108). Only P2-T5 is Phase 4 work.
 
 ## 3. Smaller items
 
@@ -263,7 +273,8 @@ machines or their CI runners.
 **Starts when:**
 - the entry gate is passed;
 - the Action works in our own CI;
-- item 1 has its held-out result.
+- item 1 has its held-out result **and meets its target**, or Dev 1 waives the
+  target in writing.
 
 Partners are told that result as it is, including the misses.
 
@@ -329,15 +340,20 @@ more localization work, and the pilot stays at one team.
 | Item | Owner | Paths |
 | --- | --- | --- |
 | Contracts C-A, C-B; §17.1 proposal | Dev 1 | `spec.md`, `src/cluster/contracts.py`, `src/contracts.py` |
-| Item 1: P1-T6, ranking, B-05, B-06 | Dev 2 | `src/causal/`, `src/cluster/` (grouping), `tests/test_causal.py` |
-| P2-T4, P2-T5 | Dev 2 | `src/cluster/discovery.py`, `src/cluster/batch.py` |
-| Held-out bugs (#88), second design harness | Dev 3 | `benchmarks/` |
-| Action, Windows CI job, suite seeds | Dev 3 | `.github/`, `benchmarks/regression_suite/`, `src/app/cluster_cli.py` |
+| Contract C-A in the drift store | Dev 1, shared with Dev 2 | `src/cluster/store.py` |
+| Item 1: P1-T6, ranking, B-06, B-05 (optional) | Dev 2 | `src/causal/`, `tests/test_causal.py` |
+| P2-T5 | Dev 2 | `src/cluster/discovery.py`, `src/cluster/batch.py` |
+| Held-out bugs (#88), second design (scouting, harness) | Dev 3 | `benchmarks/` |
+| Action, Windows CI job, suite seeds | Dev 3 | `.github/` (each change in its own focused PR), `benchmarks/regression_suite/`, `src/app/cluster_cli.py` |
 | Pilot | Dev 3 (Dev 1 approves data terms) | `docs/` |
+
+Grouping (`src/cluster/grouper.py`) is Part 1, owned by Dev 1, and frozen until
+the Phase 3 grade; no Phase 4 item changes it before then.
 
 **Milestones, in order** (dates set once Part 2 merges, when Dev 2's capacity
 is known):
-1. Phase 3 gate passed; prep done (sealed bugs, second design and testbench).
+1. Phase 3 gate passed, including P2-T1 and P2-T4; prep done (sealed bugs,
+   second design and testbench).
 2. C-A and C-B merged; P1-T6 merged and C4 re-graded.
 3. Ranking and slice work done; held-out grade, once.
 4. Action in our own CI; pilot starts.
@@ -364,18 +380,22 @@ is known):
 Answers from Dev 3 (Track C) to Dev 1's questions on #100:
 
 1. **Entry gate:** accepted: every #102 item met or waived by Dev 1. Prep that
-   starts now: the sealed bugs (#88) and the second design's testbench. The
-   Action skeleton waits for C-A and C-B.
+   starts now: the sealed bugs (#88), scouting the second design and building
+   its testbench, and an Action skeleton against fixtures. The Action's drift
+   handling waits for C-A and C-B.
 2. **Held-out bug authors:** sites are chosen mechanically (Dev 2's method)
    and Dev 3 runs the selection without `--waveroot`, under #88's rules.
-   **Open for Dev 2:** whether Part 2's follow-ups, P1-T6, and B-06/B-05 with
-   the ranking fit one after another in Phase 4.
+   Part 2's follow-ups (the #108 fixes, P2-T1, P2-T4, P2-T8) belong to the
+   Phase 3 gate. In Phase 4, Dev 2 has P1-T6, B-06 and the ranking, with
+   B-05 optional; Dev 3 takes the second-design scouting (Dev 1's suggestion
+   on #100, accepted).
 3. **Pilot:** Dev 3 owns contact and support. Only yes/no answers, counts and
    unsupported-feature names leave a partner. Stop rules as above. **Open for
    Dev 1:** approving these data terms.
 
 Still open:
-- The second design (Dev 2 proposes it after checking it against §1.1).
+- The second design (Dev 3 proposes it after checking it against §1.1; Dev 2
+  reviews).
 - Agreement on item 1's pre-registered target and on the pilot measure
   (Dev 1, Dev 2).
 - Contracts C-A and C-B (Dev 1).
