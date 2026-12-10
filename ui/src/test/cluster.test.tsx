@@ -211,6 +211,14 @@ describe("cluster view", () => {
     await user.upload(screen.getByTestId("inspect-input"), new File([JSON.stringify(record)], "report.json"));
     expect(await screen.findByTestId("failure-strip")).toBeInTheDocument();
     expect(screen.getByTestId("breadcrumb")).toHaveTextContent("Representative run of FIFO write pointer drops its wrap bit");
+    // The drill-down reaches the dependency graph and the waveform (Phase 3 gate G6).
+    expect(screen.getByTestId("flow-graph")).toBeInTheDocument();
+    expect(screen.queryByTestId("graph-empty")).not.toBeInTheDocument();
+    expect(screen.getAllByTestId(/^node-/).length).toBeGreaterThan(0);
+    expect(screen.getByTestId("wave-tracks")).toBeInTheDocument();
+    expect(screen.queryByTestId("waveform-none")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("signal-missing")).not.toBeInTheDocument();
+    expect(screen.getByTestId("failure-marker-time")).toHaveTextContent("55,000 ps"); // the real record's failure time
     await user.click(screen.getByTestId("back-to-clusters"));
     view = await screen.findByTestId("cluster-view");
     expect(within(view).getAllByTestId("cause")).toHaveLength(2);
