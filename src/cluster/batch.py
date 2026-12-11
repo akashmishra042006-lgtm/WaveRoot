@@ -63,6 +63,10 @@ build is a ``compile_error`` member; a missing or unloadable trace is
 one reached through a link out of the artifacts directory is
 ``log:WAVEFORM_OUTSIDE_ROOT``; a resolver refusal is ``log:<status>:<code>``,
 as for anchors.
+
+cocotb's ``results.xml`` (P2-T5) adds each passing test as a pass, so a fixed
+test clears its signature; a failing test without a capture is a
+``cocotb:NO_CAPTURE`` member.
 """
 
 from __future__ import annotations
@@ -473,11 +477,19 @@ def _sign_log(artifact: Artifact, ctx: _Context) -> SignedArtifact:
     return _analyze(artifact, ctx, lambda inputs: LOG_RESOLVER(log_inputs, inputs), prefix="log", src=src)
 
 
+def _sign_cocotb_result(artifact: Artifact, ctx: _Context) -> SignedArtifact:
+    """A test cocotb reports failed but no capture names (P2-T5): visible, not analyzed."""
+    return _fallback(artifact, MemberStatus.UNLOCALIZED, "cocotb:NO_CAPTURE",
+                     f"{artifact.detail or artifact.test_name}; no WaveRoot capture names this test "
+                     "(is the cocotb plugin installed?), so there is nothing to analyze")
+
+
 _SIGNERS: Final[dict[ArtifactKind, Callable[[Artifact, _Context], SignedArtifact]]] = {
     ArtifactKind.RUN_RECORD: _sign_run_record,
     ArtifactKind.CAUSAL_REPORT: _sign_causal_report,
     ArtifactKind.ANCHOR: _sign_anchor,
     ArtifactKind.SIM_LOG: _sign_log,
+    ArtifactKind.COCOTB_RESULT: _sign_cocotb_result,
 }
 
 

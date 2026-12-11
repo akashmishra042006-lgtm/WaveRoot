@@ -244,12 +244,32 @@ Tests (`tests/test_cluster_logs.py`, 13, real Verilator captures):
   without `log_runs`, or an invalid one;
 - the declared fields and the config's place in the run id.
 
-### P2-T5 Passing tests for cocotb regressions
+### P2-T5 Passing tests for cocotb regressions (done)
 A cocotb regression writes captures only for failures. Without its passing
 tests, drift can never clear a signature, so it never reports `resolved` or
-`flaky`. Read cocotb's `results.xml` (JUnit) beside the captures so passing
-tests count as scanned outcomes. Until then, anchor-only regressions report
-honestly, if conservatively: `persistent`, never `resolved`.
+`flaky`. Discovery now reads cocotb's `results.xml` (and the plugin's
+`<test>.result.xml` under pytest) beside the captures:
+
+- a file counts only when every `testcase` carries cocotb's `sim_time_ns`, so
+  pytest's own JUnit is ignored; a malformed file, or one with a `DOCTYPE`
+  (never expanded), is ignored too. An unreadable results file shows no test
+  passed, and is not itself a failure;
+- each case is named `classname.name`, the name the cocotb hook gives a
+  capture. A passing case is a scanned pass (a `TestOutcome` with no
+  signature), so a fixed test clears its signature; a skipped case is not
+  scanned;
+- a failing case is already its test's capture. Only when no capture names
+  the test is it added, as an `unlocalized` `cocotb:NO_CAPTURE` member
+  (usually the plugin is not installed), so the failure is never invisible;
+- a test passing in two results files is one pass (the second is listed in
+  `duplicates` as `file#test`), and a hard link to a results file is read once.
+
+Tests (`tests/test_cluster_cocotb.py`, 6): a real capture (real VCD and RTL,
+Track B) clusters as a root cause in run 1, and run 2 with only `results.xml`
+reports it `resolved`; the control (the test skipped or absent) never
+resolves; per-case classification; pytest JUnit, malformed and `DOCTYPE`
+files; duplicate passes; an uncaptured failure is a visible member. Six
+mutations (each rule removed) each fail a test.
 
 ### P2-T6 Use Part 1's scope helper (done)
 `_sign_run_record` calls `declared_trace_scope` (merged in #91) instead of an
