@@ -22,6 +22,17 @@ it can recognize:
   run that died early also prints none; it never clears a drift signature. A
   directory that also holds a ``report.json`` is that run record's, so its log
   is ignored.
+* **cocotb results** (P2-T5): a ``results.xml`` (or the cocotb plugin's
+  ``<test>.result.xml``) whose every ``testcase`` carries cocotb's
+  ``sim_time_ns`` attribute. Each test case is one artifact, named
+  ``classname.name`` (cocotb's module and test, the name a capture carries):
+  a passing case is a **pass**, the evidence a cocotb regression needs to
+  clear a drift signature; a skipped case is not scanned; a failing case is
+  already the capture of that test, so it is added only when no capture
+  names that test, as a failing ``cocotb:NO_CAPTURE`` member. Any other JUnit
+  file (pytest's has no ``sim_time_ns``), a malformed one, or one with a
+  ``DOCTYPE`` is ignored: a results file that cannot be read shows no test
+  passed, and is not itself a failure.
 
 What counts, and what does not:
 
@@ -75,6 +86,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import xml.etree.ElementTree as ET
 from collections.abc import Iterator
 from dataclasses import dataclass
 from enum import StrEnum
@@ -109,6 +121,7 @@ class ArtifactKind(StrEnum):
     CAUSAL_REPORT = "causal_report"
     ANCHOR = "anchor"
     SIM_LOG = "sim_log"
+    COCOTB_RESULT = "cocotb_result"  # one test case of a cocotb results.xml
 
 
 @dataclass(frozen=True)
@@ -186,8 +199,49 @@ def _walk(root: Path, log_file: str | None = None) -> Iterator[Path]:
             kept.append(name)
         dirs[:] = kept
         for name in sorted(files):
-            if name.endswith(".json") or name == log_file:
+            if name.endswith(".json") or name == log_file or _is_results_xml(name):
                 yield here / name
+
+
+RESULTS_XML: Final = "results.xml"
+RESULT_XML_SUFFIX: Final = ".result.xml"  # the cocotb plugin's name for a test run under pytest
+
+
+def _is_results_xml(name: str) -> bool:
+    return name == RESULTS_XML or (name.endswith(RESULT_XML_SUFFIX) and len(name) > len(RESULT_XML_SUFFIX))
+
+
+@dataclass(frozen=True)
+class _Case:
+    name: str  # classname.name, as the cocotb hook names a capture
+    failed: bool
+    message: str
+
+
+def _cocotb_cases(raw: bytes) -> tuple[_Case, ...] | None:
+    """The test cases of a cocotb results file, skipped ones left out; ``None``
+    when it is not one (not XML, a DOCTYPE, no test case, or any test case
+    without cocotb's ``sim_time_ns``)."""
+    if b"<!DOCTYPE" in raw or b"<!ENTITY" in raw:
+        return None  # never expanded: a results file has no use for them
+    try:
+        root = ET.fromstring(raw)
+    except (ET.ParseError, ValueError):
+        return None
+    elements = list(root.iter("testcase"))
+    if not elements or any(case.get("sim_time_ns") is None for case in elements):
+        return None
+    cases = []
+    for case in elements:
+        if any(child.tag == "skipped" for child in case):
+            continue
+        name = ".".join(filter(None, [case.get("classname"), case.get("name")]))
+        if not name:
+            return None
+        problems = [child for child in case if child.tag in ("failure", "error")]
+        message = "; ".join(filter(None, (c.get("message") or (c.text or "").strip()[:200] for c in problems)))
+        cases.append(_Case(name, bool(problems), message))
+    return tuple(cases)
 
 
 def _test_name_of_record(rel: str) -> str:
@@ -330,7 +384,7 @@ def discover(root: Path, logs: LogRuns | None = None) -> Discovery:
     speaks for the run, so the log is listed in ``ignored``.
     """
     root = root.resolve()
-    artifacts: list[Artifact] = []
+    artifacts: list[Artifact | tuple[Path, str, bytes, str]] = []  # a tuple: a results file, read below
     ignored: list[str] = []
     duplicates: list[tuple[str, str]] = []
     seen_files: dict[tuple[int, int], str] = {}
@@ -351,6 +405,17 @@ def discover(root: Path, logs: LogRuns | None = None) -> Discovery:
             if kind is not None:
                 detail = str(error) if isinstance(error, OSError) else f"cannot be read: {type(error).__name__}"
                 artifacts.append(_unreadable(kind, path, rel, detail))
+            else:
+                ignored.append(rel)
+            continue
+        if _is_results_xml(path.name):
+            file_key = (stat.st_dev, stat.st_ino)
+            if stat.st_ino and file_key in seen_files:
+                duplicates.append((rel, seen_files[file_key]))
+            elif len(raw) <= MAX_ARTIFACT_BYTES:
+                if stat.st_ino:
+                    seen_files[file_key] = rel
+                artifacts.append((path, rel, raw, hashlib.sha256(raw).hexdigest()))
             else:
                 ignored.append(rel)
             continue
@@ -378,4 +443,37 @@ def discover(root: Path, logs: LogRuns | None = None) -> Discovery:
         if raw:
             seen_bytes[content_key] = rel
         artifacts.append(artifact)
-    return Discovery(root, tuple(artifacts), tuple(ignored), tuple(duplicates))
+    return Discovery(root, _with_cocotb_results(artifacts, ignored, duplicates), tuple(ignored), tuple(duplicates))
+
+
+def _with_cocotb_results(
+    found: list[Artifact | tuple[Path, str, bytes, str]], ignored: list[str], duplicates: list[tuple[str, str]],
+) -> tuple[Artifact, ...]:
+    """Expand each results file, in its place, into its test cases (see the
+    module docstring). Needs every capture first: a failing case is already
+    its test's capture when one exists."""
+    captured = {a.test_name for a in found if isinstance(a, Artifact) and a.kind is ArtifactKind.ANCHOR}
+    passed: dict[str, str] = {}  # test -> the results file that first showed it passing
+    failed: set[tuple[str, str]] = set()  # (test, results file): one member each
+    out: list[Artifact] = []
+    for item in found:
+        if isinstance(item, Artifact):
+            out.append(item)
+            continue
+        path, rel, raw, digest = item
+        cases = _cocotb_cases(raw)
+        if cases is None:
+            ignored.append(rel)
+            continue
+        for case in cases:
+            if not case.failed:
+                if case.name in passed:
+                    duplicates.append((f"{rel}#{case.name}", f"{passed[case.name]}#{case.name}"))
+                    continue
+                passed[case.name] = rel
+                out.append(Artifact(ArtifactKind.COCOTB_RESULT, path, rel, case.name, False, sha256=digest))
+            elif case.name not in captured and (case.name, rel) not in failed:
+                failed.add((case.name, rel))
+                detail = f"cocotb reports {case.name} failed" + (f": {case.message}" if case.message else "")
+                out.append(Artifact(ArtifactKind.COCOTB_RESULT, path, rel, case.name, True, None, detail, digest))
+    return tuple(out)
