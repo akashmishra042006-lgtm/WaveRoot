@@ -16,6 +16,7 @@ Results map onto spec §8.4:
 | A resolver refusal | ``inconclusive``, with the refusal code |
 | A resolved failure | ``fail``, followed by Track B's report when the RTL sources and trace scope are given |
 | Track B over its time limit | ``fail``, unlocalized, with ``CAUSAL_TIMEOUT`` (the verdict is unaffected) |
+| Track B not run (``AnalysisInputs.causal=False``) | ``fail``, unlocalized, with ``CAUSAL_NOT_RUN`` |
 | A cancel (Ctrl-C) | ``error`` with ``CANCELLED``; no verdict is reported |
 
 Track B runs in a child process (``src.app.bounded``) that is killed on the
@@ -446,7 +447,9 @@ def analyze_resolved(
 
     if not inputs.causal:
         return AnchorOutcome(
-            AnalysisStatus.FAIL, evidence, failure, None, notes=notes + ("Causal analysis not run by request.",)
+            AnalysisStatus.FAIL, evidence, failure, None,
+            (("CAUSAL_NOT_RUN", "causal analysis was not run, by request"),),
+            notes + ("Causal analysis not run by request.",),
         )
     assert inputs.trace_scope is not None
     files, root = rtl_sources(inputs.rtl)

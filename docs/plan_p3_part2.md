@@ -233,8 +233,8 @@ logs. Branch `feat/p3-log-discovery`, stacked on P2-T1.
   error is reported for every log as `log:INVALID_INPUT`.
 - **Track C seams (Dev 3 approves); defaults keep today's behaviour:**
   `LogInputs.assertion_index` (a prebuilt index), `AnalysisInputs.causal`
-  (`False` resolves without Track B, used after the one shared elaboration
-  failed), and `AnalysisInputs.include_dirs`/`defines`, which `resolve_log`
+  (`False` resolves without Track B, with diagnostic `CAUSAL_NOT_RUN`,
+  used after the one shared elaboration failed), and `AnalysisInputs.include_dirs`/`defines`, which `resolve_log`
   now fills from its `LogInputs` so Track B elaborates with the same
   preprocessor settings as the index. That also fixes `waveroot explain
   --log`, whose causal step ignored `--define`/`--include-dir` before.

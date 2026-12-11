@@ -178,7 +178,7 @@ def resolve_log(log_inputs: LogInputs, inputs: AnalysisInputs) -> AnchorOutcome:
     wave = _load_wave_path(li.wave, inputs.unnamed_root)
     files, root = rtl_sources(inputs.rtl)
     try:
-        index = li.assertion_index or AssertionIndex.build(
+        index = li.assertion_index if li.assertion_index is not None else AssertionIndex.build(
             files, root=root, top=inputs.top,
             include_dirs=li.include_dirs, defines=li.defines,
         )
