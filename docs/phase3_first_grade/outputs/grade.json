@@ -1,0 +1,23 @@
+{
+  "scored_members": 33,
+  "missing_failing_artifacts": [],
+  "members_not_failing_in_truth": [],
+  "ari_all": 0.8883626522327469,
+  "ari_root_cause": 0.8883626522327469,
+  "false_merges": [],
+  "split_bugs": [
+    {
+      "bug": "case_01_fifo_wrap",
+      "clusters": [
+        "48843290af43ef96",
+        "86fecad21077dd5a",
+        "a569692828c95f6b"
+      ]
+    }
+  ],
+  "unlocalized_by_bug": {},
+  "false_positives_in_bug_clusters": [],
+  "clusters": 6,
+  "root_cause_clusters": 6,
+  "expected_root_causes": 4
+}

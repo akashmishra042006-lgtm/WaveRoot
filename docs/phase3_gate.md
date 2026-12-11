@@ -15,7 +15,12 @@ Sources:
 
 Status as of December 10, 2026, with Parts 1 and 3 merged and Part 2 open
 as #108. Decisions D1-D3 were ruled on December 10 (see Rulings). Dev 3
-approved C1-C5 and scaled T2 at `9999bd0`; the first grade remains pending.
+approved C1-C5 and scaled T2 at `9999bd0`.
+
+**First grade (December 11, 2026 UTC, CI run 48686110694 on `84a7bbd`): E1
+failed on C4.** The FIFO bug split across three `root_cause` clusters, two on
+`fifo.wptr` and one on `fifo.rptr`. Every other check passed. Raw outputs,
+verbatim: [`docs/phase3_first_grade/`](phase3_first_grade/README.md).
 
 ## Summary
 
@@ -28,11 +33,11 @@ approved C1-C5 and scaled T2 at `9999bd0`; the first grade remains pending.
 | G4 | Parallel workers give identical reports (restated) | partial | #108 merging |
 | G5 | SQLite lock resilience | pending | Part 2 store |
 | G6 | UI drill-down loop and the "same register as …" link | partial | contract field (Dev 1), Track C display and assertions, a live run |
-| G7 | Track B localization on fresh seeds | pending (recorded) | the end-to-end run |
-| E1 | Clustering criterion on the regression suite | pending | Part 2 and the first recorded grade; Dev 3 approved the criterion |
+| G7 | Track B localization on fresh seeds | met (first grade: 0 unlocalized) | none |
+| E1 | Clustering criterion on the regression suite | **failed (C4)** at the first grade | a team decision (D2: Dev 2 and Dev 3 approve any criterion change) |
 | E2 | `NEW` → `PERSISTENT` → `RESOLVED` drift | pending | Part 2 identity and lookback rules |
-| E3 | Markdown comment under 15 KB | partial | the end-to-end run |
-| E4 | Exit codes and `scanned_artifacts` | partial | the end-to-end run |
+| E3 | Markdown comment under 15 KB | met | none |
+| E4 | Exit codes and `scanned_artifacts` | met | none |
 
 `tests/test_p3_e2e.py` is the end-to-end test. It is wired now and skips, with
 that reason, until `src.cluster.batch` exists. It has never run, so its
