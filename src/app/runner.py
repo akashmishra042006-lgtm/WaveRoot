@@ -39,6 +39,7 @@ from pathlib import Path
 from typing import IO, Final, Literal
 
 from src.app.tracepaths import TraceHierarchyError, detect_trace_prefix
+from src.private_output import create_private_run_dir, protect_state_dir
 
 Simulator = Literal["verilator", "icarus"]
 
@@ -219,9 +220,10 @@ class Runner:
                 simulator=request.simulator,
             )
 
+        protect_state_dir(self.artifacts_root)
         self.artifacts_root.mkdir(parents=True, exist_ok=True)
         run_dir = self.artifacts_root / f"{label}-{uuid.uuid4().hex[:12]}"
-        run_dir.mkdir()
+        create_private_run_dir(run_dir)
         record = RunRecord(RunStatus.OK, run_dir, "", simulator=request.simulator)
         root = request.allowed_root.resolve()
         record.inputs_sha256 = {
