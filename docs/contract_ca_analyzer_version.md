@@ -5,6 +5,10 @@ must agree under spec §2 before models, producers, consumers, or the store
 change. This is Phase 4 preparation and does not change the Phase 3 criterion,
 signature rules, or reserved first grade.
 
+Review state: Dev 2 reviewed `663a793` and agreed with the direction; his four
+points and two suggestions are folded in below, marked *(agreed with Dev 2,
+pending Dev 3)*. Dev 3 has not reviewed yet.
+
 ## Problem and recommendation
 
 An analyzer update can change the top suspect for unchanged RTL. History must
@@ -57,6 +61,30 @@ hierarchy mappings, schedules, and golden data are not algorithm settings;
 otherwise different designs could never share a batch identity. RTL and
 waveform fingerprints remain input evidence.
 
+*(Agreed with Dev 2, pending Dev 3.)* The identity is computed by one shared
+function (Dev 1), and each track lists its inputs to it. Track B's inputs:
+
+- **Code:** the bytes of `src/causal/**/*.py`, the pyslang version, and the
+  design-graph format version (2 since #119).
+- **Settings:** every `SliceOptions` field that is not a design input:
+  `max_nodes`, `max_cycles_back`, `max_suspects`, `expand_holds`,
+  `include_pruned`, `synthesize_assertion`, `include_waveform`. The last three
+  change the report but not the signature; they are included to stay
+  conservative.
+- **Excluded as design inputs:** `trace_scope`, `reset_path`, `reset_active`,
+  `case_id`, and the preprocessor `include_dirs`/`defines` (#120).
+
+Hashing source bytes means a comment-only edit in `src/causal/` starts a new
+baseline. That is accepted: users pin a release, and fingerprinting "semantic"
+changes is not attempted.
+
+Clustering settings are not analyzer identity but decide which reports become
+root-cause signatures and which merge (`--localize-truncated`,
+`--merge-same-driver`, `--fuzzy-threshold`, and any later result-affecting
+option). They form their own `clustering_settings` fingerprint, listed in one
+place so a new option cannot be forgotten, so that a settings change reads as
+a settings change (see the compatibility key below).
+
 Before implementation, Dev 1, Dev 2, and Dev 3 must freeze the exact manifest
 serialization, code/dependency fingerprint inputs, and settings list in the
 spec with a pinned digest fixture. Conservative separation is preferable to
@@ -67,7 +95,9 @@ Producer rules:
 
 1. The pipeline records the identity when producing both failing and passing
    run records. A producer that analyzed a capture records its identity with
-   the resulting report.
+   the resulting report. The identity is stamped where reports are produced:
+   Track C's `analyze_resolved` and the run pipeline. Track B only fills in the
+   v2 provenance field when the caller passes the identity.
 2. Saved reports retain their original identity. Discovery never substitutes
    the current process's version for absent provenance.
 3. Standalone causal reports carry the identity too; it must survive export,
@@ -89,7 +119,7 @@ Propose cluster report version 2 with:
 
 | Field | Meaning |
 | --- | --- |
-| `analyzer_version` | One known producer identity shared by every scanned artifact, otherwise null. Passing artifacts count. |
+| `analyzer_version` | One known producer identity shared by every scanned artifact that carries a WaveRoot judgement, otherwise null. Passing artifacts with a WaveRoot judgement count; identity-neutral outcomes (below) do not. |
 | `history_context` | `not_requested`, `unknown_analyzer`, `mixed_analyzers`, `first_run`, or `comparable`, as below. |
 
 Report-format versioning must be separated explicitly from signature-identity
@@ -107,10 +137,27 @@ attach guessed provenance to them.
 
 ## Batch and drift behavior
 
-Choose one identity for a batch only when every scanned artifact has the same
-known identity, including passing and fallback outcomes. If any identity is
-unknown, use `unknown_analyzer`; otherwise multiple identities use
-`mixed_analyzers`. Grouping and artifact counts remain available, but these
+Every scanned outcome falls in one of three classes *(agreed with Dev 2,
+pending Dev 3)*:
+
+| Class | Examples | Identity |
+| --- | --- | --- |
+| Analyzed in this batch | anchor captures, P2-T4 log runs | the batch's own identity |
+| Carries a recorded identity | run records, causal reports | that recorded identity; a run record's pass is a comparison verdict, so it counts |
+| No WaveRoot judgement | a cocotb JUnit pass (P2-T5), a simulator's own verdict | identity-neutral |
+
+Choose one identity for a batch only when every non-neutral scanned artifact
+has the same known identity, including passing and fallback outcomes. If any
+identity is unknown, use `unknown_analyzer`; otherwise multiple identities use
+`mixed_analyzers`. Identity-neutral outcomes never take part in that check.
+They can clear a failure only within the batch's own compatible partition,
+never one recorded under another identity, and the batch manifest records how
+many it used. Without this rule every cocotb regression would be permanently
+`unknown_analyzer` and drift could never resolve, which P2-T5 exists to fix.
+
+An `unknown_analyzer` or `mixed_analyzers` report says how many artifacts
+caused it and lists the first few paths, so the user can find the one legacy
+record that turned drift off. Grouping and artifact counts remain available, but these
 batches have `drift_status=unknown`, null `first_seen_commit`, and no resolved
 entries. They do not enter comparable history. Report storage for display is
 still allowed. The report explains why history was not used.
@@ -136,7 +183,9 @@ history alone does not turn a scanned, all-passing batch into an error.
 ## SQLite coordination with Dev 2
 
 Store format version 2 must record analyzer identity on each comparable run.
-The compatibility key is `(branch, signature_identity_version, analyzer_version)`.
+The compatibility key is `(branch, signature_identity_version,
+analyzer_version, clustering_settings)` *(clustering settings agreed with
+Dev 2, pending Dev 3)*.
 Apply it before the lookback limit, and to earliest-seen lookup, resolution,
 flaky-gap detection, and every signature payload lookup or update. Filtering
 only the previous-run query is insufficient.
@@ -146,6 +195,15 @@ signature_id)` so another analyzer cannot overwrite the labels or source used
 to display this analyzer's resolved entries. All occurrences and outcomes must
 refer to a run in that partition. Include identity in deterministic run-ID
 derivation; keep classification and recording in one transaction.
+
+Proposed mechanism *(Dev 2's suggestion, agreed in principle, to be settled
+with C-B #122)*: store signature payloads in their own table keyed by the
+SHA-256 of the payload, and have each occurrence point at the payload it was
+recorded with. Nothing is overwritten, so every run's display data stays as
+recorded. One mechanism then gives C-A's per-analyzer separation and C-B's
+frozen per-run metadata, in one store-v2 migration. Dev 2 confirmed that a
+version-1 database opened by a version-2 writer is already refused untouched
+by the store's version check, pinned by #108's byte/journal test.
 
 The identity and manifest metadata contain no RTL excerpts. The existing
 `--history-without-source` guarantee and source-mode refusal remain intact.
@@ -170,12 +228,17 @@ their unknown identity and exclude them from comparable history.
 | Same ID with different labels/source across analyzers | Resolved payload comes from the correct partition. |
 | Version-1 database opened by version-2 writer | Refused with bytes and journal mode unchanged. |
 | Fixture identity, dirty code, changed settings/dependencies | No accidental production identity reuse. |
+| cocotb JUnit pass after a same-identity failure | Identity-neutral pass clears it; the batch keeps its identity; manifest counts one neutral outcome. |
+| Identity-neutral pass after another identity's failure | Does not clear it. |
+| Same analyzer, different clustering settings | Separate baseline; no persistence or resolution across settings. |
+| One legacy record in an otherwise known batch | `unknown_analyzer`, with the count and the record's path in the report. |
 | Source-free history | No source excerpts introduced by C-A metadata. |
 | Signature digest fixture | Existing signature ID unchanged solely by report-format/provenance changes. |
 
-Dev 1 owns the shared model/spec proposal and signature/report version
-separation. Dev 2 owns producer provenance inside analysis and shares the
-store/discovery changes with Dev 1. Dev 3 owns run-record/export integration,
+Dev 1 owns the shared model/spec proposal, signature/report version
+separation, and the shared identity function. Dev 2 supplies Track B's
+manifest inputs and owns the store side, sharing discovery changes with
+Dev 1 *(narrowed with Dev 2's agreement, pending Dev 3)*. Dev 3 owns run-record/export integration,
 CLI/API/UI compatibility, and baseline-context display. Implementation starts
 only after all tracks approve the exact manifest and schema decisions.
 
