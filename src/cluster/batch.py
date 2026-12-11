@@ -74,7 +74,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, fields, is_dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, cast
 
 from src.app.anchor import AnalysisInputs, AnchorInputError, AnchorOutcome, resolve_anchor, rtl_sources
 from src.app.log_anchor import LogInputs, resolve_log
@@ -138,7 +138,6 @@ class _Context:
         self.options = options
         self.run_id = run_id
         self.log_runs = log_runs
-        self._index: object | None = None  # AssertionIndex, or the reason there is none (str)
         self._graphs = graphs
         self._graph_lock = threading.Lock()
         self._graph: SharedGraph | None = None
@@ -148,14 +147,16 @@ class _Context:
         self.analyzed: dict[str, CausalReport] = {}  # planned report path -> report (anchors)
 
     def shared_graph(self) -> SharedGraph | None:
-        """The anchors' design graph, elaborated once per batch on first use (gate G2b).
+        """The batch's one compilation, built on first use (gate G2b): the
+        design graph for every artifact and, in a batch with simulator logs,
+        the assertion index from the same compilation.
 
-        ``None`` (each capture elaborates, as before) when there is no
+        ``None`` (each artifact elaborates, as before) when there is no
         directory for it or the RTL arguments themselves are unusable, which
-        every capture then reports as its own input error.
+        every artifact then reports as its own input error.
         """
-        options = self.options
-        if self._graphs is None or not options.rtl or options.trace_scope is None:
+        options, runs = self.options, self.log_runs
+        if self._graphs is None or not options.rtl or (options.trace_scope is None and runs is None):
             return None
         with self._graph_lock:  # other workers wait for the one build
             if self._graph is None:
@@ -163,10 +164,13 @@ class _Context:
                     files, root = rtl_sources(options.rtl)
                 except AnchorInputError:
                     return None
-                # The same files and root analyze_resolved gives Track B.
+                # The same files, roots and preprocessor settings analyze_resolved
+                # and resolve_log give Track B.
                 source_root = options.rtl_root.resolve() if options.rtl_root else root
                 self._graph = build_shared_graph(
-                    files, source_root, options.top, self._graphs, timeout_s=options.trace_timeout_s
+                    files, source_root, options.top, self._graphs, timeout_s=options.trace_timeout_s,
+                    include_dirs=self.include_dirs(), defines=runs.defines if runs is not None else (),
+                    index_root=root if runs is not None else None,
                 )
             return self._graph
 
@@ -177,28 +181,22 @@ class _Context:
             return ()
         return tuple((config.parent / d).resolve() for d in runs.include_dirs)
 
-    def assertion_index(self) -> AssertionIndex | str:
-        """The logs' assertion index, built once per batch (gate G2b), or why it cannot be.
-
-        The same files, root, top, include directories and defines
-        ``resolve_log`` would use; a failure is the message it would give.
-        """
-        with self._graph_lock:
-            if self._index is None:
-                from src.causal.anchor_lookup import AnchorLookupError, AssertionIndex
-
-                runs = self.log_runs
-                try:
-                    files, root = rtl_sources(self.options.rtl)
-                    self._index = AssertionIndex.build(
-                        files, root=root, top=self.options.top, include_dirs=self.include_dirs(),
-                        defines=runs.defines if runs is not None else (),
-                    )
-                except AnchorInputError as error:
-                    self._index = str(error)
-                except AnchorLookupError as error:
-                    self._index = f"cannot index the RTL: {error}"
-            return self._index  # type: ignore[return-value]
+    def assertion_index(self) -> AssertionIndex | SharedGraph | str:
+        """The logs' assertion index, from the batch's one compilation, or why
+        there is none: the build itself when it timed out, else the message
+        ``resolve_log`` would give."""
+        try:
+            rtl_sources(self.options.rtl)
+        except AnchorInputError as error:
+            return str(error)
+        shared = self.shared_graph()
+        if shared is None:
+            return "the batch has no working directory for its shared compilation"
+        if shared.index is not None:
+            return cast("AssertionIndex", shared.index)
+        if shared.code == CAUSAL_TIMEOUT:
+            return shared
+        return shared.index_error or "cannot index the RTL"
 
     def remember(self, report_path: str, report: CausalReport) -> None:
         with self._lock:
@@ -444,12 +442,22 @@ def _sign_log(artifact: Artifact, ctx: _Context) -> SignedArtifact:
         return _fallback(artifact, MemberStatus.COMPILE_ERROR, "log:build_failed",
                          artifact.detail or "the log shows a failed build", anchor_source=src)
     waves = sorted(p for p in artifact.path.parent.iterdir() if p.is_file() and p.suffix.lower() in TRACE_SUFFIXES)
+    # Discovery's boundary: a trace reached through a link out of the artifacts
+    # directory is never read, and the run says so instead of quietly losing it.
+    outside = [p.name for p in waves if not p.resolve().is_relative_to(ctx.root.resolve())]
+    if outside:
+        return _fallback(artifact, MemberStatus.UNLOCALIZED, "log:WAVEFORM_OUTSIDE_ROOT",
+                         f"{', '.join(outside)} resolves outside the artifacts directory and is not read",
+                         anchor_source=src)
     if len(waves) != 1:
         found = ", ".join(p.name for p in waves) or "none"
         key = "log:NO_WAVEFORM" if not waves else "log:AMBIGUOUS_WAVEFORM"
         return _fallback(artifact, MemberStatus.UNLOCALIZED, key,
                          f"a log run needs exactly one .vcd or .fst beside its log; found {found}", anchor_source=src)
     index = ctx.assertion_index()
+    if isinstance(index, SharedGraph):  # the one compilation timed out: kept for every log
+        return _fallback(artifact, MemberStatus.TIMEOUT, "causal", f"{CAUSAL_TIMEOUT}: {index.message}",
+                         anchor_source=src)
     if isinstance(index, str):  # the one indexing failed, as resolve_log would have said for each log
         return _fallback(artifact, MemberStatus.UNLOCALIZED, "log:INVALID_INPUT", index, anchor_source=src)
     log_inputs = LogInputs(

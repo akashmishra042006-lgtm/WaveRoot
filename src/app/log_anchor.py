@@ -31,7 +31,7 @@ The log is the evidence: its path and SHA-256 accompany the result.
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -207,6 +207,8 @@ def resolve_log(log_inputs: LogInputs, inputs: AnalysisInputs) -> AnchorOutcome:
     notes = (f"Resolution: {failure.detail}",) + notes
     if inputs.unnamed_root is not None:
         notes += (f"Trace loaded with its unnamed root scope named {inputs.unnamed_root!r} (from --unnamed-root).",)
+    # Track B elaborates with the same preprocessor settings the index used.
+    inputs = replace(inputs, include_dirs=tuple(li.include_dirs), defines=tuple(li.defines))
     return analyze_resolved(
         failure, evidence, notes, inputs,
         waveform_path=str(li.wave), unnamed_root=inputs.unnamed_root, case_id=test_name,

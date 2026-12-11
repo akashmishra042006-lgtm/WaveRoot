@@ -212,18 +212,33 @@ logs. Branch `feat/p3-log-discovery`, stacked on P2-T1.
     clears a drift signature, because a run that died early prints none
     either (the resolver's own rule). Decision for the team.
 - **Signing:** Track C's `resolve_log` with the directory's one `.vcd`/`.fst`;
-  mapping as for anchors with the prefix `log:`.
-- **Elaborated once:** the shared design graph (P2-T1) and one
-  `AssertionIndex` per batch. **Two more optional Track C seams (Dev 3
-  approves):** `LogInputs.assertion_index` (a prebuilt index) and
-  `AnalysisInputs.causal` (`False` resolves without Track B, used after the
-  one shared elaboration failed). Defaults keep today's behaviour.
+  mapping as for anchors with the prefix `log:`. A trace that resolves
+  outside the artifacts directory (a link out) is never read; the run is
+  `log:WAVEFORM_OUTSIDE_ROOT`, discovery's own boundary.
+- **Elaborated once (G2b, after Dev 1's review on #120):** one
+  `compile_design` per batch, with the configured include directories and
+  defines, in the killable child bounded by `trace_timeout_s`. The design
+  graph and the `AssertionIndex` both come from that one compilation, so G2b
+  holds as written: one elaboration per `(rtl_files, defines, top)`. A timeout
+  is kept and reported for every log (`TIMEOUT`, key `causal`); a compile
+  error is reported for every log as `log:INVALID_INPUT`.
+- **Track C seams (Dev 3 approves); defaults keep today's behaviour:**
+  `LogInputs.assertion_index` (a prebuilt index), `AnalysisInputs.causal`
+  (`False` resolves without Track B, used after the one shared elaboration
+  failed), and `AnalysisInputs.include_dirs`/`defines`, which `resolve_log`
+  now fills from its `LogInputs` so Track B elaborates with the same
+  preprocessor settings as the index. That also fixes `waveroot explain
+  --log`, whose causal step ignored `--define`/`--include-dir` before.
 
-Tests (`tests/test_cluster_logs.py`, 10, real Verilator captures):
+Tests (`tests/test_cluster_logs.py`, 13, real Verilator captures):
 - G3: a 24-run batch with a 0-byte `.fst` and a compile-error log gives
   exactly those two fallback members, and the other 22 one root cause;
-- 6 logs elaborate and index the design once each;
+- 6 logs compile the design exactly once, for both the index and the graph;
 - a failed index is tried once and reported for every log;
+- a define the RTL needs, declared only in `log_runs.defines`, reaches
+  Track B in the batch and in a single `resolve_log`;
+- a compilation over the limit stops every log once, as a timeout;
+- a trace linked from outside the artifacts directory is never read;
 - a clean log never resolves a failure;
 - empty and non-UTF-8 logs; a log beside a run record; no config, a config
   without `log_runs`, or an invalid one;

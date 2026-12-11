@@ -15,8 +15,9 @@ from pathlib import Path
 
 import pytest
 
-import src.causal as causal
-from src.causal import anchor_lookup, ast_graph, backward_slicer
+from src.causal import elaboration
+from src.app.anchor import AnalysisInputs
+from src.app.log_anchor import LogInputs, resolve_log
 from src.cluster import batch
 from src.cluster.batch import build_cluster_report
 from src.cluster.contracts import ClusterReport, MemberStatus, SignatureKind
@@ -74,25 +75,20 @@ def by_test(report: ClusterReport) -> dict[str, tuple[MemberStatus, str | None]]
 
 @pytest.fixture
 def elaborations(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
-    """Every Track B elaboration (design graph or assertion index), in process.
+    """Every Track B elaboration (``compile_design``: the design graph and the
+    assertion index both start from it), in process, with its defines.
 
     As in ``tests/test_cluster_elaborate.py``, the batch's children are run
     in this process so a counter sees them; the code paths are the same.
     """
     calls: list[str] = []
-    graph, index = ast_graph.build_design_graph, anchor_lookup.AssertionIndex.build
+    real = elaboration.compile_design
 
-    def counting_graph(files, **kwargs):  # type: ignore[no-untyped-def]
-        calls.append("design_graph")
-        return graph(files, **kwargs)
+    def counting(files, **kwargs):  # type: ignore[no-untyped-def]
+        calls.append(",".join(kwargs.get("defines", ())))
+        return real(files, **kwargs)
 
-    def counting_index(files, **kwargs):  # type: ignore[no-untyped-def]
-        calls.append("assertion_index")
-        return index(files, **kwargs)
-
-    for module in (ast_graph, backward_slicer, causal):
-        monkeypatch.setattr(module, "build_design_graph", counting_graph)
-    monkeypatch.setattr(anchor_lookup.AssertionIndex, "build", staticmethod(counting_index))
+    monkeypatch.setattr(elaboration, "compile_design", counting)
     build, resolve = batch.build_shared_graph, batch.LOG_RESOLVER
     monkeypatch.setattr(batch, "build_shared_graph", lambda *a, **k: build(*a, **{**k, "timeout_s": None}))
     monkeypatch.setattr(batch, "LOG_RESOLVER",
@@ -129,7 +125,9 @@ def test_a_log_batch_elaborates_and_indexes_the_design_once(tmp_path: Path, elab
     for n in range(6):
         log_run(root, f"t{n}")
     report = build_cluster_report(root, opts(cfg, workers=3))
-    assert sorted(elaborations) == ["assertion_index", "design_graph"]  # once each, not six times
+    # Gate G2b: one elaboration of (rtl_files, defines, top) for the whole batch,
+    # serving both the assertion index and the design graph.
+    assert elaborations == ["CASE_SVA_LABEL"]
     assert len(by_test(report)) == 6
 
 
@@ -141,11 +139,62 @@ def test_a_failed_index_is_reported_for_every_log_without_repeating_it(
     for n in range(3):
         log_run(root, f"t{n}")
     report = build_cluster_report(root, opts(cfg, top="nosuch"))  # the RTL cannot be elaborated
-    assert elaborations == ["assertion_index"]  # tried once; nothing else is elaborated
+    assert elaborations == ["CASE_SVA_LABEL"]  # tried once; nothing else is elaborated
     (cluster,) = report.clusters
     assert cluster.signature.fallback_key == "log:INVALID_INPUT" and len(cluster.members) == 3
     assert all("cannot index the RTL" in (m.detail or "") for m in cluster.members)
 
+
+
+def test_the_configured_defines_reach_track_b_as_well_as_the_index(tmp_path: Path) -> None:
+    """Dev 1's case on #120: the RTL needs a define declared only in ``log_runs.defines``."""
+    cfg = config(tmp_path, CONFIG.replace("[CASE_SVA_LABEL]", "[CASE_SVA_LABEL, REQUIRED_DEPTH=4]"))
+    rtl = tmp_path / "rtl" / "fifo_chk.sv"
+    text = rtl.read_text()
+    rtl.write_text(text.replace("parameter int DEPTH = 4", "parameter int DEPTH = `REQUIRED_DEPTH", 1))  # same lines
+    root = tmp_path / "artifacts"
+    for n in range(2):
+        log_run(root, f"t{n}")
+    report = build_cluster_report(root, opts(cfg, localize_truncated=True))
+    assert set(by_test(report).values()) == {(MemberStatus.LOCALIZED, None)}
+
+    # One log on its own, as ``waveroot explain --log`` runs it: Track B gets the defines too.
+    run = root / "runs" / "t0"
+    li = LogInputs(log=run / "sim.log", wave=run / "dump.vcd", simulator="verilator", clock_path="tb.clk",
+                   reset_path="tb.rst_n", reset_active="0", config=cfg, include_dirs=(tmp_path / "rtl",),
+                   defines=("CASE_SVA_LABEL", "REQUIRED_DEPTH=4"))
+    outcome = resolve_log(li, AnalysisInputs(rtl=(rtl,), trace_scope="tb", top="tb"))
+    assert outcome.report is not None, outcome.diagnostics
+
+
+def test_a_compilation_over_the_limit_stops_every_log_once(tmp_path: Path) -> None:
+    """Dev 1's case on #120: indexing runs in the killable child and its timeout is kept."""
+    cfg = config(tmp_path)
+    root = tmp_path / "artifacts"
+    for n in range(3):
+        log_run(root, f"t{n}")
+    # Far below an interpreter's start-up time, so the limit always fires.
+    report = build_cluster_report(root, opts(cfg, trace_timeout_s=0.001, workers=3))
+    (cluster,) = report.clusters
+    assert {m.status for m in cluster.members} == {MemberStatus.TIMEOUT} and len(cluster.members) == 3
+    assert all("exceeded" in (m.detail or "") for m in cluster.members)
+
+
+def test_a_trace_linked_from_outside_the_artifacts_is_never_read(tmp_path: Path) -> None:
+    """Dev 1's case on #120: discovery's boundary applies to the trace a log run picks."""
+    cfg = config(tmp_path)
+    root = tmp_path / "artifacts"
+    run = log_run(root, "t0", trace=None)
+    outside = tmp_path / "elsewhere.vcd"
+    shutil.copy(REAL / f"{CONTINUE}.vcd", outside)
+    try:
+        (run / "dump.vcd").symlink_to(outside)
+    except OSError:
+        pytest.skip("this platform cannot create symbolic links")
+    report = build_cluster_report(root, opts(cfg))
+    assert by_test(report) == {"runs/t0": (MemberStatus.UNLOCALIZED, "log:WAVEFORM_OUTSIDE_ROOT")}
+    (member,) = report.clusters[0].members
+    assert "dump.vcd resolves outside the artifacts directory" in (member.detail or "")
 
 def test_a_log_without_failures_is_scanned_but_never_clears_a_failure(tmp_path: Path) -> None:
     cfg = config(tmp_path)
