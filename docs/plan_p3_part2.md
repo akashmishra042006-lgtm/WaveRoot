@@ -149,6 +149,15 @@ design, and it is elaborated once.
   the defines and include directories. The graph stores them (graph format 2),
   `verify_sources` re-hashes the headers too, and `check_design_graph` refuses
   a graph whose sources, top, preprocessor settings or any header changed.
+- **#127 (Dev 1's follow-up):** re-hashing the headers a graph read misses a
+  same-named file added *earlier* in slang's search (the including file's own
+  directory, then the include directories in order), which a fresh build
+  would read instead. The graph now records where each `` `include`` was
+  found (`include_searches`), and the check repeats the search
+  (`elaboration.search_include`) and refuses a graph whose include now finds
+  another file. It also records the top as requested (`requested_top`;
+  `null` when auto-detected) and refuses a graph built for a named top when
+  checked without one, or the reverse (Akash's point on #119).
 - **Batch side (`src/cluster/elaborate.py`):** the first capture that needs
   it builds the graph with the same files and root `analyze_resolved` uses,
   in a killable child bounded by `trace_timeout_s`. Other workers wait for

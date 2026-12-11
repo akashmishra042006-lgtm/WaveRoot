@@ -12,6 +12,8 @@ data, so nothing here compares against it. Only its trace and failure are used.
 
 from __future__ import annotations
 
+import re
+
 import dataclasses
 import hashlib
 import json
@@ -2578,6 +2580,52 @@ def test_a_graph_records_and_checks_every_included_file_and_define(tmp_path: Pat
     (tmp_path / "hdr" / "inner.svh").unlink()
     with pytest.raises(DesignError, match="hdr/inner.svh was used to build"):
         check_design_graph(design, [top], **settings)  # type: ignore[arg-type]
+
+
+def test_a_graph_is_refused_when_a_same_named_header_now_comes_first(tmp_path: Path) -> None:
+    """#127: re-hashing the headers a graph read is not enough. A same-named file
+    added earlier in slang's search (the including file's own directory, then
+    the include directories in order) would be read instead."""
+    top = _with_headers(tmp_path)
+    (tmp_path / "late").mkdir()
+    (tmp_path / "hdr" / "inner.svh").rename(tmp_path / "late" / "inner.svh")  # found last
+    settings = {"root": tmp_path, "top": "top", "include_dirs": [tmp_path / "hdr", tmp_path / "late"],
+                "defines": ["EXTRA=4'd0"]}
+    design = build_design_graph([top], **settings)  # type: ignore[arg-type]
+    assert [(s.source, s.name, s.resolved) for s in design.include_searches] == [
+        ("hdr/step.svh", "inner.svh", "late/inner.svh"), ("top.sv", "step.svh", "hdr/step.svh")]
+    assert load_design_graph(dump_design_graph(design)) == design
+
+    (tmp_path / "late" / "step.svh").write_text("`define STEP 4'd2 +\n")  # later in the search: never read
+    check_design_graph(design, [top], **settings)  # type: ignore[arg-type]
+
+    for shadow, was in [(tmp_path / "step.svh", "hdr/step.svh"),  # top.sv's own directory
+                        (tmp_path / "hdr" / "inner.svh", "late/inner.svh")]:  # step.svh's own directory
+        shadow.write_text((tmp_path / was).read_text())  # same text, so only the search differs
+        fresh = build_design_graph([top], **settings)  # type: ignore[arg-type]
+        name = shadow.relative_to(tmp_path).as_posix()
+        assert name in [i.path for i in fresh.includes] and was not in [i.path for i in fresh.includes]
+        with pytest.raises(DesignError, match=re.escape(f'"{shadow.name}" in') + f".* now reads {name}, not {was}"):
+            check_design_graph(design, [top], **settings)  # type: ignore[arg-type]
+        shadow.unlink()
+        check_design_graph(design, [top], **settings)  # type: ignore[arg-type]
+
+
+def test_a_graph_is_refused_unless_its_top_was_chosen_the_same_way(tmp_path: Path) -> None:
+    """#127 / #119 (Akash): a graph built for a named top is not one built by
+    auto-detection, and the reverse; only the same request elaborates the same."""
+    top = _with_headers(tmp_path)
+    settings = {"root": tmp_path, "include_dirs": [tmp_path / "hdr"], "defines": ["EXTRA=4'd0"]}
+    named = build_design_graph([top], top="top", **settings)  # type: ignore[arg-type]
+    auto = build_design_graph([top], **settings)  # type: ignore[arg-type]
+    assert (named.requested_top, auto.requested_top, auto.top_module) == ("top", None, "top")
+    assert load_design_graph(dump_design_graph(auto)) == auto
+    check_design_graph(auto, [top], **settings)  # type: ignore[arg-type]
+    check_design_graph(named, [top], top="top", **settings)  # type: ignore[arg-type]
+    with pytest.raises(DesignError, match="its top was 'top' .*not auto-detected"):
+        check_design_graph(named, [top], **settings)  # type: ignore[arg-type]
+    with pytest.raises(DesignError, match="its top was auto-detected .*not 'top'"):
+        check_design_graph(auto, [top], top="top", **settings)  # type: ignore[arg-type]
 
 # --------------------------------------------------------------------------
 # Review of PR #6: audit findings 1-7 and the benchmark ranking gaps

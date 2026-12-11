@@ -15,6 +15,9 @@ Format, version 2. A top-level object with exactly these fields:
   ``diagnostics``.
 * ``includes``: ``[{"path", "sha256"}]``, every file read through
   `` `include``; ``defines`` and ``include_dirs``: the preprocessor settings.
+* ``include_searches``: ``[{"source", "name", "resolved"}]``, where each
+  `` `include "name"`` in ``source`` was found; ``requested_top``: the top as
+  requested, or ``null`` when it was auto-detected.
 
 Structural edges are not stored; they are derived from the drivers on load.
 Every IR node is a tagged object, ``{"k": "binary", "width": 4, "signed":
@@ -35,6 +38,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import replace
@@ -55,7 +59,7 @@ from src.causal.ast_graph import (
     SignalKind,
     structural_edges,
 )
-from src.causal.elaboration import IncludedFile
+from src.causal.elaboration import IncludedFile, IncludeSearch, search_include, shown_path
 from src.causal.fourstate import BinaryOp, CaseFlavor, UnaryOp
 from src.contracts import BitRange, Diagnostic, EdgeType, SourceFile, SourceSpan
 
@@ -91,6 +95,11 @@ def dump_design_graph(graph: DesignGraph) -> str:
         "includes": [{"path": item.path, "sha256": item.sha256} for item in graph.includes],
         "defines": list(graph.defines),
         "include_dirs": list(graph.include_dirs),
+        "include_searches": [
+            {"source": item.source, "name": item.name, "resolved": item.resolved}
+            for item in graph.include_searches
+        ],
+        "requested_top": graph.requested_top,
     }
     return json.dumps(document, indent=1, ensure_ascii=True) + "\n"
 
@@ -98,7 +107,8 @@ def dump_design_graph(graph: DesignGraph) -> str:
 _GRAPH_FIELDS: Final = frozenset(
     {
         "format_version", "pyslang_version", "top_module", "sources", "signals", "drivers",
-        "aliases", "diagnostics", "includes", "defines", "include_dirs",
+        "aliases", "diagnostics", "includes", "defines", "include_dirs", "include_searches",
+        "requested_top",
     }  # fmt: skip
 )
 
@@ -151,6 +161,11 @@ def load_design_graph(text: str, *, root: Path | str | None = None) -> DesignGra
     include_dirs = tuple(
         _str(item, "include_dirs") for item in _list(fields["include_dirs"], "include_dirs")
     )
+    include_searches = tuple(
+        _decode_include_search(item) for item in _list(fields["include_searches"], "include_searches")
+    )
+    requested = fields["requested_top"]
+    requested_top = None if requested is None else _str(requested, "requested_top")
     if root is not None:
         stale = DesignGraph(
             top_module="", sources=sources, signals={}, drivers={}, edges=(), diagnostics=(),
@@ -169,6 +184,8 @@ def load_design_graph(text: str, *, root: Path | str | None = None) -> DesignGra
         includes=includes,
         defines=defines,
         include_dirs=include_dirs,
+        include_searches=include_searches,
+        requested_top=requested_top,
     )
 
 
@@ -216,8 +233,11 @@ def check_design_graph(
 ) -> None:
     """Raise ``DesignError`` unless ``graph`` is what ``build_design_graph`` would
     build now from these arguments: the same source files with the same
-    contents, the same top, the same preprocessor settings, and every included
-    file unchanged. A graph that passes describes the current design.
+    contents, the same requested top (``None`` only for a graph whose top was
+    auto-detected), the same preprocessor settings, every `` `include`` still
+    finding the file it found (a same-named file earlier in the search would
+    be read instead), and every included file unchanged. A graph that passes
+    describes the current design.
     """
     base = Path(root).resolve()
     try:
@@ -230,13 +250,23 @@ def check_design_graph(
     reasons = []
     if current != {(source.path, source.sha256) for source in graph.sources}:
         reasons.append("its source files differ")
-    if top is not None and graph.top_module != top:
-        reasons.append(f"its top is {graph.top_module!r}, not {top!r}")
+    if top != graph.requested_top:
+        built = "auto-detected" if graph.requested_top is None else repr(graph.requested_top)
+        wanted = "auto-detected" if top is None else repr(top)
+        reasons.append(f"its top was {built} ({graph.top_module!r}), not {wanted}")
     if tuple(defines) != graph.defines:
         reasons.append(f"its defines are {list(graph.defines)}, not {list(defines)}")
     if tuple(Path(d).resolve().as_posix() for d in include_dirs) != graph.include_dirs:
         reasons.append("its include directories differ")
     reasons.extend(d.message for d in verify_sources(replace(graph, sources=()), base))
+    for search in graph.include_searches:
+        found = search_include(search.name, base / search.source, include_dirs)
+        recorded = (base / search.resolved).resolve()
+        if found is not None and os.path.normcase(str(found)) != os.path.normcase(str(recorded)):
+            reasons.append(
+                f'`include "{search.name}" in {search.source} now reads {shown_path(found, base)}, '
+                f"not {search.resolved}"
+            )
     if reasons:
         raise DesignError("the design graph was not built from this design: " + "; ".join(reasons))
 
@@ -642,6 +672,11 @@ def _decode_diagnostic(value: object) -> Diagnostic:
 
 def _decode_source(value: object) -> SourceFile:
     return _contract(SourceFile, _fields(value, {"id", "path", "sha256"}, "source"), "source")
+
+
+def _decode_include_search(value: object) -> IncludeSearch:
+    fields = _fields(value, {"source", "name", "resolved"}, "include_search")
+    return IncludeSearch(*(_str(fields[key], f"include_search.{key}") for key in ("source", "name", "resolved")))
 
 
 def _decode_include(value: object) -> IncludedFile:

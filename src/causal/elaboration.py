@@ -35,6 +35,17 @@ class IncludedFile:
 
 
 @dataclass(frozen=True)
+class IncludeSearch:
+    """One `` `include "name"`` directive: the file it is in (``source``), the
+    name as written, and the file it read (``resolved``). Paths are shown as in
+    ``IncludedFile``. Kept so a check can repeat the search (``search_include``)."""
+
+    source: str
+    name: str
+    resolved: str
+
+
+@dataclass(frozen=True)
 class CompiledDesign:
     """An elaborated design. ``files`` are the sources as given (resolved,
     sorted); ``includes`` every other file the preprocessor read."""
@@ -46,6 +57,19 @@ class CompiledDesign:
     includes: tuple[Path, ...]
     include_dirs: tuple[str, ...]
     defines: tuple[str, ...]
+    top: str | None = None  # as requested; ``instance`` is what it elaborated to
+    searches: tuple[tuple[Path, str, Path], ...] = ()  # (including file, name, file read)
+
+
+def search_include(name: str, includer: Path, include_dirs: Sequence[Path | str]) -> Path | None:
+    """The file slang's preprocessor reads for `` `include "name"`` in ``includer``:
+    the including file's own directory first, then ``include_dirs`` in order
+    (``tests/test_causal.py`` checks this against slang). ``None``: not found."""
+    for directory in (includer.parent, *(Path(d) for d in include_dirs)):
+        candidate = directory / name
+        if candidate.is_file():
+            return candidate.resolve()
+    return None
 
 
 def compile_design(
@@ -89,6 +113,7 @@ def compile_design(
 
     given = {os.path.normcase(str(path)) for path in paths}
     included: dict[str, Path] = {}
+    searches: set[tuple[Path, str, Path]] = set()
     for tree in trees:
         for directive in tree.getIncludeDirectives():
             if directive.buffer is None or not directive.buffer.id:
@@ -97,6 +122,10 @@ def compile_design(
             key = os.path.normcase(str(full))
             if key not in given:
                 included.setdefault(key, full)
+            if not directive.isSystem and not Path(directive.path).is_absolute():
+                # A <name> include only searches system directories, which are never set.
+                includer = Path(manager.getFullPath(directive.syntax.sourceRange.start.buffer)).resolve()
+                searches.add((includer, str(directive.path), full))
 
     instances = list(compilation.getRoot().topInstances)
     missing_top = top is not None and not any(candidate.name == top for candidate in instances)
@@ -127,16 +156,30 @@ def compile_design(
         includes=tuple(sorted(included.values())),
         include_dirs=tuple(Path(d).resolve().as_posix() for d in include_dirs),
         defines=tuple(defines),
+        top=top,
+        searches=tuple(sorted(searches)),
+    )
+
+
+def shown_path(path: Path, root: Path) -> str:
+    """``path`` relative to ``root`` when it lies inside it, else absolute; ``/``-separated."""
+    try:
+        return path.relative_to(root).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
+def include_searches(compiled: CompiledDesign, root: Path) -> tuple[IncludeSearch, ...]:
+    """``compiled.searches`` with paths shown relative to ``root`` where possible."""
+    return tuple(
+        IncludeSearch(shown_path(source, root), name, shown_path(resolved, root))
+        for source, name, resolved in compiled.searches
     )
 
 
 def included_files(compiled: CompiledDesign, root: Path) -> tuple[IncludedFile, ...]:
     """``compiled.includes`` hashed, with paths relative to ``root`` where possible."""
-    found = []
-    for path in compiled.includes:
-        try:
-            shown = path.relative_to(root).as_posix()
-        except ValueError:
-            shown = path.as_posix()
-        found.append(IncludedFile(shown, hashlib.sha256(path.read_bytes()).hexdigest()))
-    return tuple(found)
+    return tuple(
+        IncludedFile(shown_path(path, root), hashlib.sha256(path.read_bytes()).hexdigest())
+        for path in compiled.includes
+    )
