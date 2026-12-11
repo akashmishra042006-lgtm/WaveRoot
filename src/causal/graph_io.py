@@ -5,12 +5,19 @@
 to Track B. It is not a shared contract: a track that wants to consume it
 proposes that through ``spec.md`` section 2.
 
-Format, version 1. A top-level object with exactly these fields:
+Format, version 2. A top-level object with exactly these fields:
 
-* ``format_version``: the integer ``1``. Any other version is rejected.
+* ``format_version``: the integer ``2``. Any other version is rejected.
+  (Version 1 had no ``includes``, ``defines`` or ``include_dirs``, so a graph
+  in it cannot say which headers it was built from.)
 * ``pyslang_version``: the pyslang that elaborated the sources (informational).
 * ``top_module``, ``sources``, ``signals``, ``drivers``, ``aliases``,
   ``diagnostics``.
+* ``includes``: ``[{"path", "sha256"}]``, every file read through
+  `` `include``; ``defines`` and ``include_dirs``: the preprocessor settings.
+* ``include_searches``: ``[{"source", "name", "resolved"}]``, where each
+  `` `include "name"`` in ``source`` was found; ``requested_top``: the top as
+  requested, or ``null`` when it was auto-detected.
 
 Structural edges are not stored; they are derived from the drivers on load.
 Every IR node is a tagged object, ``{"k": "binary", "width": 4, "signed":
@@ -20,17 +27,21 @@ written. Field names are snake_case, unknown and missing fields are rejected,
 and no pickle is involved.
 
 A graph says which file contents it was built from, through the SHA-256 in
-each ``SourceFile``. ``verify_sources`` re-hashes the files; passing ``root`` to
-``load_design_graph`` adds its findings to the graph's diagnostics, and the
-slicer repeats them in every report, so a stale graph is never sliced silently.
+each ``SourceFile`` and each included file. ``verify_sources`` re-hashes them;
+passing ``root`` to ``load_design_graph`` adds its findings to the graph's
+diagnostics, and the slicer repeats them in every report, so a stale graph is
+never sliced silently. ``check_design_graph`` refuses outright a graph that was
+not built from exactly the given files, top and preprocessor settings.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import replace
 from importlib import metadata
 from pathlib import Path
 from types import MappingProxyType
@@ -39,6 +50,7 @@ from typing import Final
 from src.causal import expr as ir
 from src.causal.ast_graph import (
     ClockSpec,
+    DesignError,
     DesignGraph,
     Driver,
     GuardedAssign,
@@ -47,10 +59,11 @@ from src.causal.ast_graph import (
     SignalKind,
     structural_edges,
 )
+from src.causal.elaboration import IncludedFile, IncludeSearch, search_include, shown_path
 from src.causal.fourstate import BinaryOp, CaseFlavor, UnaryOp
 from src.contracts import BitRange, Diagnostic, EdgeType, SourceFile, SourceSpan
 
-FORMAT_VERSION: Final = 1
+FORMAT_VERSION: Final = 2
 _BITS_RE: Final = re.compile(r"[01xz]+")
 
 
@@ -79,6 +92,14 @@ def dump_design_graph(graph: DesignGraph) -> str:
         ],
         "aliases": [[child, parent] for child, parent in graph.aliases.items()],
         "diagnostics": [_encode_diagnostic(diagnostic) for diagnostic in graph.diagnostics],
+        "includes": [{"path": item.path, "sha256": item.sha256} for item in graph.includes],
+        "defines": list(graph.defines),
+        "include_dirs": list(graph.include_dirs),
+        "include_searches": [
+            {"source": item.source, "name": item.name, "resolved": item.resolved}
+            for item in graph.include_searches
+        ],
+        "requested_top": graph.requested_top,
     }
     return json.dumps(document, indent=1, ensure_ascii=True) + "\n"
 
@@ -86,7 +107,8 @@ def dump_design_graph(graph: DesignGraph) -> str:
 _GRAPH_FIELDS: Final = frozenset(
     {
         "format_version", "pyslang_version", "top_module", "sources", "signals", "drivers",
-        "aliases", "diagnostics",
+        "aliases", "diagnostics", "includes", "defines", "include_dirs", "include_searches",
+        "requested_top",
     }  # fmt: skip
 )
 
@@ -94,7 +116,7 @@ _GRAPH_FIELDS: Final = frozenset(
 def load_design_graph(text: str, *, root: Path | str | None = None) -> DesignGraph:
     """Read a graph written by ``dump_design_graph``.
 
-    Raises ``GraphFormatError`` for anything that is not a version 1 graph.
+    Raises ``GraphFormatError`` for anything that is not a version 2 graph.
     With ``root``, the source files are re-hashed and any mismatch is added to
     the graph's diagnostics (see ``verify_sources``).
     """
@@ -134,9 +156,20 @@ def load_design_graph(text: str, *, root: Path | str | None = None) -> DesignGra
     diagnostics = tuple(
         _decode_diagnostic(item) for item in _list(fields["diagnostics"], "diagnostics")
     )
+    includes = tuple(_decode_include(item) for item in _list(fields["includes"], "includes"))
+    defines = tuple(_str(item, "defines") for item in _list(fields["defines"], "defines"))
+    include_dirs = tuple(
+        _str(item, "include_dirs") for item in _list(fields["include_dirs"], "include_dirs")
+    )
+    include_searches = tuple(
+        _decode_include_search(item) for item in _list(fields["include_searches"], "include_searches")
+    )
+    requested = fields["requested_top"]
+    requested_top = None if requested is None else _str(requested, "requested_top")
     if root is not None:
         stale = DesignGraph(
-            top_module="", sources=sources, signals={}, drivers={}, edges=(), diagnostics=()
+            top_module="", sources=sources, signals={}, drivers={}, edges=(), diagnostics=(),
+            includes=includes,
         )
         found = verify_sources(stale, root)
         diagnostics = (*diagnostics, *(d for d in found if d not in diagnostics))
@@ -148,14 +181,24 @@ def load_design_graph(text: str, *, root: Path | str | None = None) -> DesignGra
         edges=structural_edges(grouped),
         diagnostics=diagnostics,
         aliases=MappingProxyType(aliases),
+        includes=includes,
+        defines=defines,
+        include_dirs=include_dirs,
+        include_searches=include_searches,
+        requested_top=requested_top,
     )
 
 
 def verify_sources(graph: DesignGraph, root: Path | str) -> tuple[Diagnostic, ...]:
-    """Re-hash every source file under ``root``; one diagnostic per file that differs."""
+    """Re-hash every source and included file; one diagnostic per file that differs.
+
+    Source paths are under ``root``; an included file's path is under ``root``
+    unless it is absolute.
+    """
     base = Path(root)
     found: list[Diagnostic] = []
-    for source in graph.sources:
+    checked: tuple[SourceFile | IncludedFile, ...] = (*graph.sources, *graph.includes)
+    for source in checked:
         path = base / source.path
         if not path.is_file():
             found.append(
@@ -177,6 +220,55 @@ def verify_sources(graph: DesignGraph, root: Path | str) -> tuple[Diagnostic, ..
                 )
             )
     return tuple(found)
+
+
+def check_design_graph(
+    graph: DesignGraph,
+    files: Sequence[Path | str],
+    *,
+    root: Path | str,
+    top: str | None = None,
+    include_dirs: Sequence[Path | str] = (),
+    defines: Sequence[str] = (),
+) -> None:
+    """Raise ``DesignError`` unless ``graph`` is what ``build_design_graph`` would
+    build now from these arguments: the same source files with the same
+    contents, the same requested top (``None`` only for a graph whose top was
+    auto-detected), the same preprocessor settings, every `` `include`` still
+    finding the file it found (a same-named file earlier in the search would
+    be read instead), and every included file unchanged. A graph that passes
+    describes the current design.
+    """
+    base = Path(root).resolve()
+    try:
+        current = {
+            (Path(f).resolve().relative_to(base).as_posix(), hashlib.sha256(Path(f).read_bytes()).hexdigest())
+            for f in files
+        }
+    except (OSError, ValueError) as error:
+        raise DesignError(f"cannot check the design graph against the RTL: {error}") from None
+    reasons = []
+    if current != {(source.path, source.sha256) for source in graph.sources}:
+        reasons.append("its source files differ")
+    if top != graph.requested_top:
+        built = "auto-detected" if graph.requested_top is None else repr(graph.requested_top)
+        wanted = "auto-detected" if top is None else repr(top)
+        reasons.append(f"its top was {built} ({graph.top_module!r}), not {wanted}")
+    if tuple(defines) != graph.defines:
+        reasons.append(f"its defines are {list(graph.defines)}, not {list(defines)}")
+    if tuple(Path(d).resolve().as_posix() for d in include_dirs) != graph.include_dirs:
+        reasons.append("its include directories differ")
+    reasons.extend(d.message for d in verify_sources(replace(graph, sources=()), base))
+    for search in graph.include_searches:
+        found = search_include(search.name, base / search.source, include_dirs)
+        recorded = (base / search.resolved).resolve()
+        if found is not None and os.path.normcase(str(found)) != os.path.normcase(str(recorded)):
+            reasons.append(
+                f'`include "{search.name}" in {search.source} now reads {shown_path(found, base)}, '
+                f"not {search.resolved}"
+            )
+    if reasons:
+        raise DesignError("the design graph was not built from this design: " + "; ".join(reasons))
 
 
 # --------------------------------------------------------------------------
@@ -580,6 +672,19 @@ def _decode_diagnostic(value: object) -> Diagnostic:
 
 def _decode_source(value: object) -> SourceFile:
     return _contract(SourceFile, _fields(value, {"id", "path", "sha256"}, "source"), "source")
+
+
+def _decode_include_search(value: object) -> IncludeSearch:
+    fields = _fields(value, {"source", "name", "resolved"}, "include_search")
+    return IncludeSearch(*(_str(fields[key], f"include_search.{key}") for key in ("source", "name", "resolved")))
+
+
+def _decode_include(value: object) -> IncludedFile:
+    fields = _fields(value, {"path", "sha256"}, "include")
+    digest = _str(fields["sha256"], "include.sha256")
+    if not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise GraphFormatError(f"include: sha256 {digest!r} is not a SHA-256 digest")
+    return IncludedFile(_str(fields["path"], "include.path"), digest)
 
 
 def _decode_span(value: object, where: str) -> SourceSpan | None:
