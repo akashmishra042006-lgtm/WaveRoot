@@ -597,10 +597,11 @@ def _default_run_id(
 def as_build_options(options: object) -> BuildOptions:
     """``options`` as this module's ``BuildOptions``.
 
-    ``waveroot cluster`` (#94) passes its own six-field ``BuildOptions``
-    (``rtl``, ``top``, ``workers``, ``db``, ``commit_sha``, ``branch``). Those
-    fields are copied; every other field takes its default. A field this
-    module's options do not have is refused rather than silently dropped.
+    ``waveroot cluster`` (#94) passes its own ``BuildOptions`` dataclass
+    (``rtl``, ``top``, ``workers``, ``db``, ``commit_sha``, ``branch``, and
+    any later field such as ``trace_scope``). Each of its fields is copied by
+    name; every other field takes its default. A field this module's options
+    do not have is refused rather than silently dropped.
     """
     if isinstance(options, BuildOptions):
         return options

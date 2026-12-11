@@ -54,7 +54,7 @@ from src.causal import elaboration
 from src.causal import expr as ir
 from src.causal import fourstate as fs
 from src.causal.elaboration import DesignError as DesignError  # re-exported
-from src.causal.elaboration import IncludedFile
+from src.causal.elaboration import IncludedFile, IncludeSearch
 from src.causal.fourstate import BinaryOp, CaseFlavor, UnaryOp, Vec
 from src.contracts import BitRange, Diagnostic, EdgeRole, EdgeType, SourceFile, SourceSpan
 
@@ -175,6 +175,10 @@ class DesignGraph:
     ``includes``, ``defines`` and ``include_dirs`` say how the sources were
     compiled: every file read through `` `include`` (with its SHA-256), and the
     preprocessor settings, so a reused graph can be checked against all of it.
+    ``include_searches`` records where each `` `include`` was found, so a check
+    can tell when a same-named file now comes earlier in the search, and
+    ``requested_top`` is the top as requested (``None``: auto-detected as
+    ``top_module``).
     """
 
     top_module: str
@@ -187,6 +191,8 @@ class DesignGraph:
     includes: tuple[IncludedFile, ...] = ()
     defines: tuple[str, ...] = ()
     include_dirs: tuple[str, ...] = ()
+    include_searches: tuple[IncludeSearch, ...] = ()
+    requested_top: str | None = None
 
     def canonical(self, signal: str) -> str:
         """The signal ``signal`` is an alias of, following aliases to the top."""
@@ -256,6 +262,8 @@ def lower_design(compiled: elaboration.CompiledDesign, root: Path) -> DesignGrap
         includes=elaboration.included_files(compiled, root),
         defines=compiled.defines,
         include_dirs=compiled.include_dirs,
+        include_searches=elaboration.include_searches(compiled, root),
+        requested_top=compiled.top,
     )
 
 

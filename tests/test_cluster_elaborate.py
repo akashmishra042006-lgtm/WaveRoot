@@ -22,6 +22,7 @@ from src.cluster.batch import build_cluster_report
 from src.cluster.contracts import ClusterReport, MemberStatus, SignatureKind
 from src.cluster.elaborate import build_shared_graph
 from src.cluster.options import BuildOptions
+from src.contracts import AnalysisStatus
 from src.hooks.cocotb_plugin import capture
 from src.hooks.monitor_transport import write_monitor_context
 from tests.test_monitor_resolver import BASE, context, evidence
@@ -219,6 +220,16 @@ def test_a_graph_is_never_sliced_after_an_included_header_changes(tmp_path: Path
     # A fresh build of the edited design really fails, so the old graph would have hidden it.
     fresh = build_shared_graph([source], source.parent, "top", tmp_path / "rtl", timeout_s=120)
     assert fresh.code == "CAUSAL_DESIGN_ERROR"
+
+
+def test_a_failure_resolved_without_track_b_says_why_in_a_diagnostic(tmp_path: Path) -> None:
+    """Akash's point on #120: ``causal=False`` carries ``CAUSAL_NOT_RUN``, as every
+    other no-report ``fail`` carries a code, because consumers key on codes."""
+    (path,) = captures(tmp_path, 1)
+    inputs = AnalysisInputs(rtl=(rtl(tmp_path),), trace_scope="top", top="top", causal=False)
+    outcome = resolve_anchor(path, inputs)
+    assert outcome.status is AnalysisStatus.FAIL and outcome.failure is not None and outcome.report is None
+    assert [code for code, _ in outcome.diagnostics] == ["CAUSAL_NOT_RUN"]
 
 def test_the_shared_graph_lives_only_as_long_as_the_batch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = tmp_path / "artifacts"
