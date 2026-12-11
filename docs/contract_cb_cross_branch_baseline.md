@@ -4,6 +4,11 @@ Status: proposed by Dev 1; not a spec amendment or implementation approval.
 Requires all three tracks' agreement under spec §2, coordinated with C-A
 (PR #121). Phase 3 drift and the reserved first grade remain unchanged.
 
+Review state: Dev 2 reviewed `9c1a1a8`, agreed with the selection rules, and
+confirmed the resolution table matches the store's `_clears`. His six
+store-side points are folded in below, marked *(agreed with Dev 2, pending
+Dev 3)*. Dev 3 has not reviewed yet.
+
 ## Problem and recommendation
 
 A pull request needs to answer “what differs from this base revision?”
@@ -59,6 +64,17 @@ an artifact's self-declared branch, event type, or checksum is not proof of
 eligibility. PR runs, including same-repository PRs, never populate the trusted
 base baseline. The baseline artifact is data, not executable code.
 
+*(Agreed with Dev 2, pending Dev 3.)* Repository identity comes from the
+caller (the Action's trusted metadata) and is recorded per run; the store has
+none today. A database without it is never guessed: cross-branch mode reports
+`baseline_unavailable` for it.
+
+Test identity across checkouts: test names are paths relative to the artifacts
+folder (a record's folder, a log run's directory, or a capture's cocotb
+`test_name`). A baseline only lines up if base and PR runs lay out their
+artifacts the same way, so the Action must produce both from the same workflow
+step with the same layout. Renamed paths are different tests.
+
 Resolve an eligible run ID once before analysis and keep it pinned for the
 comparison. If multiple eligible runs exist at that SHA, require an explicit
 run ID or a documented deterministic selection by trusted workflow run/attempt
@@ -103,7 +119,9 @@ produces the same resolved list; unlike a longitudinal history event, a PR's
 fixed-baseline diff must not lose its resolved entries on the second run.
 
 For persistent clusters, `first_seen_commit` may use verified compatible
-base-history evidence through the selected baseline run, never rows after it.
+base-history evidence through the selected baseline run, never rows after it:
+base-branch rows up to the selected run, by insertion order, within the
+compatible partition *(Dev 2 confirmed this is computable)*.
 When such evidence is unavailable, leave it null rather than claim the base
 SHA is the actual first occurrence. New clusters use the current analyzed
 commit under the existing contract, with the baseline-relative explanation.
@@ -118,7 +136,11 @@ wire fields to strict schema-1 readers. Propose a `baseline` descriptor with:
 - requested repository identity, base ref, base SHA, and selected run ID;
 - selected analyzer/signature identity versions when available;
 - a status: `comparable`, `baseline_unavailable`, `incompatible`, or `invalid`;
-- a bounded diagnostic code/message when the comparison cannot be used.
+- a bounded diagnostic code/message when the comparison cannot be used;
+- *(agreed with Dev 2, pending Dev 3)* until P2-T5 reads cocotb's
+  `results.xml`, a note that cocotb runs without explicit passing outcomes
+  cannot show `resolved`, so an empty resolved list is not read as "nothing
+  was fixed" (absent is not passed).
 
 The descriptor is absent for ordinary same-branch mode. Coordinate its status
 with C-A's `history_context`: a usable cross-branch baseline is `comparable`;
@@ -127,7 +149,10 @@ explicit context for unavailable/incompatible baseline evidence rather than
 reuse `first_run`. Freeze the exact enum and field names together before code.
 
 Dev 2's store needs an exact run selector and immutable per-run signature
-metadata, or equivalent snapshots. C-A's analyzer partition alone does not
+metadata. *(Agreed with Dev 2, pending Dev 3.)* The mechanism is C-A's
+content-addressed payload table (#121): payloads keyed by their SHA-256, each
+occurrence pointing at the payload it was recorded with, so a later run can
+never rewrite a baseline's labels or lines. C-A's analyzer partition alone does not
 prevent later runs of the same analyzer overwriting an old baseline's labels.
 Add repository identity to the compatibility scope; never guess it for legacy
 databases. Freeze this with C-A's store-v2 design instead of two migrations.
@@ -138,6 +163,13 @@ history recording uses its own namespace and cannot enter eligible base history.
 Comparison must work from a read-only, self-contained snapshot; copying only a
 live SQLite main file while committed data remains in WAL is not an export.
 Track C owns transport, Dev 2 owns snapshot creation and validation.
+
+*(Agreed with Dev 2, pending Dev 3.)* The snapshot is written with
+`VACUUM INTO` (or SQLite's backup API) inside a read transaction, giving one
+consistent file that includes data still in the WAL. The comparison opens it
+with `mode=ro&immutable=1`. `HistoryStore.open` today always opens read-write
+(WAL mode, `BEGIN IMMEDIATE`), so the baseline needs a separate read-only open
+path that never writes or changes the journal mode; Dev 2 owns it.
 
 Unknown comparison context does not change artifact-based CLI exit codes.
 Invalid baseline evidence must be visible in the report and summary; do not
@@ -161,6 +193,9 @@ baseline metadata; preserve `--history-without-source` and reject mixed modes.
 | PR artifact claims to be a base push | Not eligible based on self-declared metadata. |
 | Baseline snapshot exported while WAL contains commits | Complete consistent snapshot or explicit failure. |
 | Source-free baseline | No source excerpts introduced; retention mismatch refused. |
+| Snapshot opened for comparison | Snapshot file bytes unchanged afterwards; no journal-mode change. |
+| Database without repository identity | `baseline_unavailable`; never guessed. |
+| cocotb PR before P2-T5 | New/persistent shown; descriptor notes that resolved cannot be shown. |
 
 Dev 1 owns the shared semantics and versioned report proposal. Dev 2 owns
 SQLite selection, compatibility, immutable metadata, and comparison. Dev 3
