@@ -32,6 +32,7 @@ from src.causal import (
     analyze_comparison,
     analyze_failure,
     build_design_graph,
+    check_design_graph,
     dump_design_graph,
     load_design_graph,
     slice_failure,
@@ -2492,7 +2493,7 @@ def _first_rhs(document: dict[str, object]) -> dict[str, object]:
 @pytest.mark.parametrize(
     ("edit", "message"),
     [
-        (lambda d: d.update(format_version=2), "unsupported format_version 2"),
+        (lambda d: d.update(format_version=1), "unsupported format_version 1"),
         (lambda d: d.update(format_version=True), "unsupported format_version True"),
         (lambda d: d.pop("format_version"), "missing field format_version"),
         (lambda d: d.update(extra=1), "unknown fields ['extra']"),
@@ -2535,6 +2536,48 @@ def test_edited_source_is_reported_and_carried_into_every_report(tmp_path: Path)
     (missing,) = verify_sources(design, tmp_path)
     assert missing.code == "SOURCE_MISSING"
 
+
+
+def _with_headers(tmp_path: Path) -> Path:
+    """top.sv includes hdr/step.svh, which includes hdr/inner.svh; `EXTRA comes from a define."""
+    (tmp_path / "hdr").mkdir()
+    (tmp_path / "hdr" / "step.svh").write_text("`include \"inner.svh\"\n`define STEP 4'd1\n")
+    (tmp_path / "hdr" / "inner.svh").write_text("`define INNER 4'd0\n")
+    top = tmp_path / "top.sv"
+    top.write_text(
+        '`include "step.svh"\n'
+        "module top(input logic clk, output logic [3:0] q);\n"
+        "  always_ff @(posedge clk) q <= q + `STEP + `INNER + `EXTRA;\n"
+        "endmodule\n"
+    )
+    return top
+
+
+def test_a_graph_records_and_checks_every_included_file_and_define(tmp_path: Path) -> None:
+    """P2-T1 review (#119): a reused graph must be refused when any compiled file changed."""
+    top = _with_headers(tmp_path)
+    settings = {"root": tmp_path, "top": "top", "include_dirs": [tmp_path / "hdr"], "defines": ["EXTRA=4'd0"]}
+    with pytest.raises(DesignError, match="EXTRA"):  # the preprocessor settings are really used
+        build_design_graph([top], root=tmp_path, top="top", include_dirs=[tmp_path / "hdr"])
+    design = build_design_graph([top], **settings)  # type: ignore[arg-type]
+    assert [i.path for i in design.includes] == ["hdr/inner.svh", "hdr/step.svh"]  # transitively
+    assert design.defines == ("EXTRA=4'd0",)
+    assert load_design_graph(dump_design_graph(design)) == design
+    check_design_graph(design, [top], **settings)  # type: ignore[arg-type]
+
+    for wrong, reason in [({"defines": ["EXTRA=4'd1"]}, "defines"), ({"include_dirs": []}, "include directories"),
+                          ({"top": "other"}, "top")]:
+        with pytest.raises(DesignError, match=reason):
+            check_design_graph(design, [top], **{**settings, **wrong})  # type: ignore[arg-type]
+
+    (tmp_path / "hdr" / "inner.svh").write_text("`define INNER 4'd1\n")  # a header two levels down
+    (changed,) = verify_sources(design, tmp_path)
+    assert changed.code == "SOURCE_CHANGED" and "hdr/inner.svh" in changed.message
+    with pytest.raises(DesignError, match="hdr/inner.svh has changed"):
+        check_design_graph(design, [top], **settings)  # type: ignore[arg-type]
+    (tmp_path / "hdr" / "inner.svh").unlink()
+    with pytest.raises(DesignError, match="hdr/inner.svh was used to build"):
+        check_design_graph(design, [top], **settings)  # type: ignore[arg-type]
 
 # --------------------------------------------------------------------------
 # Review of PR #6: audit findings 1-7 and the benchmark ranking gaps

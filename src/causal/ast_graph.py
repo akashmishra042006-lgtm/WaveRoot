@@ -41,23 +41,22 @@ import hashlib
 import math
 import os
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
 from types import MappingProxyType
 from typing import Final
 
 import pyslang
-from pyslang import ast, syntax
+from pyslang import ast
 
+from src.causal import elaboration
 from src.causal import expr as ir
 from src.causal import fourstate as fs
+from src.causal.elaboration import DesignError as DesignError  # re-exported
+from src.causal.elaboration import IncludedFile
 from src.causal.fourstate import BinaryOp, CaseFlavor, UnaryOp, Vec
 from src.contracts import BitRange, Diagnostic, EdgeRole, EdgeType, SourceFile, SourceSpan
-
-
-class DesignError(Exception):
-    """The RTL could not be read, elaborated, or matched to a top module."""
 
 
 class SignalKind(StrEnum):
@@ -172,6 +171,10 @@ class DesignGraph:
     connected to, when the connection is a plain whole-signal reference. It is
     used to resolve clocks through the hierarchy; dependencies still follow the
     port ``Driver``.
+
+    ``includes``, ``defines`` and ``include_dirs`` say how the sources were
+    compiled: every file read through `` `include`` (with its SHA-256), and the
+    preprocessor settings, so a reused graph can be checked against all of it.
     """
 
     top_module: str
@@ -181,6 +184,9 @@ class DesignGraph:
     edges: tuple[StructuralEdge, ...]
     diagnostics: tuple[Diagnostic, ...]
     aliases: Mapping[str, str] = field(default_factory=_no_aliases)
+    includes: tuple[IncludedFile, ...] = ()
+    defines: tuple[str, ...] = ()
+    include_dirs: tuple[str, ...] = ()
 
     def canonical(self, signal: str) -> str:
         """The signal ``signal`` is an alias of, following aliases to the top."""
@@ -202,67 +208,55 @@ class DesignGraph:
 
 
 def build_design_graph(
-    files: Sequence[Path | str], *, root: Path | str, top: str | None = None
+    files: Sequence[Path | str],
+    *,
+    root: Path | str,
+    top: str | None = None,
+    include_dirs: Sequence[Path | str] = (),
+    defines: Sequence[str] = (),
 ) -> DesignGraph:
     """Elaborate ``files`` and lower the top instance named ``top``.
 
     ``root`` is the directory that source paths in the result are relative to;
     every file must lie inside it. ``top`` may be omitted when the sources
-    elaborate to exactly one top-level module. Raises ``DesignError`` for a
-    missing file, a compile error, or an unresolved top module.
+    elaborate to exactly one top-level module; it is elaborated as the root even
+    when a testbench in the sources instantiates it. ``include_dirs`` and
+    ``defines`` (``NAME`` or ``NAME=VALUE``) are the simulator's preprocessor
+    settings. Raises ``DesignError`` for a missing file, a compile error, or an
+    unresolved top module.
     """
     root_path = Path(root).resolve()
-    by_relative: dict[str, Path] = {}
     for entry in files:
         path = Path(entry).resolve()
         if not path.is_file():
             raise DesignError(f"source file not found: {entry}")
         try:
-            relative = path.relative_to(root_path).as_posix()
+            path.relative_to(root_path)
         except ValueError as error:
             raise DesignError(f"{path} is not inside the source root {root_path}") from error
-        by_relative[relative] = path
-    if not by_relative:
-        raise DesignError("no source files were given")
+    compiled = elaboration.compile_design(files, top=top, include_dirs=include_dirs, defines=defines)
+    return lower_design(compiled, root_path)
 
+
+def lower_design(compiled: elaboration.CompiledDesign, root: Path) -> DesignGraph:
+    """The ``DesignGraph`` of an already elaborated design (see ``build_design_graph``)."""
     sources: list[SourceFile] = []
     source_ids: dict[str, str] = {}
-    compilation = ast.Compilation()
+    by_relative = {path.relative_to(root).as_posix(): path for path in compiled.files}
     for position, relative in enumerate(sorted(by_relative)):
         path = by_relative[relative]
         source_id = f"src{position}"
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         sources.append(SourceFile(id=source_id, path=relative, sha256=digest))
         source_ids[os.path.normcase(str(path))] = source_id
-        compilation.addSyntaxTree(syntax.SyntaxTree.fromFile(str(path)))
-
-    manager = compilation.sourceManager
-    engine = pyslang.DiagnosticEngine(manager)
-    errors = [
-        f"{manager.getFileName(d.location)}:{manager.getLineNumber(d.location)}: "
-        f"{engine.formatMessage(d)}"
-        for d in compilation.getAllDiagnostics()
-        if d.isError()
-    ]
-    if errors:
-        raise DesignError("SystemVerilog elaboration failed:\n" + "\n".join(errors))
-
-    instances = list(compilation.getRoot().topInstances)
-    if top is None:
-        if len(instances) != 1:
-            names = ", ".join(sorted(instance.name for instance in instances)) or "none"
-            raise DesignError(f"expected exactly one top module, found: {names}")
-        instance = instances[0]
-    else:
-        matches = [candidate for candidate in instances if candidate.name == top]
-        if not matches:
-            names = ", ".join(sorted(candidate.name for candidate in instances)) or "none"
-            raise DesignError(f"top module {top!r} not found among top instances: {names}")
-        instance = matches[0]
-
     paths = {source.id: source.path for source in sources}
-    lowerer = _Lowerer(manager, source_ids, paths, instance)
-    return lowerer.build(tuple(sources))
+    lowerer = _Lowerer(compiled.manager, source_ids, paths, compiled.instance)
+    return replace(
+        lowerer.build(tuple(sources)),
+        includes=elaboration.included_files(compiled, root),
+        defines=compiled.defines,
+        include_dirs=compiled.include_dirs,
+    )
 
 
 # --------------------------------------------------------------------------
