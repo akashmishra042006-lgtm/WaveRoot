@@ -1,0 +1,83 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0 -- /home/runner/work/WaveRoot/WaveRoot/.venv/bin/python
+cachedir: .pytest_cache
+hypothesis profile 'ci' -> database=None, deadline=None, print_blob=True, derandomize=True, suppress_health_check=(HealthCheck.too_slow,)
+rootdir: /home/runner/work/WaveRoot/WaveRoot
+configfile: pyproject.toml
+plugins: hypothesis-6.170.15, waveroot-0.1.0
+collecting ... collected 3 items
+
+tests/test_p3_e2e.py::test_every_failing_run_is_clustered_and_no_bugs_are_merged FAILED [ 33%]
+tests/test_p3_e2e.py::test_counts_and_exit_code_match_the_suite PASSED   [ 66%]
+tests/test_p3_e2e.py::test_markdown_comment_fits_and_links_nothing_external PASSED [100%]
+
+=================================== FAILURES ===================================
+__________ test_every_failing_run_is_clustered_and_no_bugs_are_merged __________
+
+suite = PosixPath('/tmp/pytest-of-runner/pytest-0/p3_e2e0/suite')
+clustered = (1, ClusterReport(schema_version=1, provenance=Provenance(kind=<ProvenanceKind.ANALYSIS: 'analysis'>, case_id=None, no....CANDIDATE: 'candidate'>, tool=None))), resolved=()), PosixPath('/tmp/pytest-of-runner/pytest-0/p3_state0/comment.md'))
+
+    def test_every_failing_run_is_clustered_and_no_bugs_are_merged(
+        suite: Path, clustered: tuple[int, ClusterReport, Path]
+    ) -> None:
+        _, report, _ = clustered
+        result = grade(placements(report), truth_labels(truth(suite)))
+        rules = check(report, truth(suite))
+        out = os.environ.get("WAVEROOT_P3_E2E_OUT")
+        if out:  # raw outputs, committed verbatim before any commentary (D2)
+            Path(out).mkdir(parents=True, exist_ok=True)
+            (Path(out) / "cluster_report.json").write_text(report.model_dump_json(indent=2) + "\n")
+            (Path(out) / "grade.json").write_text(json.dumps(result.to_json(), indent=2) + "\n")
+            (Path(out) / "gate_rules.json").write_text(json.dumps(
+                {"violations": rules.violations, "track_b_findings": rules.track_b_findings}, indent=2) + "\n")
+        print(json.dumps(result.to_json(), indent=2))  # the measured outcome, as found
+        print("Track B findings (G7, recorded, not failing):", rules.track_b_findings or "none")
+        assert result.missing == [], "failing runs missing from the report"
+        assert result.unexpected == [], "members the suite did not record as failing"
+        assert result.false_merges == [], "a root-cause cluster holds two bugs"
+        assert result.false_positives_in_bug_clusters == [], "a false positive joined a bug's cluster"
+>       assert rules.violations == [], "\n".join(rules.violations)
+E       AssertionError: C4 case_01_fifo_wrap: localized runs in 3 root_cause clusters (1-2 allowed)
+E       assert ['C4 case_01_...1-2 allowed)'] == []
+E         
+E         Left contains one more item: 'C4 case_01_fifo_wrap: localized runs in 3 root_cause clusters (1-2 allowed)'
+E         
+E         Full diff: (-: missing in left side, +: extra in left side)
+E         - []
+E         + [
+E         +     'C4 case_01_fifo_wrap: localized runs in 3 root_cause clusters (1-2 '
+E         +     'allowed)',
+E         + ]
+
+tests/test_p3_e2e.py:126: AssertionError
+----------------------------- Captured stdout call -----------------------------
+{
+  "scored_members": 33,
+  "missing_failing_artifacts": [],
+  "members_not_failing_in_truth": [],
+  "ari_all": 0.8883626522327469,
+  "ari_root_cause": 0.8883626522327469,
+  "false_merges": [],
+  "split_bugs": [
+    {
+      "bug": "case_01_fifo_wrap",
+      "clusters": [
+        "48843290af43ef96",
+        "86fecad21077dd5a",
+        "a569692828c95f6b"
+      ]
+    }
+  ],
+  "unlocalized_by_bug": {},
+  "false_positives_in_bug_clusters": [],
+  "clusters": 6,
+  "root_cause_clusters": 6,
+  "expected_root_causes": 4
+}
+Track B findings (G7, recorded, not failing): none
+- generated xml file: /home/runner/work/WaveRoot/WaveRoot/p3-e2e/log/junit.xml -
+============================= slowest 10 durations =============================
+357.47s setup    tests/test_p3_e2e.py::test_every_failing_run_is_clustered_and_no_bugs_are_merged
+
+(8 durations < 0.005s hidden.  Use -vv to show these durations.)
+=================== 1 failed, 2 passed in 358.09s (0:05:58) ====================

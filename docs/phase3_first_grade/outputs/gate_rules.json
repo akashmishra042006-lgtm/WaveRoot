@@ -1,0 +1,6 @@
+{
+  "violations": [
+    "C4 case_01_fifo_wrap: localized runs in 3 root_cause clusters (1-2 allowed)"
+  ],
+  "track_b_findings": {}
+}

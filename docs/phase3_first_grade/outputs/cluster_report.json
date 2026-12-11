@@ -1,0 +1,733 @@
+{
+  "schema_version": 1,
+  "provenance": {
+    "kind": "analysis",
+    "case_id": null,
+    "note": "waveroot cluster over 80 scanned artifact(s) under the artifacts root"
+  },
+  "run_id": "20261211T010429Z-61e668c1",
+  "commit_sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+  "branch": "main",
+  "created_at_utc": "2026-12-11T01:04:29Z",
+  "scanned_artifacts": 80,
+  "total_artifacts": 33,
+  "localized_count": 33,
+  "unlocalized_count": 0,
+  "compile_error_count": 0,
+  "timeout_count": 0,
+  "clusters": [
+    {
+      "signature": {
+        "schema_version": 1,
+        "kind": "root_cause",
+        "signature_id": "fba510619b3f4a56",
+        "normalized_cone": {
+          "rtl_file": "rtl/mutant/alu.sv",
+          "line_start": 26,
+          "line_end": 26,
+          "module_name": "alu",
+          "signal_stem": "out_data",
+          "statement_text": "out_data <= sel_q ? b : a;",
+          "statement_occurrence": 0,
+          "active_predicates": [
+            {
+              "line": 18,
+              "text": "!rst_n"
+            },
+            {
+              "line": 25,
+              "text": "in_valid"
+            }
+          ],
+          "archetype": "unknown"
+        },
+        "fallback_key": null,
+        "human_label": "unknown: alu.out_data at alu.sv:26"
+      },
+      "blast_radius": 10,
+      "affected_modules": [
+        "alu"
+      ],
+      "drift_status": "new",
+      "first_seen_commit": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+      "representative_member": {
+        "test_name": "runs/case_04_alu_xprop/rs_01/mutant",
+        "artifact_path": "runs/case_04_alu_xprop/rs_01/mutant/report.json",
+        "anchor_source": "golden_diff",
+        "fail_time_ps": "25000",
+        "status": "localized",
+        "signature_id": "fba510619b3f4a56",
+        "top_suspect_file": "rtl/mutant/alu.sv",
+        "top_suspect_line": 26,
+        "detail": null
+      },
+      "representative_report_path": "runs/case_04_alu_xprop/rs_01/mutant/report.json",
+      "members": [
+        {
+          "test_name": "runs/case_04_alu_xprop/rs_01/mutant",
+          "artifact_path": "runs/case_04_alu_xprop/rs_01/mutant/report.json",
+          "anchor_source": "golden_diff",
+          "fail_time_ps": "25000",
+          "status": "localized",
+          "signature_id": "fba510619b3f4a56",
+          "top_suspect_file": "rtl/mutant/alu.sv",
+          "top_suspect_line": 26,
+          "detail": null
+        },
+        {
+          "test_name": "runs/case_04_alu_xprop/rs_02/mutant",
+          "artifact_path": "runs/case_04_alu_xprop/rs_02/mutant/report.json",
+          "anchor_source": "golden_diff",
+          "fail_time_ps": "25000",
+          "status": "localized",
+          "signature_id": "fba510619b3f4a56",
+          "top_suspect_file": "rtl/mutant/alu.sv",
+          "top_suspect_line": 26,
+          "detail": null
+        },
+        {
+          "test_name": "runs/case_04_alu_xprop/rs_03/mutant",
+          "artifact_path": "runs/case_04_alu_xprop/rs_03/mutant/report.json",
+          "anchor_source": "golden_diff",
+          "fail_time_ps": "25000",
+          "status": "localized",
+          "signature_id": "fba510619b3f4a56",
+          "top_suspect_file": "rtl/mutant/alu.sv",
+          "top_suspect_line": 26,
+          "detail": null
+        },
+        {
+          "test_name": "runs/case_04_alu_xprop/rs_04/mutant",
+          "artifact_path": "runs/case_04_alu_xprop/rs_04/mutant/report.json",
+          "anchor_source": "golden_diff",
+          "fail_time_ps": "25000",
+          "status": "localized",
+          "signature_id": "fba510619b3f4a56",
+          "top_suspect_file": "rtl/mutant/alu.sv",
+          "top_suspect_line": 26,
+          "detail": null
+        },
+        {
+          "test_name": "runs/case_04_alu_xprop/rs_05/mutant",
+          "artifact_path": "runs/case_04_alu_xprop/rs_05/mutant/report.json",
+          "anchor_source": "golden_diff",
+          "fail_time_ps": "25000",
+          "status": "localized",
+          "signature_id": "fba510619b3f4a56",
+          "top_suspect_file": "rtl/mutant/alu.sv",
+          "top_suspect_line": 26,
+          "detail": null
+        },
+        {
+          "test_name": "runs/case_04_alu_xprop/rs_06/mutant",
+          "artifact_path": "runs/case_04_alu_xprop/rs_06/mutant/report.json",
+          "anchor_source": "golden_diff",
+          "fail_time_ps": "25000",
+          "status": "localized",
+          "signature_id": "fba510619b3f4a56",
+          "top_suspect_file": "rtl/mutant/alu.sv",
+          "top_suspect_line": 26,
+          "detail": null
+        },
+        {
+          "test_name": "runs/case_04_alu_xprop/rs_07/mutant",
+          "artifact_path": "runs/case_04_alu_xprop/rs_07/mutant/report.json",
+          "anchor_source": "golden_diff",
+          "fail_time_ps": "25000",
+          "status": "localized",
+          "signature_id": "fba510619b3f4a56",
+          "top_suspect_file": "rtl/mutant/alu.sv",
+          "top_suspect_line": 26,
+          "detail": null
+        },
+        {
+          "test_name": "runs/case_04_alu_xprop/rs_08/mutant",
+          "artifact_path": "runs/case_04_alu_xprop/rs_08/mutant/report.json",
+          "anchor_source": "golden_diff",
+          "fail_time_ps": "25000",
+          "status": "localized",
+          "signature_id": "fba510619b3f4a56",
+          "top_suspect_file": "rtl/mutant/alu.sv",
+          "top_suspect_line": 26,
+          "detail": null
+        },
+        {
+          "test_name": "runs/case_04_alu_xprop/rs_09/mutant",
+          "artifact_path": "runs/case_04_alu_xprop/rs_09/mutant/report.json",
+          "anchor_source": "golden_diff",
+          "fail_time_ps": "35000",
+          "status": "localized",
+          "signature_id": "fba510619b3f4a56",
+          "top_suspect_file": "rtl/mutant/alu.sv",
+          "top_suspect_line": 26,
+          "detail": null
+        },
+        {
+          "test_name": "runs/case_04_alu_xprop/rs_10/mutant",
+          "artifact_path": "runs/case_04_alu_xprop/rs_10/mutant/report.json",
+          "anchor_source": "golden_diff",
+          "fail_time_ps": "35000",
+          "status": "localized",
+          "signature_id": "fba510619b3f4a56",
+          "top_suspect_file": "rtl/mutant/alu.sv",
+          "top_suspect_line": 26,
+          "detail": null
+        }
+      ],
+      "merged_signature_ids": [],
+      "same_register_as": [],
+      "suggested_sva": {
+        "id": "a1",
+        "text": "// WaveRoot candidate assertion a1. Not validated: it restates one\n// trace observation and the golden expected value. Review before relying on it.\n// Failure: tb.dut.out_data expected 8'b10100110, observed 8'b1x1xx110 at 25000 ps\n//   (epoch 0, cycle 0, settled).\n// Top suspect: tb.dut.out_data (rtl/mutant/alu.sv:26).\n// Cause terms (operands the suspect consumed): sel_q, b, a, in_valid.\nmodule waveroot_chk_a1 (\n  input logic clk,\n  input logic rst_n,\n  input logic sel_q,\n  input logic [7:0] b,\n  input logic [7:0] a,\n  input logic in_valid,\n  input logic [7:0] out_data\n);\n  property p_waveroot_a1;\n    @(posedge clk) disable iff (rst_n !== 1'b1)\n    ((sel_q === 1'bx) && (b === 8'b11111110) && (a === 8'b10100110) && (in_valid === 1'b1))\n    |=> (!$isunknown(out_data) && (out_data == 8'b10100110));\n  endproperty\n  a_waveroot_a1: assert property (p_waveroot_a1);\n  c_waveroot_a1: cover property (@(posedge clk) disable iff (rst_n !== 1'b1) ((sel_q === 1'bx) && (b === 8'b11111110) && (a === 8'b10100110) && (in_valid === 1'b1)));\nendmodule\nbind alu waveroot_chk_a1 u_waveroot_chk_a1 (.clk(clk), .rst_n(rst_n), .sel_q(sel_q), .b(b), .a(a), .in_valid(in_valid), .out_data(out_data));\n",
+        "validation": "candidate",
+        "tool": null
+      }
+    },
+    {
+      "signature": {
+        "schema_version": 1,
+        "kind": "root_cause",
+        "signature_id": "061dcffae0bc5db0",
+        "normalized_cone": {
+          "rtl_file": "rtl/mutant/elastic.sv",
+          "line_start": 31,
+          "line_end": 31,
+          "module_name": "elastic",
+          "signal_stem": "full_q",
+          "statement_text": "full_q <= 1'b0;",
+          "statement_occurrence": 1,
+          "active_predicates": [
+            {
+              "line": 22,
+              "text": "!rst_n"
+            },
+            {
+              "line": 26,
+              "text": "s_ready"
+            }
+          ],
+          "archetype": "handshake_drop"
+        },
+        "fallback_key": null,
+        "human_label": "handshake_drop: elastic.full_q at elastic.sv:31"
+      },
+      "blast_radius": 9,
+      "affected_modules": [
+        "elastic"
+      ],
+      "drift_status": "new",
+      "first_seen_commit": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+      "representative_member": {
+        "test_name": "runs/case_02_axi_skid/rs_02/mutant",
+        "artifact_path": "runs/case_02_axi_skid/rs_02/mutant/report.json",
+        "anchor_source": "golden_diff",
+        "fail_time_ps": "35000",
+        "status": "localized",
+        "signature_id": "061dcffae0bc5db0",
+        "top_suspect_file": "rtl/mutant/elastic.sv",
+        "top_suspect_line": 31,
+        "detail": null
+      },
+      "representative_report_path": "runs/case_02_axi_skid/rs_02/mutant/report.json",
+      "members": [
+        {
+          "test_name": "runs/case_02_axi_skid/rs_01/mutant",
+          "artifact_path": "runs/case_02_axi_skid/rs_01/mutant/report.json",
+          "anchor_source": "golden_diff",
+          "fail_time_ps": "45000",
+          "status": "localized",
+          "signature_id": "061dcffae0bc5db0",
+          "top_suspect_file": "rtl/mutant/elastic.sv",
+          "top_suspect_line": 31,
+          "detail": null
+        },
+        {
+          "test_name": "runs/case_02_axi_skid/rs_02/mutant",
+          "artifact_path": "runs/case_02_axi_skid/rs_02/mutant/report.json",
+          "anchor_source": "golden_diff",
+          "fail_time_ps": "35000",
+          "status": "localized",
+          "signature_id": "061dcffae0bc5db0",
+          "top_suspect_file": "rtl/mutant/elastic.sv",
+          "top_suspect_line": 31,
+          "detail": null
+        },
+        {
+          "test_name": "runs/case_02_axi_skid/rs_03/mutant",
+          "artifact_path": "runs/case_02_axi_skid/rs_03/mutant/report.json",
+          "anchor_source": "golden_diff",
+          "fail_time_ps": "265000",
+          "status": "localized",
+          "signature_id": "061dcffae0bc5db0",
+          "top_suspect_file": "rtl/mutant/elastic.sv",
+          "top_suspect_line": 31,
+          "detail": null
+        },
+        {
+          "test_name": "runs/case_02_axi_skid/rs_04/mutant",
+          "artifact_path": "runs/case_02_axi_skid/rs_04/mutant/report.json",
+          "anchor_source": "golden_diff",
+          "fail_time_ps": "35000",
+          "status": "localized",
+          "signature_id": "061dcffae0bc5db0",
+          "top_suspect_file": "rtl/mutant/elastic.sv",
+          "top_suspect_line": 31,
+          "detail": null
+        },
+        {
+          "test_name": "runs/case_02_axi_skid/rs_06/mutant",
+          "artifact_path": "runs/case_02_axi_skid/rs_06/mutant/report.json",
+          "anchor_source": "golden_diff",
+          "fail_time_ps": "75000",
+          "status": "localized",
+          "signature_id": "061dcffae0bc5db0",
+          "top_suspect_file": "rtl/mutant/elastic.sv",
+          "top_suspect_line": 31,
+          "detail": null
+        },
+        {
+          "test_name": "runs/case_02_axi_skid/rs_07/mutant",
+          "artifact_path": "runs/case_02_axi_skid/rs_07/mutant/report.json",
+          "anchor_source": "golden_diff",
+          "fail_time_ps": "45000",
+          "status": "localized",
+          "signature_id": "061dcffae0bc5db0",
+          "top_suspect_file": "rtl/mutant/elastic.sv",
+          "top_suspect_line": 31,
+          "detail": null
+        },
+        {
+          "test_name": "runs/case_02_axi_skid/rs_08/mutant",
+          "artifact_path": "runs/case_02_axi_skid/rs_08/mutant/report.json",
+          "anchor_source": "golden_diff",
+          "fail_time_ps": "35000",
+          "status": "localized",
+          "signature_id": "061dcffae0bc5db0",
+          "top_suspect_file": "rtl/mutant/elastic.sv",
+          "top_suspect_line": 31,
+          "detail": null
+        },
+        {
+          "test_name": "runs/case_02_axi_skid/rs_09/mutant",
+          "artifact_path": "runs/case_02_axi_skid/rs_09/mutant/report.json",
+          "anchor_source": "golden_diff",
+          "fail_time_ps": "185000",
+          "status": "localized",
+          "signature_id": "061dcffae0bc5db0",
+          "top_suspect_file": "rtl/mutant/elastic.sv",
+          "top_suspect_line": 31,
+          "detail": null
+        },
+        {
+          "test_name": "runs/case_02_axi_skid/rs_10/mutant",
+          "artifact_path": "runs/case_02_axi_skid/rs_10/mutant/report.json",
+          "anchor_source": "golden_diff",
+          "fail_time_ps": "45000",
+          "status": "localized",
+          "signature_id": "061dcffae0bc5db0",
+          "top_suspect_file": "rtl/mutant/elastic.sv",
+          "top_suspect_line": 31,
+          "detail": null
+        }
+      ],
+      "merged_signature_ids": [],
+      "same_register_as": [],
+      "suggested_sva": {
+        "id": "a1",
+        "text": "// WaveRoot candidate assertion a1. Not validated: it restates one\n// trace observation and the golden expected value. Review before relying on it.\n// Failure: TOP.tb.dut.m_valid expected 1'b1, observed 1'b0 at 35000 ps\n//   (epoch 0, cycle 1, settled).\n// Top suspect: TOP.tb.dut.full_q (rtl/mutant/elastic.sv:31).\n// Cause terms (operands the suspect consumed): s_ready.\nmodule waveroot_chk_a1 (\n  input logic clk,\n  input logic rst_n,\n  input logic s_ready,\n  input logic m_valid\n);\n  property p_waveroot_a1;\n    @(posedge clk) disable iff (rst_n !== 1'b1)\n    ((s_ready === 1'b0))\n    |=> (!$isunknown(m_valid) && (m_valid == 1'b1));\n  endproperty\n  a_waveroot_a1: assert property (p_waveroot_a1);\n  c_waveroot_a1: cover property (@(posedge clk) disable iff (rst_n !== 1'b1) ((s_ready === 1'b0)));\nendmodule\nbind elastic waveroot_chk_a1 u_waveroot_chk_a1 (.clk(clk), .rst_n(rst_n), .s_ready(s_ready), .m_valid(m_valid));\n",
+        "validation": "candidate",
+        "tool": null
+      }
+    },
+    {
+      "signature": {
+        "schema_version": 1,
+        "kind": "root_cause",
+        "signature_id": "d950aa9f795bb996",
+        "normalized_cone": {
+          "rtl_file": "rtl/mutant/mac.sv",
+          "line_start": 23,
+          "line_end": 25,
+          "module_name": "mac",
+          "signal_stem": "next_acc",
+          "statement_text": "assign next_acc = (sum_cmp > 17'sd32767) ? 16'sd32767 : (sum_cmp < -17'sd32768) ? -16'sd32768 : sum_wide[15:0];",
+          "statement_occurrence": 0,
+          "active_predicates": [],
+          "archetype": "arithmetic_overflow"
+        },
+        "fallback_key": null,
+        "human_label": "arithmetic_overflow: mac.next_acc at mac.sv:23-25"
+      },
+      "blast_radius": 6,
+      "affected_modules": [
+        "mac"
+      ],
+      "drift_status": "new",
+      "first_seen_commit": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+      "representative_member": {
+        "test_name": "runs/case_03_mac_overflow/rs_03/mutant",
+        "artifact_path": "runs/case_03_mac_overflow/rs_03/mutant/report.json",
+        "anchor_source": "golden_diff",
+        "fail_time_ps": "85000",
+        "status": "localized",
+        "signature_id": "d950aa9f795bb996",
+        "top_suspect_file": "rtl/mutant/mac.sv",
+        "top_suspect_line": 23,
+        "detail": null
+      },
+      "representative_report_path": "runs/case_03_mac_overflow/rs_03/mutant/report.json",
+      "members": [
+        {
+          "test_name": "runs/case_03_mac_overflow/rs_01/mutant",
+          "artifact_path": "runs/case_03_mac_overflow/rs_01/mutant/report.json",
+          "anchor_source": "golden_diff",
+          "fail_time_ps": "395000",
+          "status": "localized",
+          "signature_id": "d950aa9f795bb996",
+          "top_suspect_file": "rtl/mutant/mac.sv",
+          "top_suspect_line": 23,
+          "detail": null
+        },
+        {
+          "test_name": "runs/case_03_mac_overflow/rs_03/mutant",
+          "artifact_path": "runs/case_03_mac_overflow/rs_03/mutant/report.json",
+          "anchor_source": "golden_diff",
+          "fail_time_ps": "85000",
+          "status": "localized",
+          "signature_id": "d950aa9f795bb996",
+          "top_suspect_file": "rtl/mutant/mac.sv",
+          "top_suspect_line": 23,
+          "detail": null
+        },
+        {
+          "test_name": "runs/case_03_mac_overflow/rs_06/mutant",
+          "artifact_path": "runs/case_03_mac_overflow/rs_06/mutant/report.json",
+          "anchor_source": "golden_diff",
+          "fail_time_ps": "75000",
+          "status": "localized",
+          "signature_id": "d950aa9f795bb996",
+          "top_suspect_file": "rtl/mutant/mac.sv",
+          "top_suspect_line": 23,
+          "detail": null
+        },
+        {
+          "test_name": "runs/case_03_mac_overflow/rs_08/mutant",
+          "artifact_path": "runs/case_03_mac_overflow/rs_08/mutant/report.json",
+          "anchor_source": "golden_diff",
+          "fail_time_ps": "125000",
+          "status": "localized",
+          "signature_id": "d950aa9f795bb996",
+          "top_suspect_file": "rtl/mutant/mac.sv",
+          "top_suspect_line": 23,
+          "detail": null
+        },
+        {
+          "test_name": "runs/case_03_mac_overflow/rs_09/mutant",
+          "artifact_path": "runs/case_03_mac_overflow/rs_09/mutant/report.json",
+          "anchor_source": "golden_diff",
+          "fail_time_ps": "305000",
+          "status": "localized",
+          "signature_id": "d950aa9f795bb996",
+          "top_suspect_file": "rtl/mutant/mac.sv",
+          "top_suspect_line": 23,
+          "detail": null
+        },
+        {
+          "test_name": "runs/case_03_mac_overflow/rs_10/mutant",
+          "artifact_path": "runs/case_03_mac_overflow/rs_10/mutant/report.json",
+          "anchor_source": "golden_diff",
+          "fail_time_ps": "145000",
+          "status": "localized",
+          "signature_id": "d950aa9f795bb996",
+          "top_suspect_file": "rtl/mutant/mac.sv",
+          "top_suspect_line": 23,
+          "detail": null
+        }
+      ],
+      "merged_signature_ids": [],
+      "same_register_as": [],
+      "suggested_sva": {
+        "id": "a1",
+        "text": "// WaveRoot candidate assertion a1. Not validated: it restates one\n// trace observation and the golden expected value. Review before relying on it.\n// Failure: TOP.tb.dut.out_data expected 16'b1000000000000000, observed 16'b0111110100000000 at 85000 ps\n//   (epoch 0, cycle 6, settled).\n// Top suspect: TOP.tb.dut.next_acc (rtl/mutant/mac.sv:23).\n// Cause terms (operands the suspect consumed): sum_cmp, sum_wide.\n// Context terms (remaining pre-edge state of the sink): next_acc, in_valid.\n// The consequent is checked 2 clock edges after the antecedent; enables and holds in the intermediate cycles are not encoded.\nmodule waveroot_chk_a1 (\n  input logic clk,\n  input logic rst_n,\n  input logic signed [16:0] sum_cmp,\n  input logic signed [16:0] sum_wide,\n  input logic signed [15:0] next_acc,\n  input logic in_valid,\n  input logic signed [15:0] out_data\n);\n  property p_waveroot_a1;\n    @(posedge clk) disable iff (rst_n !== 1'b1)\n    ((sum_cmp === 17'b00111110100000000) && (sum_wide === 17'b10111110100000000) && (next_acc === 16'b0111110100000000) && (in_valid === 1'b1))\n    |-> ##2 (!$isunknown(out_data) && (out_data == 16'b1000000000000000));\n  endproperty\n  a_waveroot_a1: assert property (p_waveroot_a1);\n  c_waveroot_a1: cover property (@(posedge clk) disable iff (rst_n !== 1'b1) ((sum_cmp === 17'b00111110100000000) && (sum_wide === 17'b10111110100000000) && (next_acc === 16'b0111110100000000) && (in_valid === 1'b1)));\nendmodule\nbind mac waveroot_chk_a1 u_waveroot_chk_a1 (.clk(clk), .rst_n(rst_n), .sum_cmp(sum_cmp), .sum_wide(sum_wide), .next_acc(next_acc), .in_valid(in_valid), .out_data(out_data));\n",
+        "validation": "candidate",
+        "tool": null
+      }
+    },
+    {
+      "signature": {
+        "schema_version": 1,
+        "kind": "root_cause",
+        "signature_id": "48843290af43ef96",
+        "normalized_cone": {
+          "rtl_file": "rtl/mutant/fifo.sv",
+          "line_start": 40,
+          "line_end": 40,
+          "module_name": "fifo",
+          "signal_stem": "wptr",
+          "statement_text": "wptr <= wptr + 3'd1;",
+          "statement_occurrence": 0,
+          "active_predicates": [
+            {
+              "line": 31,
+              "text": "!rst_n"
+            },
+            {
+              "line": 35,
+              "text": "push"
+            },
+            {
+              "line": 37,
+              "text": "wptr[1:0] == 2'b11"
+            }
+          ],
+          "archetype": "counter_or_ptr_wrap"
+        },
+        "fallback_key": null,
+        "human_label": "counter_or_ptr_wrap: fifo.wptr at fifo.sv:40"
+      },
+      "blast_radius": 4,
+      "affected_modules": [
+        "fifo"
+      ],
+      "drift_status": "new",
+      "first_seen_commit": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+      "representative_member": {
+        "test_name": "runs/case_01_fifo_wrap/rs_01/mutant",
+        "artifact_path": "runs/case_01_fifo_wrap/rs_01/mutant/report.json",
+        "anchor_source": "golden_diff",
+        "fail_time_ps": "65000",
+        "status": "localized",
+        "signature_id": "48843290af43ef96",
+        "top_suspect_file": "rtl/mutant/fifo.sv",
+        "top_suspect_line": 40,
+        "detail": null
+      },
+      "representative_report_path": "runs/case_01_fifo_wrap/rs_01/mutant/report.json",
+      "members": [
+        {
+          "test_name": "runs/case_01_fifo_wrap/rs_01/mutant",
+          "artifact_path": "runs/case_01_fifo_wrap/rs_01/mutant/report.json",
+          "anchor_source": "golden_diff",
+          "fail_time_ps": "65000",
+          "status": "localized",
+          "signature_id": "48843290af43ef96",
+          "top_suspect_file": "rtl/mutant/fifo.sv",
+          "top_suspect_line": 40,
+          "detail": null
+        },
+        {
+          "test_name": "runs/case_01_fifo_wrap/rs_02/mutant",
+          "artifact_path": "runs/case_01_fifo_wrap/rs_02/mutant/report.json",
+          "anchor_source": "golden_diff",
+          "fail_time_ps": "115000",
+          "status": "localized",
+          "signature_id": "48843290af43ef96",
+          "top_suspect_file": "rtl/mutant/fifo.sv",
+          "top_suspect_line": 40,
+          "detail": null
+        },
+        {
+          "test_name": "runs/case_01_fifo_wrap/rs_05/mutant",
+          "artifact_path": "runs/case_01_fifo_wrap/rs_05/mutant/report.json",
+          "anchor_source": "golden_diff",
+          "fail_time_ps": "85000",
+          "status": "localized",
+          "signature_id": "48843290af43ef96",
+          "top_suspect_file": "rtl/mutant/fifo.sv",
+          "top_suspect_line": 40,
+          "detail": null
+        },
+        {
+          "test_name": "runs/case_01_fifo_wrap/rs_08/mutant",
+          "artifact_path": "runs/case_01_fifo_wrap/rs_08/mutant/report.json",
+          "anchor_source": "golden_diff",
+          "fail_time_ps": "335000",
+          "status": "localized",
+          "signature_id": "48843290af43ef96",
+          "top_suspect_file": "rtl/mutant/fifo.sv",
+          "top_suspect_line": 40,
+          "detail": null
+        }
+      ],
+      "merged_signature_ids": [],
+      "same_register_as": [
+        "86fecad21077dd5a"
+      ],
+      "suggested_sva": {
+        "id": "a1",
+        "text": "// WaveRoot candidate assertion a1. Not validated: it restates one\n// trace observation and the golden expected value. Review before relying on it.\n// Failure: TOP.tb.dut.full expected 1'b1, observed 1'b0 at 65000 ps\n//   (epoch 0, cycle 4, settled).\n// Top suspect: TOP.tb.dut.wptr (rtl/mutant/fifo.sv:40).\n// Cause terms (operands the suspect consumed): wptr, push.\n// Context terms (remaining pre-edge state of the sink): pop, rptr.\nmodule waveroot_chk_a1 (\n  input logic clk,\n  input logic rst_n,\n  input logic [2:0] wptr,\n  input logic push,\n  input logic pop,\n  input logic [2:0] rptr,\n  input logic full\n);\n  property p_waveroot_a1;\n    @(posedge clk) disable iff (rst_n !== 1'b1)\n    ((wptr === 3'b000) && (push === 1'b1) && (pop === 1'b0) && (rptr === 3'b001))\n    |=> (!$isunknown(full) && (full == 1'b1));\n  endproperty\n  a_waveroot_a1: assert property (p_waveroot_a1);\n  c_waveroot_a1: cover property (@(posedge clk) disable iff (rst_n !== 1'b1) ((wptr === 3'b000) && (push === 1'b1) && (pop === 1'b0) && (rptr === 3'b001)));\nendmodule\nbind fifo waveroot_chk_a1 u_waveroot_chk_a1 (.clk(clk), .rst_n(rst_n), .wptr(wptr), .push(push), .pop(pop), .rptr(rptr), .full(full));\n",
+        "validation": "candidate",
+        "tool": null
+      }
+    },
+    {
+      "signature": {
+        "schema_version": 1,
+        "kind": "root_cause",
+        "signature_id": "86fecad21077dd5a",
+        "normalized_cone": {
+          "rtl_file": "rtl/mutant/fifo.sv",
+          "line_start": 38,
+          "line_end": 38,
+          "module_name": "fifo",
+          "signal_stem": "wptr",
+          "statement_text": "wptr <= {wptr[2], 2'b00};",
+          "statement_occurrence": 0,
+          "active_predicates": [
+            {
+              "line": 31,
+              "text": "!rst_n"
+            },
+            {
+              "line": 35,
+              "text": "push"
+            },
+            {
+              "line": 37,
+              "text": "wptr[1:0] == 2'b11"
+            }
+          ],
+          "archetype": "counter_or_ptr_wrap"
+        },
+        "fallback_key": null,
+        "human_label": "counter_or_ptr_wrap: fifo.wptr at fifo.sv:38"
+      },
+      "blast_radius": 2,
+      "affected_modules": [
+        "fifo"
+      ],
+      "drift_status": "new",
+      "first_seen_commit": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+      "representative_member": {
+        "test_name": "runs/case_01_fifo_wrap/rs_10/mutant",
+        "artifact_path": "runs/case_01_fifo_wrap/rs_10/mutant/report.json",
+        "anchor_source": "golden_diff",
+        "fail_time_ps": "65000",
+        "status": "localized",
+        "signature_id": "86fecad21077dd5a",
+        "top_suspect_file": "rtl/mutant/fifo.sv",
+        "top_suspect_line": 38,
+        "detail": null
+      },
+      "representative_report_path": "runs/case_01_fifo_wrap/rs_10/mutant/report.json",
+      "members": [
+        {
+          "test_name": "runs/case_01_fifo_wrap/rs_06/mutant",
+          "artifact_path": "runs/case_01_fifo_wrap/rs_06/mutant/report.json",
+          "anchor_source": "golden_diff",
+          "fail_time_ps": "155000",
+          "status": "localized",
+          "signature_id": "86fecad21077dd5a",
+          "top_suspect_file": "rtl/mutant/fifo.sv",
+          "top_suspect_line": 38,
+          "detail": null
+        },
+        {
+          "test_name": "runs/case_01_fifo_wrap/rs_10/mutant",
+          "artifact_path": "runs/case_01_fifo_wrap/rs_10/mutant/report.json",
+          "anchor_source": "golden_diff",
+          "fail_time_ps": "65000",
+          "status": "localized",
+          "signature_id": "86fecad21077dd5a",
+          "top_suspect_file": "rtl/mutant/fifo.sv",
+          "top_suspect_line": 38,
+          "detail": null
+        }
+      ],
+      "merged_signature_ids": [],
+      "same_register_as": [
+        "48843290af43ef96"
+      ],
+      "suggested_sva": {
+        "id": "a1",
+        "text": "// WaveRoot candidate assertion a1. Not validated: it restates one\n// trace observation and the golden expected value. Review before relying on it.\n// Failure: TOP.tb.dut.full expected 1'b1, observed 1'b0 at 65000 ps\n//   (epoch 0, cycle 4, settled).\n// Top suspect: TOP.tb.dut.wptr (rtl/mutant/fifo.sv:38).\n// Cause terms (operands the suspect consumed): wptr, push.\n// Context terms (remaining pre-edge state of the sink): pop, rptr.\nmodule waveroot_chk_a1 (\n  input logic clk,\n  input logic rst_n,\n  input logic [2:0] wptr,\n  input logic push,\n  input logic pop,\n  input logic [2:0] rptr,\n  input logic full\n);\n  property p_waveroot_a1;\n    @(posedge clk) disable iff (rst_n !== 1'b1)\n    ((wptr === 3'b011) && (push === 1'b1) && (pop === 1'b0) && (rptr === 3'b000))\n    |=> (!$isunknown(full) && (full == 1'b1));\n  endproperty\n  a_waveroot_a1: assert property (p_waveroot_a1);\n  c_waveroot_a1: cover property (@(posedge clk) disable iff (rst_n !== 1'b1) ((wptr === 3'b011) && (push === 1'b1) && (pop === 1'b0) && (rptr === 3'b000)));\nendmodule\nbind fifo waveroot_chk_a1 u_waveroot_chk_a1 (.clk(clk), .rst_n(rst_n), .wptr(wptr), .push(push), .pop(pop), .rptr(rptr), .full(full));\n",
+        "validation": "candidate",
+        "tool": null
+      }
+    },
+    {
+      "signature": {
+        "schema_version": 1,
+        "kind": "root_cause",
+        "signature_id": "a569692828c95f6b",
+        "normalized_cone": {
+          "rtl_file": "rtl/mutant/fifo.sv",
+          "line_start": 46,
+          "line_end": 46,
+          "module_name": "fifo",
+          "signal_stem": "rptr",
+          "statement_text": "rptr <= rptr + 3'd1;",
+          "statement_occurrence": 0,
+          "active_predicates": [
+            {
+              "line": 31,
+              "text": "!rst_n"
+            },
+            {
+              "line": 42,
+              "text": "pop"
+            },
+            {
+              "line": 43,
+              "text": "rptr[1:0] == 2'b11"
+            }
+          ],
+          "archetype": "counter_or_ptr_wrap"
+        },
+        "fallback_key": null,
+        "human_label": "counter_or_ptr_wrap: fifo.rptr at fifo.sv:46"
+      },
+      "blast_radius": 2,
+      "affected_modules": [
+        "fifo"
+      ],
+      "drift_status": "new",
+      "first_seen_commit": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+      "representative_member": {
+        "test_name": "runs/case_01_fifo_wrap/rs_09/mutant",
+        "artifact_path": "runs/case_01_fifo_wrap/rs_09/mutant/report.json",
+        "anchor_source": "golden_diff",
+        "fail_time_ps": "75000",
+        "status": "localized",
+        "signature_id": "a569692828c95f6b",
+        "top_suspect_file": "rtl/mutant/fifo.sv",
+        "top_suspect_line": 46,
+        "detail": null
+      },
+      "representative_report_path": "runs/case_01_fifo_wrap/rs_09/mutant/report.json",
+      "members": [
+        {
+          "test_name": "runs/case_01_fifo_wrap/rs_04/mutant",
+          "artifact_path": "runs/case_01_fifo_wrap/rs_04/mutant/report.json",
+          "anchor_source": "golden_diff",
+          "fail_time_ps": "85000",
+          "status": "localized",
+          "signature_id": "a569692828c95f6b",
+          "top_suspect_file": "rtl/mutant/fifo.sv",
+          "top_suspect_line": 46,
+          "detail": null
+        },
+        {
+          "test_name": "runs/case_01_fifo_wrap/rs_09/mutant",
+          "artifact_path": "runs/case_01_fifo_wrap/rs_09/mutant/report.json",
+          "anchor_source": "golden_diff",
+          "fail_time_ps": "75000",
+          "status": "localized",
+          "signature_id": "a569692828c95f6b",
+          "top_suspect_file": "rtl/mutant/fifo.sv",
+          "top_suspect_line": 46,
+          "detail": null
+        }
+      ],
+      "merged_signature_ids": [],
+      "same_register_as": [],
+      "suggested_sva": {
+        "id": "a1",
+        "text": "// WaveRoot candidate assertion a1. Not validated: it restates one\n// trace observation and the golden expected value. Review before relying on it.\n// Failure: TOP.tb.dut.full expected 1'b0, observed 1'b1 at 75000 ps\n//   (epoch 0, cycle 5, settled).\n// Top suspect: TOP.tb.dut.rptr (rtl/mutant/fifo.sv:46).\n// Cause terms (operands the suspect consumed): rptr, pop.\n// Context terms (remaining pre-edge state of the sink): push, wptr.\nmodule waveroot_chk_a1 (\n  input logic clk,\n  input logic rst_n,\n  input logic [2:0] rptr,\n  input logic pop,\n  input logic push,\n  input logic [2:0] wptr,\n  input logic full\n);\n  property p_waveroot_a1;\n    @(posedge clk) disable iff (rst_n !== 1'b1)\n    ((rptr === 3'b100) && (pop === 1'b1) && (push === 1'b0) && (wptr === 3'b001))\n    |=> (!$isunknown(full) && (full == 1'b0));\n  endproperty\n  a_waveroot_a1: assert property (p_waveroot_a1);\n  c_waveroot_a1: cover property (@(posedge clk) disable iff (rst_n !== 1'b1) ((rptr === 3'b100) && (pop === 1'b1) && (push === 1'b0) && (wptr === 3'b001)));\nendmodule\nbind fifo waveroot_chk_a1 u_waveroot_chk_a1 (.clk(clk), .rst_n(rst_n), .rptr(rptr), .pop(pop), .push(push), .wptr(wptr), .full(full));\n",
+        "validation": "candidate",
+        "tool": null
+      }
+    }
+  ],
+  "resolved": []
+}
