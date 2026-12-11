@@ -21,6 +21,9 @@ approved C1-C5 and scaled T2 at `9999bd0`.
 failed on C4.** The FIFO bug split across three `root_cause` clusters, two on
 `fifo.wptr` and one on `fifo.rptr`. Every other check passed. Raw outputs,
 verbatim: [`docs/phase3_first_grade/`](phase3_first_grade/README.md).
+Dev 1's verdict is on #125: this is a Track B ranking finding, since only 2
+of 8 FIFO runs rank the mutated line first. Keep C1-C5 for a fresh `v2` run
+after a ranking fix. Awaiting Dev 2's and Dev 3's replies under D2.
 
 ## Summary
 
@@ -90,6 +93,18 @@ Clustering never elaborates.
     elaborated once per capture, with no counting test. That work is deferred
     to Neil's P2-T1. Ruling: #108 may merge without it, but G2b stays open
     and Phase 3 does not sign off until it lands.
+  - **Status, Dec 11:** P2-T1 (#119, `bd20438`) and P2-T4 (#120,
+    `cff9826`) compile once per `(rtl_files, defines, top)` through
+    `compile_design`, serving both the design graph and the assertion index.
+    The counting test requires exactly one call for 6 logs. Dev 1 verified
+    both and approved them. G2b becomes met when they merge, after Dev 3
+    signs off their Track C hooks.
+  - **Known follow-up (non-blocking):** `check_design_graph` re-hashes the
+    headers a graph recorded but does not re-resolve `` `include``. A
+    same-named header added in an earlier search location (the including
+    file's own directory) is accepted, though a fresh build would read it.
+    This is reachable only within one batch, since the graph is deleted when
+    the batch ends. Raised on #119.
 
 **G3. Corrupted artifact isolation.** One 0-byte `.fst` and one compile-error
 `.log` in a 24-failure batch must not stop the other 22.
@@ -105,6 +120,11 @@ Clustering never elaborates.
   not members, not reported as ignored. Only a 0-byte `report.json` becomes a
   fallback member. Neil's P2-T4 closes this. Ruling: it stays open, and
   Phase 3 does not sign off until it lands.
+- **Status, Dec 11:** P2-T4 (#120, `cff9826`) adds simulator-log discovery.
+  A failed build is a `compile_error` member, and a missing, ambiguous or
+  out-of-root trace is a visible fallback member. Dev 1 verified and
+  approved it. G3 closes when #120 merges and the end-to-end case with a
+  0-byte `.fst` and a compile-error `.log` is added.
 
 **G4. Parallel workers (restated on Dec 10).** The playbook names
 `ProcessPoolExecutor`. #108 uses threads that share one locked
@@ -231,8 +251,10 @@ round, before the ruling.
   drives the same register is worse: on the two-bug fixture, ARI drops from
   0.497 to 0.019.
   - **Ruling:** the criterion is C1-C5 above, asserted in the test before the
-    first run. "Zero split bugs" is deferred to Track B's ranking (Part 1's
-    P1-T6), not dropped.
+    first run. "Zero split bugs" is deferred to Track B's ranking, not
+    dropped. (This line first cited Part 1's P1-T6, but P1-T6 is
+    representative confidence, not ranking (`docs/plan_p3_part1.md`). The
+    ranking work is the Track B ticket proposed in #125.)
   - The link that makes a same-register split acceptable must be visible to
     users (G6).
 - **Cap on unlocalized runs.** It splits in two:
