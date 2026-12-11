@@ -55,11 +55,14 @@ is reported for every capture, as before, without being repeated. Run records
 and saved reports need no elaboration.
 
 Simulator log runs (P2-T4; only with ``--config`` declaring ``log_runs``) go
-through Track C's ``resolve_log`` with the same shared graph, and with one
-``AssertionIndex`` built per batch (``LogInputs.assertion_index``). A failed
+through Track C's ``resolve_log`` with the same shared graph, and with the
+``AssertionIndex`` built from the same one compilation, with the configured
+include directories and defines (``LogInputs.assertion_index``). A failed
 build is a ``compile_error`` member; a missing or unloadable trace is
-``log:NO_WAVEFORM``, ``log:AMBIGUOUS_WAVEFORM`` or ``log:INVALID_INPUT``; a
-resolver refusal is ``log:<status>:<code>``, as for anchors.
+``log:NO_WAVEFORM``, ``log:AMBIGUOUS_WAVEFORM`` or ``log:INVALID_INPUT``, and
+one reached through a link out of the artifacts directory is
+``log:WAVEFORM_OUTSIDE_ROOT``; a resolver refusal is ``log:<status>:<code>``,
+as for anchors.
 """
 
 from __future__ import annotations
