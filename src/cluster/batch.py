@@ -53,6 +53,16 @@ builds the design graph (``src/cluster/elaborate.py``, bounded by
 ``AnalysisInputs.design_graph`` instead of elaborating. A failed elaboration
 is reported for every capture, as before, without being repeated. Run records
 and saved reports need no elaboration.
+
+Simulator log runs (P2-T4; only with ``--config`` declaring ``log_runs``) go
+through Track C's ``resolve_log`` with the same shared graph, and with the
+``AssertionIndex`` built from the same one compilation, with the configured
+include directories and defines (``LogInputs.assertion_index``). A failed
+build is a ``compile_error`` member; a missing or unloadable trace is
+``log:NO_WAVEFORM``, ``log:AMBIGUOUS_WAVEFORM`` or ``log:INVALID_INPUT``, and
+one reached through a link out of the artifacts directory is
+``log:WAVEFORM_OUTSIDE_ROOT``; a resolver refusal is ``log:<status>:<code>``,
+as for anchors.
 """
 
 from __future__ import annotations
@@ -67,9 +77,10 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, fields, is_dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final, cast
 
 from src.app.anchor import AnalysisInputs, AnchorInputError, AnchorOutcome, resolve_anchor, rtl_sources
+from src.app.log_anchor import LogInputs, resolve_log
 from src.app.service import CaseManifest, ManifestError, load_manifest
 from src.cluster.canonicalize import CanonicalizationError, SourceFacts, SourceIndex, declared_trace_scope
 from src.cluster.contracts import (
@@ -81,14 +92,18 @@ from src.cluster.contracts import (
     ResolvedSignature,
     RootCauseSignature,
 )
-from src.cluster.discovery import OUTPUT_DIR, Artifact, ArtifactKind, Discovery, discover
+from src.cluster.discovery import OUTPUT_DIR, Artifact, ArtifactKind, Discovery, LogRuns, discover
 from src.cluster.elaborate import SharedGraph, build_shared_graph
 from src.cluster.grouper import group
 from src.cluster.options import BatchUnusableError, BuildOptions
 from src.cluster.signature import SignedArtifact, sign_report, sign_without_report
 from src.cluster.store import HistoryStore, TestOutcome
-from src.contracts import AnalysisStatus, AnchorSource, CausalReport, Provenance, ProvenanceKind
+from src.contracts import AnalysisStatus, AnchorSource, CausalReport, Provenance, ProvenanceKind, SamplingPhase
+from src.hooks.log_parser import LogConfigError, LogRunsConfig, WaverootConfig, load_config
 from src.private_output import protect_state_dir, write_private
+
+if TYPE_CHECKING:  # Track B stays lazily imported
+    from src.causal.anchor_lookup import AssertionIndex
 
 __all__ = ["BuildOptions", "as_build_options", "build_cluster_report", "sign_artifact", "signed_batch"]
 
@@ -118,10 +133,14 @@ class _CaseContext:
 class _Context:
     """Shared, thread-safe state for one batch."""
 
-    def __init__(self, root: Path, options: BuildOptions, run_id: str, *, graphs: Path | None = None) -> None:
+    def __init__(
+        self, root: Path, options: BuildOptions, run_id: str, *,
+        graphs: Path | None = None, log_runs: LogRunsConfig | None = None,
+    ) -> None:
         self.root = root
         self.options = options
         self.run_id = run_id
+        self.log_runs = log_runs
         self._graphs = graphs
         self._graph_lock = threading.Lock()
         self._graph: SharedGraph | None = None
@@ -131,14 +150,16 @@ class _Context:
         self.analyzed: dict[str, CausalReport] = {}  # planned report path -> report (anchors)
 
     def shared_graph(self) -> SharedGraph | None:
-        """The anchors' design graph, elaborated once per batch on first use (gate G2b).
+        """The batch's one compilation, built on first use (gate G2b): the
+        design graph for every artifact and, in a batch with simulator logs,
+        the assertion index from the same compilation.
 
-        ``None`` (each capture elaborates, as before) when there is no
+        ``None`` (each artifact elaborates, as before) when there is no
         directory for it or the RTL arguments themselves are unusable, which
-        every capture then reports as its own input error.
+        every artifact then reports as its own input error.
         """
-        options = self.options
-        if self._graphs is None or not options.rtl or options.trace_scope is None:
+        options, runs = self.options, self.log_runs
+        if self._graphs is None or not options.rtl or (options.trace_scope is None and runs is None):
             return None
         with self._graph_lock:  # other workers wait for the one build
             if self._graph is None:
@@ -146,12 +167,39 @@ class _Context:
                     files, root = rtl_sources(options.rtl)
                 except AnchorInputError:
                     return None
-                # The same files and root analyze_resolved gives Track B.
+                # The same files, roots and preprocessor settings analyze_resolved
+                # and resolve_log give Track B.
                 source_root = options.rtl_root.resolve() if options.rtl_root else root
                 self._graph = build_shared_graph(
-                    files, source_root, options.top, self._graphs, timeout_s=options.trace_timeout_s
+                    files, source_root, options.top, self._graphs, timeout_s=options.trace_timeout_s,
+                    include_dirs=self.include_dirs(), defines=runs.defines if runs is not None else (),
+                    index_root=root if runs is not None else None,
                 )
             return self._graph
+
+    def include_dirs(self) -> tuple[Path, ...]:
+        """``log_runs.include_dirs``, relative to the config file."""
+        config, runs = self.options.config, self.log_runs
+        if config is None or runs is None:
+            return ()
+        return tuple((config.parent / d).resolve() for d in runs.include_dirs)
+
+    def assertion_index(self) -> AssertionIndex | SharedGraph | str:
+        """The logs' assertion index, from the batch's one compilation, or why
+        there is none: the build itself when it timed out, else the message
+        ``resolve_log`` would give."""
+        try:
+            rtl_sources(self.options.rtl)
+        except AnchorInputError as error:
+            return str(error)
+        shared = self.shared_graph()
+        if shared is None:
+            return "the batch has no working directory for its shared compilation"
+        if shared.index is not None:
+            return cast("AssertionIndex", shared.index)
+        if shared.code == CAUSAL_TIMEOUT:
+            return shared
+        return shared.index_error or "cannot index the RTL"
 
     def remember(self, report_path: str, report: CausalReport) -> None:
         with self._lock:
@@ -324,9 +372,19 @@ def _resolve(path: Path, inputs: AnalysisInputs) -> AnchorOutcome:
 ANCHOR_RESOLVER: Callable[[Path, AnalysisInputs], AnchorOutcome] = _resolve
 
 
-def _sign_anchor(artifact: Artifact, ctx: _Context) -> SignedArtifact:
+def _resolve_log(log_inputs: LogInputs, inputs: AnalysisInputs) -> AnchorOutcome:
+    return resolve_log(log_inputs, inputs)
+
+
+LOG_RESOLVER: Callable[[LogInputs, AnalysisInputs], AnchorOutcome] = _resolve_log
+
+
+def _analyze(
+    artifact: Artifact, ctx: _Context, resolve: Callable[[AnalysisInputs], AnchorOutcome],
+    *, prefix: str, src: AnchorSource | None,
+) -> SignedArtifact:
+    """Resolve and analyze one captured or logged failure; map the outcome to a member."""
     options = ctx.options
-    src = AnchorSource.COCOTB_HOOK
     inputs = AnalysisInputs(
         rtl=options.rtl,
         rtl_root=options.rtl_root,
@@ -338,42 +396,88 @@ def _sign_anchor(artifact: Artifact, ctx: _Context) -> SignedArtifact:
     graph = ctx.shared_graph()
     if graph is not None and graph.path is not None:
         inputs = replace(inputs, design_graph=graph.path)
-    elif graph is not None:  # the one elaboration failed: resolve only, and report why for each capture
-        inputs = replace(inputs, rtl=(), trace_scope=None)
+    elif graph is not None:  # the one elaboration failed: resolve only, and report why for each artifact
+        inputs = replace(inputs, causal=False)
     try:
-        outcome = ANCHOR_RESOLVER(artifact.path, inputs)
+        outcome = resolve(inputs)
     except AnchorInputError as error:
-        return _fallback(artifact, MemberStatus.UNLOCALIZED, "anchor:INVALID_INPUT", str(error), anchor_source=src)
+        return _fallback(artifact, MemberStatus.UNLOCALIZED, f"{prefix}:INVALID_INPUT", str(error), anchor_source=src)
     if graph is not None and graph.code is not None and outcome.failure is not None and outcome.report is None:
-        # What per-capture elaboration reported for the same failure (analyze_resolved).
+        # What per-artifact elaboration reported for the same failure (analyze_resolved).
         outcome = replace(outcome, diagnostics=((graph.code, graph.message or graph.code),))
     fail_time = outcome.evidence.failure_time_ps
     report = outcome.report if isinstance(outcome.report, CausalReport) else None
     if report is not None:
         root = _rtl_root(options)
         if root is None:
-            return _fallback(artifact, MemberStatus.UNLOCALIZED, "anchor:NO_RTL_ROOT",
+            return _fallback(artifact, MemberStatus.UNLOCALIZED, f"{prefix}:NO_RTL_ROOT",
                              "the analysis's source root cannot be determined from --rtl", anchor_source=src,
                              fail_time_ps=fail_time)
         planned = _planned_report_path(ctx, artifact)
         signed = _sign_causal(artifact, report, ctx, source_root=root, trace_scope=options.trace_scope,
-                              report_path=planned, anchor_source=src, key_prefix="anchor")
+                              report_path=planned, anchor_source=src, key_prefix=prefix)
         ctx.remember(planned, report)
         return signed
     codes = sorted(code for code, _ in outcome.diagnostics)
     detail = "; ".join(f"{c}: {m}" for c, m in outcome.diagnostics) or " ".join(outcome.notes) or (
-        f"anchor outcome {outcome.status.value}"
+        f"{prefix} outcome {outcome.status.value}"
     )
     if CAUSAL_TIMEOUT in codes:
         return _fallback(artifact, MemberStatus.TIMEOUT, "causal", detail, anchor_source=src, fail_time_ps=fail_time)
-    key = f"anchor:{outcome.status.value}:{codes[0]}" if codes else f"anchor:{outcome.status.value}"
+    key = f"{prefix}:{outcome.status.value}:{codes[0]}" if codes else f"{prefix}:{outcome.status.value}"
     return _fallback(artifact, MemberStatus.UNLOCALIZED, key, detail, anchor_source=src, fail_time_ps=fail_time)
+
+
+def _sign_anchor(artifact: Artifact, ctx: _Context) -> SignedArtifact:
+    return _analyze(artifact, ctx, lambda inputs: ANCHOR_RESOLVER(artifact.path, inputs),
+                    prefix="anchor", src=AnchorSource.COCOTB_HOOK)
+
+
+TRACE_SUFFIXES: Final = (".vcd", ".fst")
+
+
+def _sign_log(artifact: Artifact, ctx: _Context) -> SignedArtifact:
+    """A simulator log run (P2-T4): its directory's one trace, Track C's ``resolve_log``."""
+    runs, config = ctx.log_runs, ctx.options.config
+    assert runs is not None and config is not None  # discovery finds logs only with them
+    src = artifact.anchor_source
+    if artifact.compile_error:
+        return _fallback(artifact, MemberStatus.COMPILE_ERROR, "log:build_failed",
+                         artifact.detail or "the log shows a failed build", anchor_source=src)
+    waves = sorted(p for p in artifact.path.parent.iterdir() if p.is_file() and p.suffix.lower() in TRACE_SUFFIXES)
+    # Discovery's boundary: a trace reached through a link out of the artifacts
+    # directory is never read, and the run says so instead of quietly losing it.
+    outside = [p.name for p in waves if not p.resolve().is_relative_to(ctx.root.resolve())]
+    if outside:
+        return _fallback(artifact, MemberStatus.UNLOCALIZED, "log:WAVEFORM_OUTSIDE_ROOT",
+                         f"{', '.join(outside)} resolves outside the artifacts directory and is not read",
+                         anchor_source=src)
+    if len(waves) != 1:
+        found = ", ".join(p.name for p in waves) or "none"
+        key = "log:NO_WAVEFORM" if not waves else "log:AMBIGUOUS_WAVEFORM"
+        return _fallback(artifact, MemberStatus.UNLOCALIZED, key,
+                         f"a log run needs exactly one .vcd or .fst beside its log; found {found}", anchor_source=src)
+    index = ctx.assertion_index()
+    if isinstance(index, SharedGraph):  # the one compilation timed out: kept for every log
+        return _fallback(artifact, MemberStatus.TIMEOUT, "causal", f"{CAUSAL_TIMEOUT}: {index.message}",
+                         anchor_source=src)
+    if isinstance(index, str):  # the one indexing failed, as resolve_log would have said for each log
+        return _fallback(artifact, MemberStatus.UNLOCALIZED, "log:INVALID_INPUT", index, anchor_source=src)
+    log_inputs = LogInputs(
+        log=artifact.path, wave=waves[0], simulator=runs.simulator, clock_path=runs.clock,
+        reset_path=runs.reset, reset_active=runs.reset_active, phase=SamplingPhase(runs.phase),
+        test_name=artifact.test_name, config=config, include_dirs=ctx.include_dirs(),
+        defines=runs.defines, simulator_roots=runs.simulator_roots,
+        allow_unclassified=runs.allow_unclassified, assertion_index=index,
+    )
+    return _analyze(artifact, ctx, lambda inputs: LOG_RESOLVER(log_inputs, inputs), prefix="log", src=src)
 
 
 _SIGNERS: Final[dict[ArtifactKind, Callable[[Artifact, _Context], SignedArtifact]]] = {
     ArtifactKind.RUN_RECORD: _sign_run_record,
     ArtifactKind.CAUSAL_REPORT: _sign_causal_report,
     ArtifactKind.ANCHOR: _sign_anchor,
+    ArtifactKind.SIM_LOG: _sign_log,
 }
 
 
@@ -442,9 +546,32 @@ _RUN_ID_OPTIONS: Final = (
 )
 
 
-def _default_run_id(created: str, options: BuildOptions, commit_sha: str | None, found: Discovery) -> str:
+def _config(options: BuildOptions) -> WaverootConfig:
+    assert options.config is not None
+    try:
+        return load_config(options.config)
+    except (OSError, UnicodeDecodeError, LogConfigError) as error:
+        raise BatchUnusableError(f"cannot use config {options.config}: {error}") from None
+
+
+def _log_runs(options: BuildOptions) -> tuple[WaverootConfig | None, str | None]:
+    """``--config`` (which must declare ``log_runs``) and the file's SHA-256."""
+    if options.config is None:
+        return None, None
+    config = _config(options)
+    if config.log_runs is None:
+        raise BatchUnusableError(
+            f"config {options.config} declares no log_runs, which is all waveroot cluster reads from it"
+        )
+    return config, hashlib.sha256(options.config.read_bytes()).hexdigest()
+
+
+def _default_run_id(
+    created: str, options: BuildOptions, commit_sha: str | None, found: Discovery, config_sha: str | None = None,
+) -> str:
     """``<compact created>-<8 hex>``: a hash of everything that decides the report."""
     payload = {
+        "config_sha256": config_sha,
         "created_at_utc": created,
         "branch": options.branch,
         "commit_sha": commit_sha,
@@ -458,10 +585,11 @@ def _default_run_id(created: str, options: BuildOptions, commit_sha: str | None,
 def as_build_options(options: object) -> BuildOptions:
     """``options`` as this module's ``BuildOptions``.
 
-    ``waveroot cluster`` (#94) passes its own six-field ``BuildOptions``
-    (``rtl``, ``top``, ``workers``, ``db``, ``commit_sha``, ``branch``). Those
-    fields are copied; every other field takes its default. A field this
-    module's options do not have is refused rather than silently dropped.
+    ``waveroot cluster`` (#94) passes its own ``BuildOptions`` dataclass
+    (``rtl``, ``top``, ``workers``, ``db``, ``commit_sha``, ``branch``, and
+    any later field such as ``trace_scope``). Each of its fields is copied by
+    name; every other field takes its default. A field this module's options
+    do not have is refused rather than silently dropped.
     """
     if isinstance(options, BuildOptions):
         return options
@@ -491,14 +619,19 @@ def build_cluster_report(artifacts_dir: Path, options: BuildOptions | object) ->
     commit_sha = _commit(options.commit_sha)
     created = options.created_at_utc or _now_utc()
 
-    found = discover(root)
+    config, config_sha = _log_runs(options)
+    log_runs = config.log_runs if config is not None else None
+    logs = None
+    if config is not None and log_runs is not None:
+        logs = LogRuns(log_runs.log_file, log_runs.simulator, config.log_parser)
+    found = discover(root, logs)
     if found.scanned == 0:
         raise BatchUnusableError(
             f"no artifacts found under {artifacts_dir} (run records, causal reports or anchor captures)"
         )
-    run_id = options.run_id or _default_run_id(created, options, commit_sha, found)
+    run_id = options.run_id or _default_run_id(created, options, commit_sha, found, config_sha)
     with tempfile.TemporaryDirectory(prefix="waveroot-graph-") as graphs:  # 0700; gone with the batch
-        ctx = _Context(root, options, run_id, graphs=Path(graphs))
+        ctx = _Context(root, options, run_id, graphs=Path(graphs), log_runs=log_runs)
         signed = signed_batch(found, ctx)
     clusters = group(signed, fuzzy_threshold=options.fuzzy_threshold, merge_same_driver=options.merge_same_driver)
 

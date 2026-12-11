@@ -118,9 +118,8 @@ is background, and where they differ the spec wins. December 8, 2026.
    `src.app.explain.load` already reads both kinds. Track C's representative
    route (P3C-04) should use that loader. Anchor clusters name the extracted
    report that the batch writes.
-4. **Log + waveform pairs are not discovered yet** (P2-T4). They need
-   per-regression clock and reset declarations, which a directory scan can't
-   guess.
+4. **Log + waveform runs: done in P2-T4** (stacked on P2-T1). The clock,
+   reset and simulator are declared in `--config`'s `log_runs` section.
 5. **Ticket 0 (pywellen)** is formally triggered by the precheck ("shells
    out"), but measured at 0.10 s per trace. It goes last and is done only if
    P2-T7 measures over 1.5 s.
@@ -201,15 +200,58 @@ and the `latest` pointer. Part 2's side:
 Landed in #98: each branch keeps its own `latest-<branch>.json`, so a
 feature-branch run never replaces main's.
 
-### P2-T4 Log + waveform pairs
-Closes Phase 3 gate G3 for raw artifacts (same ruling as P2-T1).
+### P2-T4 Log + waveform runs: done
+Closes Phase 3 gate G3 for raw artifacts (same ruling as P2-T1), and G2b for
+logs. Branch `feat/p3-log-discovery`, stacked on P2-T1.
 
-Discover `(sim.log, *.fst|*.vcd)` directories. Read clock and reset from an
-explicit `.waveroot.yml` passed with `--config`, never looked up implicitly.
-Then call Track C's `resolve_log`, with the same fallback mapping as anchors:
-`CAUSAL_TIMEOUT` is a timeout, a refusal is `log:<status>:<code>`. A 0-byte
-`.fst` or a compile-error `.log` must become one member and leave the rest of
-the batch alone (gate "corrupted artifact isolation").
+- **Config (ours, `src/hooks/log_parser/config.py`):** a new optional
+  `log_runs` section of `.waveroot.yml`: `log_file` (default `sim.log`),
+  `simulator`, `clock`, `reset`, `reset_active`, `phase`, `include_dirs`
+  (relative to the file), `defines`, `simulator_roots`, `allow_unclassified`.
+  `BuildOptions.config` passes it; it is never looked up implicitly. A config
+  without `log_runs`, or one that doesn't validate, is exit 2. **Track C:**
+  `waveroot cluster --config PATH` to wire.
+- **Discovery:** a file named `log_file` is a run, named by its directory,
+  unless the directory holds a `report.json` (then the record speaks for the
+  run and the log is ignored). The log is scanned with the configured rules:
+  - a failed build is a failure (a `compile_error` member);
+  - failure events, or error-looking lines no rule matched, are a failure;
+  - an empty or non-UTF-8 log is `UNREADABLE`;
+  - **a log that reports no failure is scanned but is not a pass**: it never
+    clears a drift signature, because a run that died early prints none
+    either (the resolver's own rule). Decision for the team.
+- **Signing:** Track C's `resolve_log` with the directory's one `.vcd`/`.fst`;
+  mapping as for anchors with the prefix `log:`. A trace that resolves
+  outside the artifacts directory (a link out) is never read; the run is
+  `log:WAVEFORM_OUTSIDE_ROOT`, discovery's own boundary.
+- **Elaborated once (G2b, after Dev 1's review on #120):** one
+  `compile_design` per batch, with the configured include directories and
+  defines, in the killable child bounded by `trace_timeout_s`. The design
+  graph and the `AssertionIndex` both come from that one compilation, so G2b
+  holds as written: one elaboration per `(rtl_files, defines, top)`. A timeout
+  is kept and reported for every log (`TIMEOUT`, key `causal`); a compile
+  error is reported for every log as `log:INVALID_INPUT`.
+- **Track C seams (Dev 3 approves); defaults keep today's behaviour:**
+  `LogInputs.assertion_index` (a prebuilt index), `AnalysisInputs.causal`
+  (`False` resolves without Track B, with diagnostic `CAUSAL_NOT_RUN`,
+  used after the one shared elaboration failed), and `AnalysisInputs.include_dirs`/`defines`, which `resolve_log`
+  now fills from its `LogInputs` so Track B elaborates with the same
+  preprocessor settings as the index. That also fixes `waveroot explain
+  --log`, whose causal step ignored `--define`/`--include-dir` before.
+
+Tests (`tests/test_cluster_logs.py`, 13, real Verilator captures):
+- G3: a 24-run batch with a 0-byte `.fst` and a compile-error log gives
+  exactly those two fallback members, and the other 22 one root cause;
+- 6 logs compile the design exactly once, for both the index and the graph;
+- a failed index is tried once and reported for every log;
+- a define the RTL needs, declared only in `log_runs.defines`, reaches
+  Track B in the batch and in a single `resolve_log`;
+- a compilation over the limit stops every log once, as a timeout;
+- a trace linked from outside the artifacts directory is never read;
+- a clean log never resolves a failure;
+- empty and non-UTF-8 logs; a log beside a run record; no config, a config
+  without `log_runs`, or an invalid one;
+- the declared fields and the config's place in the run id.
 
 ### P2-T5 Passing tests for cocotb regressions
 A cocotb regression writes captures only for failures. Without its passing

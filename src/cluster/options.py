@@ -57,6 +57,9 @@ class BuildOptions:
       every cluster's drift ``unknown``.
     * ``case_dirs``: extra directories searched for ``<case_id>/manifest.json``
       when a run record's case is not under ``ARTIFACTS_DIR/cases``.
+    * ``config``: a ``.waveroot.yml`` whose ``log_runs`` section declares how
+      to read run directories holding a simulator log and its trace (P2-T4).
+      It is never looked up implicitly: without it, logs are not artifacts.
     * ``run_id``/``created_at_utc``: by default the current UTC time, and a
       run id derived from it and the inputs (``src.cluster.batch``), so the
       same inputs at the same time give the same report.
@@ -80,6 +83,7 @@ class BuildOptions:
     lookback_runs: int = DEFAULT_LOOKBACK_RUNS
     run_id: str | None = None
     created_at_utc: str | None = None
+    config: Path | None = None
 
     def __post_init__(self) -> None:
         if self.workers < 1:
