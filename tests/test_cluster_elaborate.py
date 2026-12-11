@@ -200,6 +200,28 @@ def test_a_graph_not_built_from_this_rtl_is_never_sliced(tmp_path: Path, change:
     assert code == "CAUSAL_FAILED" and "was not built from these RTL files" in message
 
 
+
+def test_a_graph_is_never_sliced_after_an_included_header_changes(tmp_path: Path) -> None:
+    """Dev 1's case on #119: top.sv includes step.svh; the header turns invalid after the build."""
+    (path,) = captures(tmp_path, 1)
+    header = tmp_path / "rtl" / "step.svh"
+    header.parent.mkdir(parents=True)
+    header.write_text("`define STEP 4'd1\n")
+    source = rtl(tmp_path, '`include "step.svh"\n' + RTL.replace("q + 4'd1", "q + `STEP"))
+    graph = build_shared_graph([source], source.parent, "top", tmp_path, timeout_s=None)
+    assert graph.path is not None
+    inputs = AnalysisInputs(rtl=(source,), trace_scope="top", top="top", design_graph=graph.path)
+    assert resolve_anchor(path, inputs).report is not None  # the graph is used while it is current
+
+    header.write_text("`define STEP 4'd1 +\n")  # now invalid syntax
+    outcome = resolve_anchor(path, inputs)
+    assert outcome.report is None
+    ((code, message),) = outcome.diagnostics
+    assert code == "CAUSAL_FAILED" and "step.svh has changed" in message
+    # A fresh build of the edited design really fails, so the old graph would have hidden it.
+    fresh = build_shared_graph([source], source.parent, "top", tmp_path / "rtl", timeout_s=120)
+    assert fresh.code == "CAUSAL_DESIGN_ERROR"
+
 def test_the_shared_graph_lives_only_as_long_as_the_batch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = tmp_path / "artifacts"
     captures(root, 2)

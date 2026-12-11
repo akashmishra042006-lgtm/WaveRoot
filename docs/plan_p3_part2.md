@@ -139,10 +139,17 @@ stacked on #108.
 Every anchor in a batch shares `BuildOptions.rtl`/`top`, so a batch has one
 design, and it is elaborated once.
 - **Track C seam (Dev 3 approves):** `AnalysisInputs.design_graph: Path | None`.
-  When set, `AnchorCausal` loads the graph, refuses it unless its sources
-  (relative path and SHA-256) and `top` match the RTL as it is now
+  When set, `AnchorCausal` loads the graph, refuses it unless Track B's
+  `check_design_graph` confirms it matches the RTL as it is now
   (`CAUSAL_FAILED`), and calls `slice_failure` instead of `analyze_failure`.
   `None` is the old behaviour.
+- **Track B (Dev 1's review on #119):** the check covers every compiled file,
+  not just the listed ones. `src/causal/elaboration.py` holds the one
+  `compile_design` that both `build_design_graph` and `AssertionIndex.build`
+  use; it records every file read through `` `include`` (transitively), with
+  the defines and include directories. The graph stores them (graph format 2),
+  `verify_sources` re-hashes the headers too, and `check_design_graph` refuses
+  a graph whose sources, top, preprocessor settings or any header changed.
 - **Batch side (`src/cluster/elaborate.py`):** the first capture that needs
   it builds the graph with the same files and root `analyze_resolved` uses,
   in a killable child bounded by `trace_timeout_s`. Other workers wait for
@@ -155,13 +162,13 @@ design, and it is elaborated once.
   can't be stale, and nothing is written into the artifacts directory (a
   read-only artifacts folder still works).
 
-Tests (`tests/test_cluster_elaborate.py`, 8): a 24-capture batch with 4
+Tests (`tests/test_cluster_elaborate.py`, 9): a 24-capture batch with 4
 workers calls `build_design_graph` exactly once, and the report is
 byte-identical to elaborating per capture (24 calls); a broken design is
 elaborated once and every capture gets the per-capture result; the child
 build matches the in-process one; a build over the limit is stopped; a graph
-from edited RTL or another `top` is never sliced; the graph is gone after the
-batch. Production runs each elaboration in a child, so the counting tests run
+from edited RTL or another `top`, or after an included header changed, is never
+sliced; the graph is gone after the batch. Production runs each elaboration in a child, so the counting tests run
 the same code in process; `test_children_give_the_same_report` shows the
 child path gives the same report.
 

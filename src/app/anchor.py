@@ -248,28 +248,22 @@ class AnchorCausal:
             raise AdapterError(f"{DESIGN_ERROR}{error}") from None
 
     def _prebuilt(self, sources: Sequence[Path], root: Path) -> DesignGraph:
-        """The prebuilt graph, refused unless it was built from exactly ``sources`` as they are now."""
-        from src.causal import GraphFormatError, load_design_graph
+        """The prebuilt graph, refused unless Track B confirms it was built from
+        exactly these sources, every file they include, and this top, as they are now."""
+        from src.causal import DesignError, GraphFormatError, check_design_graph, load_design_graph
 
         assert self.design_graph is not None
         try:
             graph = load_design_graph(Path(self.design_graph).read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, GraphFormatError) as error:
             raise AdapterError(f"cannot use the design graph {self.design_graph}: {error}") from None
-        base = root.resolve()
         try:
-            current = {
-                (Path(s).resolve().relative_to(base).as_posix(), hashlib.sha256(Path(s).read_bytes()).hexdigest())
-                for s in sources
-            }
-        except (OSError, ValueError) as error:
-            raise AdapterError(f"cannot check the design graph against the RTL: {error}") from None
-        built = {(s.path, s.sha256) for s in graph.sources}
-        if built != current or (self.top is not None and graph.top_module != self.top):
+            check_design_graph(graph, sources, root=root, top=self.top)
+        except DesignError as error:
             raise AdapterError(
-                f"the design graph {self.design_graph} was not built from these RTL files and top "
-                f"({graph.top_module!r}); it is not used"
-            )
+                f"the design graph {self.design_graph} was not built from these RTL files, includes "
+                f"and top; it is not used ({error})"
+            ) from None
         return graph
 
 
