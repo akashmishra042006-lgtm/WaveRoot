@@ -800,6 +800,8 @@ button:hover {
 .cause-fields dt { color: var(--muted); font-size: 0.85em; }
 .cause-fields dd { margin: 0; overflow-wrap: anywhere; }
 .cause-fields .pred + .pred::before { content: " and "; color: var(--muted); }
+.same-register { list-style: none; margin: 0 0 0.25rem; padding: 0; display: grid; gap: 0.25rem; }
+.same-register button { text-align: left; }
 .cluster-sva pre { margin: 0.3rem 0 0; padding: 0.5rem; background: var(--code-bg); border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .sva-candidate, .sva-unsupported { color: var(--warn); background: var(--warn-soft); border-style: dashed; }
 .sva-validated { color: var(--pass); background: var(--pass-soft); }
