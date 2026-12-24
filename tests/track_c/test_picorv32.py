@@ -30,11 +30,16 @@ sys.path.insert(0, str(BENCH / "tb"))
 import rv32  # noqa: E402
 
 
-def _patched(bug: str, tmp: Path) -> Path:
-    (tmp / "rtl").mkdir(parents=True)
-    shutil.copy2(RTL, tmp / "rtl" / "picorv32.v")
-    subprocess.run(["git", "apply", str(BENCH / "patches" / f"{bug}.patch")], cwd=tmp, check=True)
-    return tmp / "rtl" / "picorv32.v"
+def _patched(bug: str, tmp: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The benchmark's own ``prepare``, with ``core.autocrlf=true`` forced as
+    Git for Windows sets it system-wide: the patched core must keep LF endings
+    on every host, or its hash (and every report's source hash) changes."""
+    from benchmarks.picorv32 import run
+
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "core.autocrlf")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "true")
+    return run.prepare(bug, tmp / "work")
 
 
 def test_vendored_core_is_the_pinned_upstream_file() -> None:
@@ -49,8 +54,9 @@ def test_three_bugs_each_with_a_grader() -> None:
 
 
 @pytest.mark.parametrize("bug", BUGS)
-def test_patch_changes_exactly_the_graded_line(bug: str, tmp_path: Path) -> None:
-    patched = _patched(bug, tmp_path)
+def test_patch_changes_exactly_the_graded_line(bug: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    patched = _patched(bug, tmp_path, monkeypatch)
+    assert b"\r" not in patched.read_bytes()
     grader = json.loads((BENCH / "graders" / f"{bug}.json").read_text())
     (span,) = grader["mutation"]["accepted_spans"]
     assert hashlib.sha256(patched.read_bytes()).hexdigest() == span["sha256"]

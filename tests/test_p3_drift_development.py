@@ -4,19 +4,17 @@ The causal reports are committed real Track B output. Run-record envelopes
 and passing outcomes are synthetic: this tests discovery, grouping, history,
 and CLI exit codes, not simulation, analysis, or the reserved suite E2 gate.
 No regression-suite generator, grader, fixture, or test is imported or run.
-Until Part 2 lands this skips explicitly; that skip is not coverage.
 """
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import shutil
+import sqlite3
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-
-import pytest
 
 from src.app.service import EXIT_CODES, RECORD_NAME, RECORD_VERSION
 from src.cluster.contracts import ClusterReport, DriftStatus, SignatureKind
@@ -26,11 +24,6 @@ REPO = Path(__file__).resolve().parents[1]
 REAL = REPO / "tests" / "fixtures" / "cluster" / "real"
 AXI = "case_02_axi_skid"
 MAC = "case_03_mac_overflow"
-
-pytestmark = pytest.mark.skipif(
-    importlib.util.find_spec("src.cluster.batch") is None,
-    reason="Part 2's batch runner is absent; development-fixture drift coverage is pending",
-)
 
 
 def _record(root: Path, case: str, *, passing: bool = False, slot: str = "mutant") -> Path:
@@ -140,3 +133,24 @@ def test_cli_drift_resolves_only_a_pass_at_the_original_test_path(tmp_path: Path
     (last,) = clean.resolved
     assert last.signature_id == mac_id
     assert (last.last_seen_commit, last.last_blast_radius) == (commits[4], 1)
+
+
+def test_two_cluster_commands_share_one_history_database(tmp_path: Path) -> None:
+    """G5. Both CLI processes must persist their run, in either order."""
+    root, state = tmp_path / "artifacts", tmp_path / ".waveroot"
+    shutil.copytree(REPO / "benchmarks" / AXI, root / "cases" / AXI)
+    _record(root, AXI)
+    commits = ("a" * 40, "b" * 40)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        jobs = [pool.submit(_cluster, root, state, sha, failing=1, scanned=1) for sha in commits]
+        reports = [job.result() for job in jobs]
+
+    assert {r.clusters[0].drift_status for r in reports} == {DriftStatus.NEW, DriftStatus.PERSISTENT}
+    db = sqlite3.connect(state / "history.db")
+    try:
+        assert db.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+        assert db.execute("SELECT commit_sha FROM runs ORDER BY commit_sha").fetchall() == [
+            (sha,) for sha in commits
+        ]
+    finally:
+        db.close()

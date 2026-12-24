@@ -47,9 +47,10 @@ def run(*argv: str) -> tuple[int, str, str]:
     return code, out.getvalue(), err.getvalue()
 
 
-def root_cause(i: int, runs: int = 1, drift: DriftStatus = DriftStatus.UNKNOWN, label: str = "") -> FailureCluster:
+def root_cause(i: int, runs: int = 1, drift: DriftStatus = DriftStatus.UNKNOWN, label: str = "",
+               stem: str | None = None) -> FailureCluster:
     cone = NormalizedCone(
-        rtl_file="rtl/top.sv", line_start=i, line_end=i, module_name="top", signal_stem=f"dut.s{i}",
+        rtl_file="rtl/top.sv", line_start=i, line_end=i, module_name="top", signal_stem=stem or f"dut.s{i}",
         statement_text=f"assign s{i} = a;", statement_occurrence=0, archetype=FailureArchetype.UNKNOWN,
     )
     signature = RootCauseSignature.build(SignatureKind.ROOT_CAUSE, label or f"cause {i} (top.sv:{i})", cone=cone)
@@ -76,6 +77,18 @@ def report(clusters: list[FailureCluster], scanned: int) -> ClusterReport:
         total_artifacts=total, localized_count=total, unlocalized_count=0, compile_error_count=0, timeout_count=0,
         clusters=tuple(clusters),
     )
+
+
+def same_register_split() -> ClusterReport:
+    """Causes ranked #1 and #3 drive one register (dut.wptr) at two lines;
+    #2 drives another. Links as §18.3.6 requires, both ways."""
+    first, middle, last = root_cause(1, runs=4, stem="dut.wptr"), root_cause(2, runs=3), root_cause(3, runs=2, stem="dut.wptr")
+    a, c = first.signature.signature_id, last.signature.signature_id
+
+    def link(cluster: FailureCluster, other: str) -> FailureCluster:
+        return FailureCluster.model_validate({**cluster.model_dump(), "same_register_as": (other,)})
+
+    return report([link(first, c), middle, link(last, a)], scanned=9)
 
 
 def saved(tmp_path: Path, value: ClusterReport, name: str = "report.json") -> Path:
@@ -287,6 +300,36 @@ def test_markdown_of_the_mock_report(tmp_path: Path) -> None:
     assert "| timeout | 2 | Analysis timed out |" in text
     assert "Suggested assertions are candidates, not validated." in text
     assert "http" not in text
+
+
+def test_same_register_causes_are_linked_by_rank_and_never_merged(tmp_path: Path) -> None:
+    """Spec §18.3.6: the text and the PR comment show the link both ways."""
+    path = saved(tmp_path, same_register_split())
+    code, out, _ = run("--report", str(path), "--color", "never")
+    assert code == 1
+    assert "collapsed into 3 root cause(s)" in out  # shown apart, not merged
+    blocks = out.split("\n#")
+    one = next(b for b in blocks if b.startswith("1 cause 1"))
+    two = next(b for b in blocks if b.startswith("2 cause 2"))
+    three = next(b for b in blocks if b.startswith("3 cause 3"))
+    note = "(not merged: one bug ranked at different lines in different runs, or more than one bug in that register)"
+    assert f"same register as #3  {note}" in one
+    assert f"same register as #1  {note}" in three
+    assert "same register" not in two
+
+    text = cluster_cli.render_markdown(same_register_split())
+    rows = {line.split(" | ")[0]: line for line in text.splitlines() if line.startswith("| ") and " | `" in line}
+    assert "cause 1 (top.sv:1) (same register as #3)" in rows["| 1"]
+    assert "cause 3 (top.sv:3) (same register as #1)" in rows["| 3"]
+    assert "same register" not in rows["| 2"]
+    assert rows["| 1"].count(" | ") == 6  # still seven columns
+    assert 'Root causes marked "same register" drive one register and are shown apart, not merged:' in text
+
+
+def test_no_same_register_note_without_links() -> None:
+    plain = report([root_cause(1), root_cause(2)], scanned=2)
+    assert "same register" not in cluster_cli.render_text(plain, color=False)
+    assert "same register" not in cluster_cli.render_markdown(plain)
 
 
 def test_markdown_stays_under_the_limit_and_says_what_it_dropped() -> None:
