@@ -44,6 +44,7 @@ import argparse
 import difflib
 import hashlib
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -183,6 +184,13 @@ def bundle_hash(bundle: Path) -> str:
 Detector = Callable[[Path, Path], tuple[int, str]]
 
 
+def _split_command(template: str) -> list[str]:
+    if os.name != "nt":
+        return shlex.split(template)
+    tokens = shlex.split(template, posix=False)
+    return [t[1:-1] if len(t) >= 2 and t[0] == t[-1] and t[0] in {'"', "'"} else t for t in tokens]
+
+
 def command_detector(template: str, cwd: Path) -> Detector:
     """Runs ``template`` with ``{patch}`` and ``{work}`` filled in; returns its
     exit code and combined output (kept in the sealed folder, never printed)."""
@@ -192,7 +200,7 @@ def command_detector(template: str, cwd: Path) -> Detector:
         raise SystemExit("--detect must not run WaveRoot on sealed bugs (#88)")
 
     def detect(patch: Path, work: Path) -> tuple[int, str]:
-        argv = [part.replace("{patch}", str(patch)).replace("{work}", str(work)) for part in shlex.split(template)]
+        argv = [part.replace("{patch}", str(patch)).replace("{work}", str(work)) for part in _split_command(template)]
         proc = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, check=False)
         return proc.returncode, proc.stdout + proc.stderr
 
@@ -221,9 +229,9 @@ def select(rtl: Path, patch_path: str, seed: bytes, count: int, out: Path, detec
             break
         after = mutate(text, site)
         patch = trials / f"trial_{tried:03d}.patch"
-        patch.write_text(unified_patch(text, after, patch_path), encoding="utf-8")
+        patch.write_text(unified_patch(text, after, patch_path), encoding="utf-8", newline="\n")
         code, output = detect(patch, trials / f"work_{tried:03d}")
-        (trials / f"trial_{tried:03d}.log").write_text(output, encoding="utf-8")
+        (trials / f"trial_{tried:03d}.log").write_text(output, encoding="utf-8", newline="\n")
         outcome = "detected" if code == DETECTED else "not_detected" if code == NOT_DETECTED else "error"
         tally[outcome] += 1
         log.append({"trial": tried, "site": site.key(), "exit_code": code, "outcome": outcome})
@@ -246,7 +254,8 @@ def select(rtl: Path, patch_path: str, seed: bytes, count: int, out: Path, detec
                 ],
             },
         }
-        (bundle / "graders" / f"{name}.json").write_text(json.dumps(grader, indent=2) + "\n", encoding="utf-8")
+        (bundle / "graders" / f"{name}.json").write_text(
+            json.dumps(grader, indent=2) + "\n", encoding="utf-8", newline="\n")
     summary: dict[str, object] = {
         "operators": OPERATORS_VERSION,
         "seed_sha256": hashlib.sha256(seed).hexdigest(),
@@ -257,7 +266,8 @@ def select(rtl: Path, patch_path: str, seed: bytes, count: int, out: Path, detec
         "kept": kept,
         "requested": count,
     }
-    (out / "selection.json").write_text(json.dumps({**summary, "trials": log}, indent=2) + "\n", encoding="utf-8")
+    (out / "selection.json").write_text(
+        json.dumps({**summary, "trials": log}, indent=2) + "\n", encoding="utf-8", newline="\n")
     summary["bundle_sha256"] = bundle_hash(bundle)
     return summary
 

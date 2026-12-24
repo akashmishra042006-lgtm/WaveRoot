@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shlex
 import shutil
 import subprocess
@@ -80,14 +81,14 @@ def applied(patch: Path, rtl_name: str, original: str, work: Path) -> Path:
     """Apply ``patch`` as the benchmark does: git apply in a fresh copy."""
     (work / "rtl").mkdir(parents=True)
     target = work / "rtl" / rtl_name
-    target.write_text(original, encoding="utf-8")
+    target.write_text(original, encoding="utf-8", newline="\n")
     subprocess.run(["git", "-c", "core.autocrlf=false", "apply", str(patch)], cwd=work, check=True)
     return target
 
 
 def test_select_keeps_only_detected_sites_with_exact_graders(tmp_path: Path) -> None:
     rtl = tmp_path / "top.v"
-    rtl.write_text(DESIGN, encoding="utf-8")
+    rtl.write_text(DESIGN, encoding="utf-8", newline="\n")
     calls: list[str] = []
 
     def detect(patch: Path, work: Path) -> tuple[int, str]:
@@ -110,8 +111,10 @@ def test_select_keeps_only_detected_sites_with_exact_graders(tmp_path: Path) -> 
     assert [g.stem for g in graders] == ["heldout_01", "heldout_02"]
     for grader_path in graders:
         grader = json.loads(grader_path.read_text())
+        assert b"\r" not in grader_path.read_bytes()
         (span,) = grader["mutation"]["accepted_spans"]
         patch = out / "bundle" / "patches" / f"{grader['bug']}.patch"
+        assert b"\r" not in patch.read_bytes()
         mutated = applied(patch, "top.v", DESIGN, tmp_path / f"check_{grader['bug']}")
         assert hashlib.sha256(mutated.read_bytes()).hexdigest() == span["sha256"]
         changed = [i for i, (x, y) in enumerate(zip(DESIGN.split("\n"), mutated.read_text().split("\n")), 1) if x != y]
@@ -125,7 +128,7 @@ def test_select_keeps_only_detected_sites_with_exact_graders(tmp_path: Path) -> 
 
 def test_same_seed_same_selection(tmp_path: Path) -> None:
     rtl = tmp_path / "top.v"
-    rtl.write_text(DESIGN, encoding="utf-8")
+    rtl.write_text(DESIGN, encoding="utf-8", newline="\n")
 
     def detect(patch: Path, work: Path) -> tuple[int, str]:
         return 1, ""
@@ -137,12 +140,16 @@ def test_same_seed_same_selection(tmp_path: Path) -> None:
     assert third["bundle_sha256"] != first["bundle_sha256"]
 
 
+def _quoted_python() -> str:
+    return f'"{sys.executable}"' if os.name == "nt" else shlex.quote(sys.executable)
+
+
 def test_detect_command_guards() -> None:
     with pytest.raises(SystemExit, match=r"\{patch\}"):
         ss.command_detector("python run.py --bug x", REPO)
     with pytest.raises(SystemExit, match="must not run WaveRoot"):
         ss.command_detector("python run.py --patch {patch} --waveroot", REPO)
-    detect = ss.command_detector(f"{shutil.which('python3') or sys.executable} -c "
+    detect = ss.command_detector(f"{_quoted_python()} -c "
                                  "\"import sys; sys.exit(1 if sys.argv[1].endswith('.patch') else 0)\" {patch}", REPO)
     assert detect(Path("x.patch"), Path("w"))[0] == 1
 
@@ -185,7 +192,8 @@ def test_runner_exits_2_when_a_patch_does_not_apply(capsys: pytest.CaptureFixtur
     """Exit 1 means "detected" to the picker, so a patch that fails must be 2."""
     bad = tmp_path / "bad.patch"
     bad.write_text("diff --git a/rtl/picorv32.v b/rtl/picorv32.v\n--- a/rtl/picorv32.v\n+++ b/rtl/picorv32.v\n"
-                   "@@ -1,1 +1,1 @@\n-this line is not in the core\n+neither is this one\n", encoding="utf-8")
+                   "@@ -1,1 +1,1 @@\n-this line is not in the core\n+neither is this one\n",
+                   encoding="utf-8", newline="\n")
     assert picorv32_run.main(["--patch", str(bad), "--out", str(tmp_path / "out")]) == 2
     result = json.loads(capsys.readouterr().out)
     assert result["status"] == "error" and "cannot prepare the core" in result["message"]
@@ -210,10 +218,11 @@ def test_select_exits_1_when_fewer_sites_are_detected_than_asked(
     seed = tmp_path / "seed"
     seed.write_bytes(b"a secret seed of enough length")
     rtl = tmp_path / "top.v"
-    rtl.write_text(DESIGN, encoding="utf-8")
-    never = f"{shlex.quote(sys.executable)} -c \"import sys; sys.exit(0)\" {{patch}}"
+    rtl.write_text(DESIGN, encoding="utf-8", newline="\n")
+    never = f"{_quoted_python()} -c \"import sys; sys.exit(0)\" {{patch}}"
     code = ss.main(["select", "--seed-file", str(seed), "--rtl", str(rtl), "--patch-path", "rtl/top.v",
                     "--count", "2", "--out", str(tmp_path / "sealed"), "--detect", never])
     summary = json.loads(capsys.readouterr().out)
     assert code == 1
-    assert summary["kept"] == 0 and summary["tried"] == len(ss.candidate_sites(DESIGN))
+    assert summary["kept"] == 0 and summary["error"] == 0
+    assert summary["not_detected"] == summary["tried"] == len(ss.candidate_sites(DESIGN))
