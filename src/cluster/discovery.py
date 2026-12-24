@@ -220,13 +220,13 @@ class _Case:
 
 def _cocotb_cases(raw: bytes) -> tuple[_Case, ...] | None:
     """The test cases of a cocotb results file, skipped ones left out; ``None``
-    when it is not one (not XML, a DOCTYPE, no test case, or any test case
+    when it is not one (not readable XML, a DOCTYPE, no test case, or any test case
     without cocotb's ``sim_time_ns``)."""
     if b"<!DOCTYPE" in raw or b"<!ENTITY" in raw:
         return None  # never expanded: a results file has no use for them
     try:
         root = ET.fromstring(raw)
-    except (ET.ParseError, ValueError):
+    except (ET.ParseError, ValueError, LookupError):  # LookupError: an encoding Python doesn't know
         return None
     elements = list(root.iter("testcase"))
     if not elements or any(case.get("sim_time_ns") is None for case in elements):

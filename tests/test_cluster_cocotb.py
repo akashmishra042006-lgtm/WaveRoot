@@ -101,11 +101,16 @@ def test_only_readable_cocotb_results_count(tmp_path: Path) -> None:
     write(tmp_path / "broken" / "results.xml", results(case("t"))[:60])
     write(tmp_path / "entity" / "results.xml",
           '<?xml version="1.0"?><!DOCTYPE x [<!ENTITY e "y">]>' + results(case("t")).split("?>", 1)[1])
+    for name in ("unknown-charset", "utf-7"):  # LookupError and ValueError, not ParseError
+        write(tmp_path / name / "results.xml", f'<?xml version="1.0" encoding="{name}"?>' + results(case("t")).split("?>", 1)[1])
     write(tmp_path / "other" / ".result.xml", results(case("t")))  # no test name before the suffix
     write(tmp_path / "plugin" / "test_x.result.xml", results(case("x")))  # the plugin's name under pytest
     found = discover(tmp_path)
     assert [(a.rel_path, a.test_name) for a in found.artifacts] == [("plugin/test_x.result.xml", "tb.x")]
-    assert sorted(found.ignored) == ["broken/results.xml", "entity/results.xml", "pytest/results.xml"]
+    assert sorted(found.ignored) == [
+        "broken/results.xml", "entity/results.xml", "pytest/results.xml",
+        "unknown-charset/results.xml", "utf-7/results.xml",
+    ]
 
 
 def test_a_test_passing_in_two_results_files_is_one_pass(tmp_path: Path) -> None:
