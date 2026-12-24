@@ -4,8 +4,8 @@ Dev 1 coordinates final end-to-end integration (CLAUDE.md). This file tracks
 every Phase 3 gate item. Each item is one of:
 - **met**: checked on `main`, with the evidence named;
 - **partial**: some of the evidence exists;
-- **pending**: it needs Part 2 (`src/cluster/discovery.py`, `batch.py`,
-  `store.py`).
+- **pending**: implementation or verification is outstanding.
+- **failed**: a graded run violated a criterion.
 
 A skipped test is never counted as evidence.
 
@@ -13,17 +13,18 @@ Sources:
 - `docs/PHASE3_PLAYBOOK.md` §6 (the gate) and §5 Step 3 (the end-to-end run);
 - the gate changes agreed in the #90 and #93 reviews (spec §18).
 
-Status as of December 10, 2026, with Parts 1 and 3 merged and Part 2 open
-as #108. Decisions D1-D3 were ruled on December 10 (see Rulings). Dev 3
-approved C1-C5 and scaled T2 at `9999bd0`.
+Updated December 24, 2026. Parts 1–3 are on main, including #108.
+Dev 3 approved C1–C5 and scaled T2 at `9999bd0` before the first grade.
 
 **First grade (December 11, 2026 UTC, CI run 48686110694 on `84a7bbd`): E1
 failed on C4.** The FIFO bug split across three `root_cause` clusters, two on
 `fifo.wptr` and one on `fifo.rptr`. Every other check passed. Raw outputs,
 verbatim: [`docs/phase3_first_grade/`](phase3_first_grade/README.md).
-Dev 1's verdict is on #125: this is a Track B ranking finding, since only 2
-of 8 FIFO runs rank the mutated line first. Keep C1-C5 for a fresh `v2` run
-after a ranking fix. Awaiting Dev 2's and Dev 3's replies under D2.
+Only 2 of 8 FIFO failures ranked the mutated line first (#125). The
+development results in #132 show the proposed ranking change did not
+generalize. Dev 1 supports a proposal for optional shared candidate lines
+without changing cluster membership or ranking. C4 would still fail.
+Keep v1 as recorded and v2 on hold. D2 governs any criterion change.
 
 ## Summary
 
@@ -31,20 +32,19 @@ after a ranking fix. Awaiting Dev 2's and Dev 3's replies under D2.
 | --- | --- | --- | --- |
 | G1 | Cross-OS hash determinism (restated) | partial | Part 2 discovery paths |
 | G2a | Clustering parses each source once | met | none |
-| G2b | Track B elaborates once per design in the batch | pending | Neil's P2-T1, after #108 |
-| G3 | Corrupted artifact isolation | pending | Neil's P2-T4, after #108 |
-| G4 | Parallel workers give identical reports (restated) | partial | #108 merging |
-| G5 | SQLite lock resilience | pending | Part 2 store |
-| G6 | UI drill-down loop and the "same register as …" link | partial | contract field (Dev 1), Track C display and assertions, a live run |
+| G2b | Track B elaborates once per design in the batch | partial | #119 and #120 fixes and merge |
+| G3 | Corrupted artifact isolation | partial | #120 and #130 on main |
+| G4 | Parallel workers give identical reports (restated) | met | none |
+| G5 | SQLite lock resilience | partial | #116 concurrent CLI check on main |
+| G6 | UI drill-down loop and the "same register as …" link | partial | live drill-down |
 | G7 | Track B localization on fresh seeds | met (first grade: 0 unlocalized) | none |
 | E1 | Clustering criterion on the regression suite | **failed (C4)** at the first grade | a team decision (D2: Dev 2 and Dev 3 approve any criterion change) |
-| E2 | `NEW` → `PERSISTENT` → `RESOLVED` drift | pending | Part 2 identity and lookback rules |
+| E2 | `NEW` → `PERSISTENT` → `RESOLVED` drift | partial | #116 covers development fixtures only |
 | E3 | Markdown comment under 15 KB | met | none |
 | E4 | Exit codes and `scanned_artifacts` | met | none |
 
-`tests/test_p3_e2e.py` is the end-to-end test. It is wired now and skips, with
-that reason, until `src.cluster.batch` exists. It has never run, so its
-first run after Part 2 is also its own check.
+All three tests in `tests/test_p3_e2e.py` ran in CI run 48686110694.
+E3 and E4 passed. The only violation was E1's C4.
 
 ## Gate items (playbook §6)
 
@@ -81,7 +81,7 @@ Clustering never elaborates.
     takes about 0.9 ms, so at most about 16 ms on the suite.
   - If Part 2 warms the index, it uses an executor `initializer`, not
     per-task pickling (a pickled warm index is about 2.5× its source).
-- **G2b, Track B elaboration in the batch: pending, owner Neil.**
+- **G2b, Track B elaboration in the batch: partial, owner Neil.**
   - If Part 2's batch runs Track B on raw artifacts (`.fst`/`.log`, as G3
     implies), any such path elaborates at most once per
     `(rtl_files, defines, top)`.
@@ -93,18 +93,13 @@ Clustering never elaborates.
     elaborated once per capture, with no counting test. That work is deferred
     to Neil's P2-T1. Ruling: #108 may merge without it, but G2b stays open
     and Phase 3 does not sign off until it lands.
-  - **Status, Dec 11:** P2-T1 (#119, `bd20438`) and P2-T4 (#120,
-    `cff9826`) compile once per `(rtl_files, defines, top)` through
-    `compile_design`, serving both the design graph and the assertion index.
-    The counting test requires exactly one call for 6 logs. Dev 1 verified
-    both and approved them. G2b becomes met when they merge, after Dev 3
-    signs off their Track C hooks.
-  - **Known follow-up (non-blocking):** `check_design_graph` re-hashes the
-    headers a graph recorded but does not re-resolve `` `include``. A
-    same-named header added in an earlier search location (the including
-    file's own directory) is accepted, though a fresh build would read it.
-    This is reachable only within one batch, since the graph is deleted when
-    the batch ends. Raised on #119.
+  - **December 24:** #119 (`5c3acca`) and #120 (`c83da6b`) have counting
+    tests for 24 captures and six logs. Both passed locally on the combined
+    stack. #119 fixes normal include shadowing (#127), but a removed or
+    retargeted symlink can still leave a stale graph accepted. On #120,
+    configuring an unused log macro can cause a capture to lose localization
+    because graph consumers receive different settings. See the Dev 1
+    reviews on both PRs. Recheck the fixes and merged code before sign-off.
 
 **G3. Corrupted artifact isolation.** One 0-byte `.fst` and one compile-error
 `.log` in a 24-failure batch must not stop the other 22.
@@ -112,19 +107,19 @@ Clustering never elaborates.
   - `sign_without_report` buckets `compile_error`/`timeout`/`unlocalized`;
   - §18.5.5 says one bad artifact is a fallback-bucket member, never a
     batch failure.
-- To close: Part 2's discovery has to handle both files. The end-to-end test
-  then gets a case that adds them to the suite's artifacts. Their file layout
-  is Part 2's, so it isn't written yet.
-- **Status, #108 review (Dec 10):** #108's discovery reads only `*.json`.
-  A 0-byte `.fst` and a compile-error `.log` were *invisible*: not scanned,
-  not members, not reported as ignored. Only a 0-byte `report.json` becomes a
-  fallback member. Neil's P2-T4 closes this. Ruling: it stays open, and
-  Phase 3 does not sign off until it lands.
-- **Status, Dec 11:** P2-T4 (#120, `cff9826`) adds simulator-log discovery.
-  A failed build is a `compile_error` member, and a missing, ambiguous or
-  out-of-root trace is a visible fallback member. Dev 1 verified and
-  approved it. G3 closes when #120 merges and the end-to-end case with a
-  0-byte `.fst` and a compile-error `.log` is added.
+- #120 already includes the batch case in `tests/test_cluster_logs.py`,
+  `test_one_broken_trace_and_one_failed_build_leave_the_other_22_alone`.
+  It passed with `localize_truncated=True`. The failed build is a compile
+  error, the empty trace is unlocalized and the other 22 runs form one
+  root cause under that test setting.
+- Dev 1 also ran the CLI with #128 at `318af1a` and the #130 CLI at
+  `3edf79e`. Run the same 22 fixture logs with and without the two bad
+  artifacts, using separate databases, four workers, the fixture config,
+  `--top tb --trace-scope tb` and `--json`. All 22 retained identical
+  statuses and signature IDs. The CLI defaults leave those 22 unlocalized
+  (`fail:truncated`, NO_DRIVER). This checks isolation only. Recheck on
+  main after integration. Separately, #128 needs to isolate a results
+  file with an unknown XML encoding.
 
 **G4. Parallel workers (restated on Dec 10).** The playbook names
 `ProcessPoolExecutor`. #108 uses threads that share one locked
@@ -139,37 +134,23 @@ Pickling for a future process pool is met for Part 1:
   in real `spawn` and `fork` worker pools and compares the results with the
   serial ones.
 
-To close:
-- #108 merges with `test_workers_do_not_change_the_report` (1 vs 6
-  workers);
-- the end-to-end test runs with `--workers 4`.
+Met. On main, #108's `test_workers_do_not_change_the_report` compares
+one worker with two six-worker runs. The first graded CLI run used four
+workers (`tests/test_p3_e2e.py`).
 
 **G5. SQLite lock resilience.** Two concurrent `waveroot cluster --db ...` runs
 must both succeed with WAL mode and a busy timeout. This is all Part 2's
 `store.py`. Track C's report store (`src/app/cluster_store.py`) is files with
-atomic renames, not SQLite. To close: a concurrency test in Part 2's PR, then
-two parallel CLI runs here.
+atomic renames. The store's process and thread concurrency tests passed.
+#116 adds two simultaneous CLI invocations against one new database and
+checks both commits, the drift outcomes and WAL mode. Verify on main.
 
 **G6. UI drill-down loop, and the "same register as …" link.**
-- Met: on Dec 9 `npm --prefix ui run build` passed, and `npm --prefix ui test`
-  passed 135 of 135.
-- Partial: the cluster tests open a cluster's representative run and reach
-  the analysis view (`failure-strip`, the breadcrumb, back to the clusters).
-  - They use a mocked client.
-  - They don't assert that `Graph.tsx` and `Waveform.tsx` render, which is
-    what the gate names.
-- Not built: D1 allows a bug to split only into clusters on one register,
-  but users can't see that link. `related_by_driver` (Part 1's `grouper.py`)
-  is used by nothing in `src/app` or `ui/src`. `ClusterReport` has no field
-  to carry it.
-- To close:
-  - Dev 1: a contract PR adds the link to `FailureCluster`, filled by the
-    grouper;
-  - Track C shows "same register as …" in the CLI, the Markdown and the UI;
-  - Track C adds `Graph.tsx` and `Waveform.tsx` render assertions to the
-    drill-down test;
-  - Dev 1 checks one real loop: `waveroot cluster` on the suite, then
-    `waveroot serve`, then a click through to the graph and waveform.
+- #104 added the graph and waveform render assertions. #105 carries
+  `same_register_as` in the contract and #123 displays it.
+- Remaining check for Dev 1: use a development run with a same-register
+  split, serve the report, follow the representative into its graph and
+  waveform, then return to the cluster list. Keep v1 untouched.
 
 **G7. Track B localization on fresh seeds (recorded, owner Track B).**
 - On the development set, all 41 failing runs were localized: complete
@@ -222,10 +203,11 @@ before any commentary (D2). The suite is the independent check of Part 1's
 rules: its first clustering run is reported once, as found, and the rules are
 not tuned on it (suite README, #91).
 
-**E2. Drift.** Needs Part 2's test identity and lookback rules (§18.4.3), so
-it isn't written yet. The plan is a second "commit" in which one case is
-fixed: its mutant artifacts are replaced by the same schedules' correct-variant
-runs, which are real runs of fixed RTL on the same stimulus.
+**E2. Drift.** #116 checks the CLI and SQLite history using committed
+development reports and synthetic outcomes, including a pass in a different
+slot. This does not close E2. The remaining check uses real fixed-RTL runs
+on the same schedules, placed at the original failing paths.
+
 - That case must go `NEW` → `RESOLVED`.
 - The others must go `NEW` → `PERSISTENT`.
 - A third commit with an artifact missing must not report it resolved (Neil's
