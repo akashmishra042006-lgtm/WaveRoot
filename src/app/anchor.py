@@ -16,6 +16,7 @@ Results map onto spec §8.4:
 | A resolver refusal | ``inconclusive``, with the refusal code |
 | A resolved failure | ``fail``, followed by Track B's report when the RTL sources and trace scope are given |
 | Track B over its time limit | ``fail``, unlocalized, with ``CAUSAL_TIMEOUT`` (the verdict is unaffected) |
+| Track B not run (``AnalysisInputs.causal=False``) | ``fail``, unlocalized, with ``CAUSAL_NOT_RUN`` |
 | A cancel (Ctrl-C) | ``error`` with ``CANCELLED``; no verdict is reported |
 
 Track B runs in a child process (``src.app.bounded``) that is killed on the
@@ -128,6 +129,13 @@ class AnalysisInputs:
     # these RTL files and top, so a batch elaborates once (gate G2b). It is checked
     # against the RTL before use; None elaborates the RTL, as before.
     design_graph: Path | None = None
+    # False resolves the failure but runs no Track B analysis (a batch whose one
+    # elaboration failed reports that failure for every artifact instead).
+    causal: bool = True
+    # The simulator's preprocessor settings, for Track B's elaboration (set by
+    # resolve_log from its LogInputs; a cocotb capture has none).
+    include_dirs: tuple[Path, ...] = ()
+    defines: tuple[str, ...] = ()
 
 
 def _sha(path: Path) -> str | None:
@@ -218,13 +226,15 @@ class AnchorCausal:
 
     def __init__(
         self, waveform_path: str, unnamed_root: str | None, trace_scope: str, top: str | None,
-        design_graph: str | None = None,
+        design_graph: str | None = None, include_dirs: tuple[str, ...] = (), defines: tuple[str, ...] = (),
     ) -> None:
         self.waveform_path = waveform_path
         self.unnamed_root = unnamed_root
         self.trace_scope = trace_scope
         self.top = top
         self.design_graph = design_graph
+        self.include_dirs = include_dirs
+        self.defines = defines
 
     def analyze(
         self, failure: FailureAnchor, run: RunRecord, sources: Sequence[Path], context: CausalContext,
@@ -243,7 +253,10 @@ class AnchorCausal:
         if self.design_graph is not None:
             return slice_failure(failure, wave, self._prebuilt(sources, context.root), options)
         try:
-            return analyze_failure(failure, wave, list(sources), root=context.root, top=self.top, options=options)
+            return analyze_failure(
+                failure, wave, list(sources), root=context.root, top=self.top, options=options,
+                include_dirs=self.include_dirs, defines=self.defines,
+            )
         except DesignError as error:
             raise AdapterError(f"{DESIGN_ERROR}{error}") from None
 
@@ -258,7 +271,9 @@ class AnchorCausal:
         except (OSError, UnicodeDecodeError, GraphFormatError) as error:
             raise AdapterError(f"cannot use the design graph {self.design_graph}: {error}") from None
         try:
-            check_design_graph(graph, sources, root=root, top=self.top)
+            check_design_graph(
+                graph, sources, root=root, top=self.top, include_dirs=self.include_dirs, defines=self.defines
+            )
         except DesignError as error:
             raise AdapterError(
                 f"the design graph {self.design_graph} was not built from these RTL files, includes "
@@ -430,10 +445,19 @@ def analyze_resolved(
     """
     from src.app.bounded import CausalCancelled, CausalTimeout, analyze_bounded
 
+    if not inputs.causal:
+        return AnchorOutcome(
+            AnalysisStatus.FAIL, evidence, failure, None,
+            (("CAUSAL_NOT_RUN", "causal analysis was not run, by request"),),
+            notes + ("Causal analysis not run by request.",),
+        )
     assert inputs.trace_scope is not None
     files, root = rtl_sources(inputs.rtl)
     graph = str(inputs.design_graph) if inputs.design_graph is not None else None
-    adapter = AnchorCausal(waveform_path, unnamed_root, inputs.trace_scope, inputs.top, graph)
+    adapter = AnchorCausal(
+        waveform_path, unnamed_root, inputs.trace_scope, inputs.top, graph,
+        tuple(str(d) for d in inputs.include_dirs), inputs.defines,
+    )
     run = RunRecord(RunStatus.OK, None, origin, trace=Path(waveform_path))
     causal_context = CausalContext(
         case_id=case_id,

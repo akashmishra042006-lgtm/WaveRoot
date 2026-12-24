@@ -12,6 +12,16 @@ it can recognize:
   ``MonitorFailureEvidence``) in a directory named ``anchors``. A capture only
   exists for a failure. Their sidecar contexts live in ``anchors/contexts/``
   and are not artifacts.
+* **simulator logs** (P2-T4), only when ``--config`` declares ``log_runs``: a
+  file named ``log_runs.log_file`` (``sim.log`` by default) is one run, named
+  by its directory, and its trace is the directory's one ``.vcd``/``.fst``.
+  The log is scanned with the configured rules: a failed build is a
+  ``compile_error`` member, a log with failure events (or error-looking lines
+  no rule matched) is a failure, and an empty or non-UTF-8 log is unreadable.
+  A log that reports no failure is scanned but is **not** a pass, because a
+  run that died early also prints none; it never clears a drift signature. A
+  directory that also holds a ``report.json`` is that run record's, so its log
+  is ignored.
 
 What counts, and what does not:
 
@@ -72,7 +82,9 @@ from pathlib import Path
 from typing import Final
 
 from src.app.service import RECORD_NAME, load_report
-from src.contracts import AnalysisStatus, CausalReport
+from src.contracts import AnalysisStatus, AnchorSource, CausalReport
+from src.hooks.log_parser import LogContext, LogParserConfig
+from src.hooks.log_parser.parser import LogParseError, scan_log
 
 OUTPUT_DIR: Final = ".waveroot/clusters/reports"  # beside Track C's .waveroot/clusters/ store
 SKIPPED_DIR: Final = ".waveroot/clusters"
@@ -86,6 +98,7 @@ __all__ = [
     "Artifact",
     "ArtifactKind",
     "Discovery",
+    "LogRuns",
     "contract_path",
     "discover",
 ]
@@ -95,6 +108,7 @@ class ArtifactKind(StrEnum):
     RUN_RECORD = "run_record"
     CAUSAL_REPORT = "causal_report"
     ANCHOR = "anchor"
+    SIM_LOG = "sim_log"
 
 
 @dataclass(frozen=True)
@@ -114,6 +128,20 @@ class Artifact:
     problem: str | None = None
     detail: str | None = None
     sha256: str | None = None  # of the file's bytes; None when it could not be read
+    # False: scanned, but neither a failure nor evidence of a pass (a log that
+    # reports no failure). Such an artifact never clears a drift signature.
+    verdict: bool = True
+    compile_error: bool = False  # a simulator log that shows a failed build
+    anchor_source: AnchorSource | None = None  # a log's first failure event's source
+
+
+@dataclass(frozen=True)
+class LogRuns:
+    """How to recognize run directories holding a simulator log (``--config``'s ``log_runs``)."""
+
+    log_file: str
+    simulator: str
+    parser: LogParserConfig | None = None
 
 
 @dataclass(frozen=True)
@@ -133,7 +161,8 @@ class Discovery:
 
     @property
     def passing(self) -> tuple[Artifact, ...]:
-        return tuple(a for a in self.artifacts if not a.failing)
+        """Artifacts that show their test passed; a log without failures is not one."""
+        return tuple(a for a in self.artifacts if not a.failing and a.verdict)
 
 
 def contract_path(rel_posix: str) -> str:
@@ -141,7 +170,7 @@ def contract_path(rel_posix: str) -> str:
     return rel_posix.replace("%", "%25").replace(":", "%3A").replace("\\", "%5C")
 
 
-def _walk(root: Path) -> Iterator[Path]:
+def _walk(root: Path, log_file: str | None = None) -> Iterator[Path]:
     output = tuple(SKIPPED_DIR.split("/"))
     for current, dirs, files in os.walk(root):
         here = Path(current)
@@ -157,7 +186,7 @@ def _walk(root: Path) -> Iterator[Path]:
             kept.append(name)
         dirs[:] = kept
         for name in sorted(files):
-            if name.endswith(".json"):
+            if name.endswith(".json") or name == log_file:
                 yield here / name
 
 
@@ -174,8 +203,15 @@ def _test_name_of_capture(data: object) -> str | None:
     return name if isinstance(name, str) and name else None
 
 
-def _recognized_kind(path: Path) -> ArtifactKind | None:
+def _test_name_of_log(rel: str) -> str:
+    """A log run's test identity: its directory (the log's name at the root)."""
+    return rel.rsplit("/", 1)[0] if "/" in rel else rel.removesuffix(".log")
+
+
+def _recognized_kind(path: Path, logs: LogRuns | None = None) -> ArtifactKind | None:
     """The kind a file is by its location alone, before reading it."""
+    if logs is not None and path.name == logs.log_file:
+        return ArtifactKind.SIM_LOG
     if path.parent.name == "anchors":
         return ArtifactKind.ANCHOR
     if path.name == RUN_RECORD_FILE:
@@ -184,15 +220,46 @@ def _recognized_kind(path: Path) -> ArtifactKind | None:
 
 
 def _unreadable(kind: ArtifactKind, path: Path, rel: str, detail: str, digest: str | None = None) -> Artifact:
-    name = _test_name_of_record(rel) if kind is ArtifactKind.RUN_RECORD else rel.removesuffix(".json")
+    if kind is ArtifactKind.RUN_RECORD:
+        name = _test_name_of_record(rel)
+    elif kind is ArtifactKind.SIM_LOG:
+        name = _test_name_of_log(rel)
+    else:
+        name = rel.removesuffix(".json")
     return Artifact(kind, path, rel, name, True, "UNREADABLE", detail, digest)
 
 
-def _classify(path: Path, rel: str, raw: bytes, digest: str) -> Artifact | None:
+def _classify_log(path: Path, rel: str, raw: bytes, digest: str, logs: LogRuns) -> Artifact:
+    name = _test_name_of_log(rel)
+    if not raw.strip():  # a run that wrote nothing did not pass
+        return _unreadable(ArtifactKind.SIM_LOG, path, rel, "the log is empty", digest)
     try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as error:
+        return _unreadable(ArtifactKind.SIM_LOG, path, rel, f"the log is not UTF-8: {error}", digest)
+    try:
+        scan = scan_log(text, LogContext(name, logs.simulator), logs.parser)
+    except LogParseError as error:
+        return Artifact(ArtifactKind.SIM_LOG, path, rel, name, True, "INVALID_LOG", str(error), digest)
+    if scan.build_failed:
+        errors = [f"line {d.line}: {d.text}" for d in scan.compile_diagnostics if d.error]
+        detail = "the log shows a failed build: " + "; ".join(errors[:3]) + ("; ..." if len(errors) > 3 else "")
+        return Artifact(ArtifactKind.SIM_LOG, path, rel, name, True, None, detail, digest, compile_error=True)
+    if scan.matches or scan.unclassified:
+        source = scan.matches[0].event.source if scan.matches else None
+        return Artifact(ArtifactKind.SIM_LOG, path, rel, name, True, sha256=digest, anchor_source=source)
+    return Artifact(ArtifactKind.SIM_LOG, path, rel, name, False, None,
+                    "the log reports no failure, which is not evidence that the run passed",
+                    digest, verdict=False)
+
+
+def _classify(path: Path, rel: str, raw: bytes, digest: str, logs: LogRuns | None = None) -> Artifact | None:
+    try:
+        if logs is not None and path.name == logs.log_file:
+            return _classify_log(path, rel, raw, digest, logs)
         return _classify_parsed(path, rel, raw, digest)
     except (RecursionError, MemoryError) as error:  # nested too deeply to parse: never a batch failure
-        kind = _recognized_kind(path)
+        kind = _recognized_kind(path, logs)
         if kind is None:
             return None  # like any other .json that cannot be parsed
         return _unreadable(kind, path, rel, f"cannot be parsed: {type(error).__name__}", digest)
@@ -255,17 +322,25 @@ def _read_capped(path: Path) -> bytes:
         return handle.read(MAX_ARTIFACT_BYTES + 1)
 
 
-def discover(root: Path) -> Discovery:
-    """Scan ``root`` (an existing directory) for artifacts, in sorted path order."""
+def discover(root: Path, logs: LogRuns | None = None) -> Discovery:
+    """Scan ``root`` (an existing directory) for artifacts, in sorted path order.
+
+    With ``logs``, a file named ``logs.log_file`` is a simulator log run,
+    unless its directory holds a ``report.json``: that run record already
+    speaks for the run, so the log is listed in ``ignored``.
+    """
     root = root.resolve()
     artifacts: list[Artifact] = []
     ignored: list[str] = []
     duplicates: list[tuple[str, str]] = []
     seen_files: dict[tuple[int, int], str] = {}
     seen_bytes: dict[tuple[str, str], str] = {}  # (sha256, test identity) -> path kept
-    for path in _walk(root):
+    for path in _walk(root, logs.log_file if logs is not None else None):
         rel = contract_path(path.relative_to(root).as_posix())
-        kind = _recognized_kind(path)
+        kind = _recognized_kind(path, logs)
+        if kind is ArtifactKind.SIM_LOG and (path.parent / RUN_RECORD_FILE).is_file():
+            ignored.append(rel)
+            continue
         try:
             if path.is_symlink() and not path.resolve().is_relative_to(root):
                 ignored.append(rel)  # a link out of the artifacts root is not followed
@@ -290,7 +365,7 @@ def discover(root: Path) -> Discovery:
             duplicates.append((rel, seen_files[file_key]))
             continue
         digest = hashlib.sha256(raw).hexdigest()
-        artifact = _classify(path, rel, raw, digest)
+        artifact = _classify(path, rel, raw, digest, logs)
         if artifact is None:
             ignored.append(rel)
             continue

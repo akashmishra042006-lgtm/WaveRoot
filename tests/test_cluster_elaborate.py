@@ -1,9 +1,9 @@
 """Phase 3 gate G2b (P2-T1): a batch elaborates its design once.
 
 Synthetic monitor captures over a real VCD and a small real RTL file; Track B
-really elaborates and slices here. ``build_design_graph`` is counted wherever
-it can be called from (``analyze_failure`` and the batch's own build), in
-process (``trace_timeout_s=None``), so the count is every elaboration.
+really elaborates and slices here. Track B's one ``compile_design`` is counted
+(every elaboration goes through it: ``analyze_failure`` and the batch's own
+build), in process (``trace_timeout_s=None``), so the count is every elaboration.
 """
 
 from __future__ import annotations
@@ -15,14 +15,14 @@ from pathlib import Path
 
 import pytest
 
-import src.causal as causal
 from src.app.anchor import AnalysisInputs, resolve_anchor
-from src.causal import ast_graph, backward_slicer, load_design_graph
+from src.causal import elaboration, load_design_graph
 from src.cluster import batch
 from src.cluster.batch import build_cluster_report
 from src.cluster.contracts import ClusterReport, MemberStatus, SignatureKind
 from src.cluster.elaborate import build_shared_graph
 from src.cluster.options import BuildOptions
+from src.contracts import AnalysisStatus
 from src.hooks.cocotb_plugin import capture
 from src.hooks.monitor_transport import write_monitor_context
 from tests.test_monitor_resolver import BASE, context, evidence
@@ -68,7 +68,7 @@ def opts(source: Path, **kwargs: object) -> BuildOptions:
 
 @pytest.fixture
 def elaborations(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
-    """Every ``build_design_graph`` call, by its sources.
+    """Every elaboration (``compile_design`` call), by its sources.
 
     A batch runs each elaboration in a killable child, where a counter cannot
     see it, so this runs both the shared build and each capture's analysis in
@@ -77,14 +77,13 @@ def elaborations(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
     shows the child path gives the same report.
     """
     calls: list[str] = []
-    real = ast_graph.build_design_graph
+    real = elaboration.compile_design
 
     def counting(files, **kwargs):  # type: ignore[no-untyped-def]
         calls.append(",".join(sorted(Path(f).name for f in files)))
         return real(files, **kwargs)
 
-    for module in (ast_graph, backward_slicer, causal):
-        monkeypatch.setattr(module, "build_design_graph", counting)
+    monkeypatch.setattr(elaboration, "compile_design", counting)
     in_process(monkeypatch)
     yield calls
 
@@ -221,6 +220,16 @@ def test_a_graph_is_never_sliced_after_an_included_header_changes(tmp_path: Path
     # A fresh build of the edited design really fails, so the old graph would have hidden it.
     fresh = build_shared_graph([source], source.parent, "top", tmp_path / "rtl", timeout_s=120)
     assert fresh.code == "CAUSAL_DESIGN_ERROR"
+
+
+def test_a_failure_resolved_without_track_b_says_why_in_a_diagnostic(tmp_path: Path) -> None:
+    """Akash's point on #120: ``causal=False`` carries ``CAUSAL_NOT_RUN``, as every
+    other no-report ``fail`` carries a code, because consumers key on codes."""
+    (path,) = captures(tmp_path, 1)
+    inputs = AnalysisInputs(rtl=(rtl(tmp_path),), trace_scope="top", top="top", causal=False)
+    outcome = resolve_anchor(path, inputs)
+    assert outcome.status is AnalysisStatus.FAIL and outcome.failure is not None and outcome.report is None
+    assert [code for code, _ in outcome.diagnostics] == ["CAUSAL_NOT_RUN"]
 
 def test_the_shared_graph_lives_only_as_long_as_the_batch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = tmp_path / "artifacts"

@@ -31,8 +31,9 @@ The log is the evidence: its path and SHA-256 accompany the result.
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from src.app.anchor import (
     AnalysisInputs,
@@ -47,6 +48,9 @@ from src.app.anchor import (
     rtl_sources,
 )
 from src.contracts import ContractError, OutOfRangeError, SamplingPhase, WaveformProvider
+
+if TYPE_CHECKING:  # Track B stays lazily imported
+    from src.causal.anchor_lookup import AssertionIndex
 
 SIMULATORS = ("verilator", "icarus")
 VERILATOR_LIMIT = "+verilator+error+limit"
@@ -71,6 +75,10 @@ class LogInputs:
     simulator_roots: tuple[str, ...] = ()
     event_number: int = 1  # 1-based, in log order
     allow_unclassified: bool = False
+    # An AssertionIndex already built from exactly these RTL files, include
+    # directories, defines and top, so a batch indexes the RTL once (gate G2b).
+    # None builds it here, as before.
+    assertion_index: AssertionIndex | None = None
 
 
 def _trace_timescale(wave: WaveformProvider) -> str | None:
@@ -170,7 +178,7 @@ def resolve_log(log_inputs: LogInputs, inputs: AnalysisInputs) -> AnchorOutcome:
     wave = _load_wave_path(li.wave, inputs.unnamed_root)
     files, root = rtl_sources(inputs.rtl)
     try:
-        index = AssertionIndex.build(
+        index = li.assertion_index if li.assertion_index is not None else AssertionIndex.build(
             files, root=root, top=inputs.top,
             include_dirs=li.include_dirs, defines=li.defines,
         )
@@ -199,6 +207,8 @@ def resolve_log(log_inputs: LogInputs, inputs: AnalysisInputs) -> AnchorOutcome:
     notes = (f"Resolution: {failure.detail}",) + notes
     if inputs.unnamed_root is not None:
         notes += (f"Trace loaded with its unnamed root scope named {inputs.unnamed_root!r} (from --unnamed-root).",)
+    # Track B elaborates with the same preprocessor settings the index used.
+    inputs = replace(inputs, include_dirs=tuple(li.include_dirs), defines=tuple(li.defines))
     return analyze_resolved(
         failure, evidence, notes, inputs,
         waveform_path=str(li.wave), unnamed_root=inputs.unnamed_root, case_id=test_name,
