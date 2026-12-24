@@ -70,6 +70,8 @@ export interface FailureCluster {
   representative_report_path: string | null;
   members: ClusterMember[];
   merged_signature_ids: string[];
+  /** Spec §18.3.6: other clusters whose cone drives the same register (a display link, never a merge). */
+  same_register_as: string[];
   suggested_sva: CandidateAssertion | null;
 }
 
@@ -249,7 +251,7 @@ function candidate(value: unknown, where: string): CandidateAssertion {
 
 function cluster(value: unknown, where: string): FailureCluster {
   const o = object(value, where, ["signature", "blast_radius", "drift_status", "representative_member", "members"],
-    ["affected_modules", "first_seen_commit", "representative_report_path", "merged_signature_ids", "suggested_sva"]);
+    ["affected_modules", "first_seen_commit", "representative_report_path", "merged_signature_ids", "same_register_as", "suggested_sva"]);
   const c: FailureCluster = {
     signature: signature(o.signature, `${where}.signature`),
     blast_radius: count(o.blast_radius, `${where}.blast_radius`, 1),
@@ -260,6 +262,7 @@ function cluster(value: unknown, where: string): FailureCluster {
     representative_report_path: nullable(o.representative_report_path, (v) => relPath(v, `${where}.representative_report_path`)),
     members: list(o.members, `${where}.members`, member),
     merged_signature_ids: list(o.merged_signature_ids, `${where}.merged_signature_ids`, signatureId, false),
+    same_register_as: list(o.same_register_as, `${where}.same_register_as`, signatureId, false),
     suggested_sva: nullable(o.suggested_sva, (v) => candidate(v, `${where}.suggested_sva`)),
   };
   const sig = c.signature;
@@ -268,6 +271,8 @@ function cluster(value: unknown, where: string): FailureCluster {
   sortedUnique(c.affected_modules, `${where}.affected_modules`);
   sortedUnique(c.members, `${where}.members (by test_name, artifact_path)`, memberKey);
   sortedUnique(c.merged_signature_ids, `${where}.merged_signature_ids`);
+  sortedUnique(c.same_register_as, `${where}.same_register_as`);
+  if (c.same_register_as.length > 0 && sig.kind !== "root_cause") fail(where, "only root_cause clusters drive a register");
   for (const m of c.members) {
     if (KIND_FOR_STATUS[m.status] !== sig.kind) fail(where, `a ${m.status} member cannot join a ${sig.kind} cluster`);
   }
@@ -388,6 +393,19 @@ export function parseClusterReport(value: unknown, where = "cluster report"): Cl
   }
   if (report.resolved.some((r) => owned.has(r.signature_id))) {
     fail(where, "a resolved signature cannot also be a current cluster");
+  }
+  // Spec §18.3.6, as NormalizedCone.driver_key(): file, module, signal, archetype.
+  const drivers = new Map<string, string>();
+  for (const c of report.clusters) {
+    const cn = c.signature.normalized_cone;
+    if (cn) drivers.set(c.signature.signature_id, JSON.stringify([cn.rtl_file, cn.module_name, cn.signal_stem, cn.archetype]));
+  }
+  for (const c of report.clusters) {
+    const own = c.signature.signature_id;
+    const expected = [...drivers].filter(([id, key]) => id !== own && key === drivers.get(own)).map(([id]) => id).sort();
+    if (expected.join() !== c.same_register_as.join()) {
+      fail(where, "same_register_as must list exactly the other clusters that drive the same register");
+    }
   }
   return report;
 }

@@ -768,6 +768,7 @@ button:hover {
 .clusters .panel { padding: 0.6rem 0.75rem; }
 .clusters .panel h2 { margin: 0 0 0.5rem; }
 .clusters .muted { color: var(--muted); }
+.clusters .where-note { display: block; font-size: 0.88em; margin-top: 0.2rem; }
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.5rem; }
 .kpi { display: flex; flex-direction: column; gap: 0.15rem; padding: 0.6rem 0.75rem; border: 1px solid var(--line);
   border-radius: 8px; background: var(--panel); }
@@ -799,6 +800,8 @@ button:hover {
 .cause-fields dt { color: var(--muted); font-size: 0.85em; }
 .cause-fields dd { margin: 0; overflow-wrap: anywhere; }
 .cause-fields .pred + .pred::before { content: " and "; color: var(--muted); }
+.same-register { list-style: none; margin: 0 0 0.25rem; padding: 0; display: grid; gap: 0.25rem; }
+.same-register button { text-align: left; }
 .cluster-sva pre { margin: 0.3rem 0 0; padding: 0.5rem; background: var(--code-bg); border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .sva-candidate, .sva-unsupported { color: var(--warn); background: var(--warn-soft); border-style: dashed; }
 .sva-validated { color: var(--pass); background: var(--pass-soft); }
