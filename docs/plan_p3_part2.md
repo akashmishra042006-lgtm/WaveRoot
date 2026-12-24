@@ -155,7 +155,8 @@ design, and it is elaborated once.
   would read instead. The graph now records where each `` `include`` was
   found (`include_searches`), and the check repeats the search
   (`elaboration.search_include`) and refuses a graph whose include now finds
-  another file. It also records the top as requested (`requested_top`;
+  another file, or none. An absolute include is recorded too, since it may be
+  a link to a different file by then. It also records the top as requested (`requested_top`;
   `null` when auto-detected) and refuses a graph built for a named top when
   checked without one, or the reverse (Akash's point on #119).
 - **Batch side (`src/cluster/elaborate.py`):** the first capture that needs

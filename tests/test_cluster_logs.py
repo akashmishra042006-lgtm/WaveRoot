@@ -23,7 +23,11 @@ from src.cluster.batch import build_cluster_report
 from src.cluster.contracts import ClusterReport, MemberStatus, SignatureKind
 from src.cluster.discovery import ArtifactKind, LogRuns, discover
 from src.cluster.options import BatchUnusableError, BuildOptions
+from src.hooks.cocotb_plugin import capture
 from src.hooks.log_parser import LogConfigError, parse_config
+from src.hooks.monitor_transport import write_monitor_context
+from tests import test_cluster_elaborate as captured
+from tests.test_monitor_resolver import context, evidence
 
 FIXTURES = Path(__file__).parent / "fixtures" / "log_anchor"
 REAL, RTL = FIXTURES / "real", FIXTURES / "rtl"
@@ -89,10 +93,12 @@ def elaborations(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
         return real(files, **kwargs)
 
     monkeypatch.setattr(elaboration, "compile_design", counting)
-    build, resolve = batch.build_shared_graph, batch.LOG_RESOLVER
+    build, resolve, anchor = batch.build_shared_graph, batch.LOG_RESOLVER, batch.ANCHOR_RESOLVER
     monkeypatch.setattr(batch, "build_shared_graph", lambda *a, **k: build(*a, **{**k, "timeout_s": None}))
     monkeypatch.setattr(batch, "LOG_RESOLVER",
                         lambda li, inputs: resolve(li, replace(inputs, causal_timeout_s=None)))
+    monkeypatch.setattr(batch, "ANCHOR_RESOLVER",
+                        lambda path, inputs: anchor(path, replace(inputs, causal_timeout_s=None)))
     yield calls
 
 
@@ -165,6 +171,60 @@ def test_the_configured_defines_reach_track_b_as_well_as_the_index(tmp_path: Pat
                    defines=("CASE_SVA_LABEL", "REQUIRED_DEPTH=4"))
     outcome = resolve_log(li, AnalysisInputs(rtl=(rtl,), trace_scope="tb", top="tb"))
     assert outcome.report is not None, outcome.diagnostics
+
+
+def test_a_capture_is_analyzed_under_the_log_configs_settings(tmp_path: Path) -> None:
+    """Dev 1's case on #120: a config with an unused define, and no logs at all,
+    must not change what a capture reports."""
+    root = tmp_path / "artifacts"
+    captured.captures(root, 1)
+    source = captured.rtl(tmp_path)
+    alone = build_cluster_report(root, captured.opts(source))
+    cfg = tmp_path / "regression.yml"
+    cfg.write_text(CONFIG.replace("  include_dirs: [rtl]\n", "").replace("[CASE_SVA_LABEL]", "[UNUSED=1]"))
+    configured = build_cluster_report(root, captured.opts(source, config=cfg))
+    (cluster,) = alone.clusters
+    assert cluster.signature.kind is SignatureKind.ROOT_CAUSE
+    assert configured.clusters == alone.clusters
+
+
+def fifo_capture(root: Path) -> None:
+    """A cocotb monitor capture of the fixture's real trace: ``count`` is 4 at the 65 ns edge."""
+    directory = root / "cocotb"
+    directory.mkdir(parents=True)
+    wave = directory / "dump.vcd"
+    shutil.copy(REAL / f"{CONTINUE}.vcd", wave)
+    check: dict[str, object] = {
+        "signal_hint": "dut.count", "sample_time_ps": "60000", "edge_time_ps": "65000",
+        "expected": {"width": 3, "bits": "011"}, "actual": {"width": 3, "bits": "100"},
+    }
+    path = capture.write_event(evidence(check, waveform_path=str(wave), sim_time_ps="67000"), directory / "anchors")
+    write_monitor_context(path, context(signal_hint="dut.count", signal_path="tb.dut.count",
+                                        clock_path="tb.clk", reset_path="tb.rst_n"))
+
+
+def test_logs_and_captures_share_one_compilation(tmp_path: Path, elaborations: list[str]) -> None:
+    cfg = config(tmp_path)
+    (tmp_path / "only").mkdir()
+    fifo_capture(tmp_path / "only")
+    alone = build_cluster_report(tmp_path / "only", opts(cfg, config=None, localize_truncated=True))
+    logs = tmp_path / "logs"
+    for n in range(2):
+        log_run(logs, f"t{n}")
+    logs_alone = build_cluster_report(logs, opts(cfg, localize_truncated=True))
+    elaborations.clear()
+
+    root = tmp_path / "mixed"
+    shutil.copytree(logs, root, ignore=shutil.ignore_patterns(".waveroot"))
+    fifo_capture(root)
+    mixed = build_cluster_report(root, opts(cfg, localize_truncated=True, workers=3))
+    assert elaborations == ["CASE_SVA_LABEL"]  # gate G2b holds for the mixed batch
+    assert set(by_test(mixed).values()) == {(MemberStatus.LOCALIZED, None)} and len(by_test(mixed)) == 3
+
+    def signatures(report: ClusterReport) -> dict[str, str]:
+        return {m.test_name: c.signature.signature_id for c in report.clusters for m in c.members}
+
+    assert signatures(mixed) == {**signatures(logs_alone), **signatures(alone)}
 
 
 def test_a_compilation_over_the_limit_stops_every_log_once(tmp_path: Path) -> None:

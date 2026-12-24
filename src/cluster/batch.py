@@ -176,7 +176,7 @@ class _Context:
                 source_root = options.rtl_root.resolve() if options.rtl_root else root
                 self._graph = build_shared_graph(
                     files, source_root, options.top, self._graphs, timeout_s=options.trace_timeout_s,
-                    include_dirs=self.include_dirs(), defines=runs.defines if runs is not None else (),
+                    include_dirs=self.include_dirs(), defines=self.defines(),
                     index_root=root if runs is not None else None,
                 )
             return self._graph
@@ -187,6 +187,11 @@ class _Context:
         if config is None or runs is None:
             return ()
         return tuple((config.parent / d).resolve() for d in runs.include_dirs)
+
+    def defines(self) -> tuple[str, ...]:
+        """``log_runs.defines``. With ``include_dirs``, the batch's one set of
+        compile settings: every artifact that uses the shared graph needs both."""
+        return self.log_runs.defines if self.log_runs is not None else ()
 
     def assertion_index(self) -> AssertionIndex | SharedGraph | str:
         """The logs' assertion index, from the batch's one compilation, or why
@@ -396,6 +401,9 @@ def _analyze(
         top=options.top,
         unnamed_root=options.unnamed_root,
         causal_timeout_s=options.trace_timeout_s,
+        # Captures too: Track B refuses the shared graph under other settings.
+        include_dirs=ctx.include_dirs(),
+        defines=ctx.defines(),
     )
     graph = ctx.shared_graph()
     if graph is not None and graph.path is not None:
@@ -471,7 +479,7 @@ def _sign_log(artifact: Artifact, ctx: _Context) -> SignedArtifact:
         log=artifact.path, wave=waves[0], simulator=runs.simulator, clock_path=runs.clock,
         reset_path=runs.reset, reset_active=runs.reset_active, phase=SamplingPhase(runs.phase),
         test_name=artifact.test_name, config=config, include_dirs=ctx.include_dirs(),
-        defines=runs.defines, simulator_roots=runs.simulator_roots,
+        defines=ctx.defines(), simulator_roots=runs.simulator_roots,
         allow_unclassified=runs.allow_unclassified, assertion_index=index,
     )
     return _analyze(artifact, ctx, lambda inputs: LOG_RESOLVER(log_inputs, inputs), prefix="log", src=src)

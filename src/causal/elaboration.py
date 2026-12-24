@@ -64,7 +64,8 @@ class CompiledDesign:
 def search_include(name: str, includer: Path, include_dirs: Sequence[Path | str]) -> Path | None:
     """The file slang's preprocessor reads for `` `include "name"`` in ``includer``:
     the including file's own directory first, then ``include_dirs`` in order
-    (``tests/test_causal.py`` checks this against slang). ``None``: not found."""
+    (``tests/test_causal.py`` checks this against slang). An absolute ``name``
+    is that file. Links are followed. ``None``: not found."""
     for directory in (includer.parent, *(Path(d) for d in include_dirs)):
         candidate = directory / name
         if candidate.is_file():
@@ -122,8 +123,9 @@ def compile_design(
             key = os.path.normcase(str(full))
             if key not in given:
                 included.setdefault(key, full)
-            if not directive.isSystem and not Path(directive.path).is_absolute():
-                # A <name> include only searches system directories, which are never set.
+            if not directive.isSystem or Path(directive.path).is_absolute():
+                # A relative <name> only searches system directories, which are never set.
+                # An absolute name is not searched for, but it may be a link to another file.
                 includer = Path(manager.getFullPath(directive.syntax.sourceRange.start.buffer)).resolve()
                 searches.add((includer, str(directive.path), full))
 
