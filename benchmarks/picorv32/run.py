@@ -61,7 +61,11 @@ def prepare(bug: str | None, work: Path) -> Path:
         patch = HERE / "patches" / f"{bug}.patch"
         if not patch.is_file():
             raise SystemExit(f"unknown bug {bug!r}; known: {', '.join(bugs())}")
-        subprocess.run(["git", "apply", "--whitespace=nowarn", str(patch)], cwd=work, check=True)
+        # Outside a repository, git apply ignores .gitattributes (eol=lf) and
+        # follows core.autocrlf, which Git for Windows sets to true system-wide.
+        # That would write CRLF and change the source hashes the reports carry.
+        subprocess.run(["git", "-c", "core.autocrlf=false", "apply", "--whitespace=nowarn", str(patch)],
+                       cwd=work, check=True)
     return work / "rtl" / "picorv32.v"
 
 
