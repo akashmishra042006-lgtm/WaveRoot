@@ -48,6 +48,9 @@ trace. v1 was not generated, run or graded.
 
 These are all development data now, including the new schedules.
 
+The prototype and the steps to reproduce the table are in
+[`track_b_ranking/`](track_b_ranking/README.md).
+
 ## Results
 
 Failing runs whose first suspect is the mutated line:
