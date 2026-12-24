@@ -73,9 +73,7 @@ class _Group:
 
 def _driver(g: _Group) -> tuple[str, str, str, str] | None:
     cone = g.artifacts[0].signature.normalized_cone
-    if cone is None:
-        return None
-    return (cone.rtl_file, cone.module_name, cone.signal_stem, cone.archetype.value)
+    return None if cone is None else cone.driver_key()
 
 
 def group(
@@ -118,6 +116,11 @@ def group(
         primaries.append(g)
 
     clusters = [_cluster(g) for g in primaries]
+    links = related_by_driver(clusters)  # §18.3.6: shown to users, never merged
+    clusters = [
+        FailureCluster.model_validate({**c.model_dump(), "same_register_as": links.get(c.signature.signature_id, ())})
+        for c in clusters
+    ]
     return tuple(sorted(clusters, key=lambda c: (-c.blast_radius, c.signature.signature_id)))
 
 
@@ -152,7 +155,7 @@ def related_by_driver(clusters: Sequence[FailureCluster]) -> dict[str, tuple[str
     for c in clusters:
         cone = c.signature.normalized_cone
         if cone is not None:
-            keys[c.signature.signature_id] = (cone.rtl_file, cone.module_name, cone.signal_stem, cone.archetype.value)
+            keys[c.signature.signature_id] = cone.driver_key()
     return {
         sid: tuple(sorted(other for other, k in keys.items() if k == key and other != sid))
         for sid, key in keys.items()

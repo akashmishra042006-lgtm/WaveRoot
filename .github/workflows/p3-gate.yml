@@ -1,0 +1,78 @@
+# The Phase 3 end-to-end gate (tests/test_p3_e2e.py, docs/phase3_gate.md).
+#
+# It generates the 10-seed regression suite (about 8 minutes of simulation)
+# and clusters it. The first graded run is reserved and its raw outputs are
+# committed verbatim (D2), so this gate lives in its own workflow:
+#   - ci.yml cancels an older run when a newer push arrives. A cancelled
+#     grade could leave no outputs, so this workflow's runs queue instead
+#     (cancel-in-progress: false).
+#   - The simulators job in ci.yml ignores tests/test_p3_e2e.py, so the gate
+#     runs only here.
+#   - A skip (Part 2 not on the branch) and an attempted grade are told apart.
+#     An attempted grade must leave its raw outputs, or this job fails; the
+#     outputs, the pytest log and the JUnit file are uploaded either way.
+name: Phase 3 gate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: p3-gate-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: E2E · Phase 3 gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      WAVEROOT_P3_E2E_OUT: ${{ github.workspace }}/p3-e2e/outputs
+      P3_E2E_LOG: ${{ github.workspace }}/p3-e2e/log
+    steps:
+      - uses: actions/checkout@v4
+      - name: Detect the gate test
+        id: detect
+        run: |
+          if [ -f tests/test_p3_e2e.py ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; echo "No tests/test_p3_e2e.py yet; E2E gate skipped."; fi
+      - uses: astral-sh/setup-uv@v6
+        if: steps.detect.outputs.present == 'true'
+      - name: Install simulators and FST tools
+        if: steps.detect.outputs.present == 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq verilator iverilog gtkwave
+      - name: Record tool versions
+        if: steps.detect.outputs.present == 'true'
+        run: |
+          verilator --version
+          iverilog -V 2>&1 | head -1
+      - name: Install locked dependencies
+        if: steps.detect.outputs.present == 'true'
+        run: uv sync --locked
+      - name: Phase 3 end-to-end gate
+        if: steps.detect.outputs.present == 'true'
+        run: |
+          set -o pipefail
+          mkdir -p "$P3_E2E_LOG"
+          uv run pytest tests/test_p3_e2e.py -m integration -v -rs --durations=10 \
+            --junitxml="$P3_E2E_LOG/junit.xml" 2>&1 | tee "$P3_E2E_LOG/pytest.log"
+      - name: Classify the run (skipped or attempted)
+        id: classify
+        if: always() && steps.detect.outputs.present == 'true'
+        run: uv run python .github/scripts/p3_gate_outputs.py
+      - name: Upload the gate's raw outputs and log
+        # Uploads unless the run is a known skip. If classification itself
+        # fails (no `attempted` output), the diagnostics are still kept.
+        if: always() && steps.detect.outputs.present == 'true' && steps.classify.outputs.attempted != 'false'
+        uses: actions/upload-artifact@v4
+        with:
+          name: p3-e2e-outputs
+          path: p3-e2e/
+          if-no-files-found: error
+          retention-days: 90
