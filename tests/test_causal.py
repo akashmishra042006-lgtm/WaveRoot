@@ -2611,6 +2611,55 @@ def test_a_graph_is_refused_when_a_same_named_header_now_comes_first(tmp_path: P
         check_design_graph(design, [top], **settings)  # type: ignore[arg-type]
 
 
+def _link(link: Path, target: Path) -> None:
+    try:
+        link.symlink_to(target)
+    except OSError:
+        pytest.skip("this account cannot create symlinks (Windows without developer mode)")
+
+
+def test_a_graph_is_refused_when_an_included_link_is_removed(tmp_path: Path) -> None:
+    """Dev 1's first case on #119: the link's target is recorded and still hashes
+    correctly, but the include no longer finds it."""
+    (tmp_path / "elsewhere").mkdir()
+    # The target's own include is searched for beside the target, not beside the link.
+    (tmp_path / "elsewhere" / "real.svh").write_text('`include "inner.svh"\n')
+    (tmp_path / "elsewhere" / "inner.svh").write_text("`define STEP 4'd1\n")
+    _link(tmp_path / "step.svh", tmp_path / "elsewhere" / "real.svh")
+    top = tmp_path / "top.sv"
+    top.write_text('`include "step.svh"\nmodule top(output logic [3:0] q);\n  assign q = `STEP;\nendmodule\n')
+    design = load_design_graph(dump_design_graph(build_design_graph([top], root=tmp_path, top="top")))
+    check_design_graph(design, [top], root=tmp_path, top="top")
+
+    (tmp_path / "step.svh").unlink()
+    with pytest.raises(DesignError, match="elaboration failed"):
+        build_design_graph([top], root=tmp_path, top="top")
+    with pytest.raises(DesignError, match=re.escape('"step.svh" in top.sv is no longer found')):
+        check_design_graph(design, [top], root=tmp_path, top="top")
+
+
+@pytest.mark.parametrize("quotes", ['""', "<>"])
+def test_a_graph_is_refused_when_an_absolute_include_now_links_elsewhere(tmp_path: Path, quotes: str) -> None:
+    """Dev 1's second case on #119: the old target is intact, but the link names
+    another file. slang reads an absolute ``<name>`` too."""
+    (tmp_path / "old.svh").write_text("`define STEP 4'd1\n")
+    (tmp_path / "new.svh").write_text("`define STEP 4'd1 +\n")  # invalid where it is used
+    link = tmp_path / "step.svh"
+    _link(link, tmp_path / "old.svh")
+    top = tmp_path / "top.sv"
+    top.write_text(f"`include {quotes[0]}{link.as_posix()}{quotes[1]}\n"
+                   "module top(output logic [3:0] q);\n  assign q = `STEP;\nendmodule\n")
+    design = load_design_graph(dump_design_graph(build_design_graph([top], root=tmp_path, top="top")))
+    check_design_graph(design, [top], root=tmp_path, top="top")
+
+    link.unlink()
+    _link(link, tmp_path / "new.svh")
+    with pytest.raises(DesignError, match="elaboration failed"):
+        build_design_graph([top], root=tmp_path, top="top")
+    with pytest.raises(DesignError, match="now reads new.svh, not old.svh"):
+        check_design_graph(design, [top], root=tmp_path, top="top")
+
+
 def test_a_graph_is_refused_unless_its_top_was_chosen_the_same_way(tmp_path: Path) -> None:
     """#127 / #119 (Akash): a graph built for a named top is not one built by
     auto-detection, and the reverse; only the same request elaborates the same."""

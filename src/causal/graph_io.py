@@ -262,7 +262,12 @@ def check_design_graph(
     for search in graph.include_searches:
         found = search_include(search.name, base / search.source, include_dirs)
         recorded = (base / search.resolved).resolve()
-        if found is not None and os.path.normcase(str(found)) != os.path.normcase(str(recorded)):
+        if found is None:  # its target may still exist (a removed link): a fresh build would fail
+            reasons.append(
+                f'`include "{search.name}" in {search.source} is no longer found '
+                f"(it read {search.resolved})"
+            )
+        elif os.path.normcase(str(found)) != os.path.normcase(str(recorded)):
             reasons.append(
                 f'`include "{search.name}" in {search.source} now reads {shown_path(found, base)}, '
                 f"not {search.resolved}"
