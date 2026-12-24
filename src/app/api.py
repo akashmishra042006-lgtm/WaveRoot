@@ -63,7 +63,9 @@ import json
 import logging
 import re
 import secrets
+import socket
 import threading
+import time
 import uuid
 from urllib.parse import parse_qs
 from collections.abc import Callable
@@ -88,6 +90,10 @@ from src.app.runner import Limits, PathEscapeError, Runner, resolve_inside
 from src.app.service import AnalysisOutcome, AnalysisService, ManifestError, load_manifest
 
 MAX_BODY_BYTES: Final = 4096
+#: A response sent without reading the request body is followed by a lingering
+#: close (#129) that reads at most this much, for at most this long.
+LINGER_BYTES: Final = 1024 * 1024
+LINGER_S: Final = 2.0
 MAX_SOURCE_BYTES: Final = 2_000_000
 MAX_REPRESENTATIVE_BYTES: Final = 16 * 1024 * 1024
 MIN_TOKEN_CHARS: Final = 32
@@ -544,6 +550,7 @@ class _Handler(BaseHTTPRequestHandler):
         media = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
         if media != "application/json":
             raise _Refusal(415, "UNSUPPORTED_MEDIA_TYPE", "send application/json")
+        self._body_consumed = True
         try:
             return json.loads(self.rfile.read(length))
         except (ValueError, UnicodeDecodeError):
@@ -571,6 +578,7 @@ class _Handler(BaseHTTPRequestHandler):
     def _handle(self, method: str) -> None:
         origin: str | None = None
         path = self.path.split("?", 1)[0]
+        self._body_consumed = False
         try:
             origin = self._guard(method, path)
             if method == "OPTIONS":
@@ -587,6 +595,33 @@ class _Handler(BaseHTTPRequestHandler):
                        {"WWW-Authenticate": "Bearer"} if refusal.status == 401 else None)
         except Exception:  # noqa: BLE001 - never leak internals
             self._json(500, {"error": {"code": "INTERNAL", "message": "internal error"}}, origin)
+        finally:
+            if not self._body_consumed and self.headers.get("Content-Length", "0").strip() != "0":
+                self._lingering_close()
+
+    def _lingering_close(self) -> None:
+        """Close after a response that did not read the request body (#129).
+
+        Closing a socket with unread input makes Windows send a reset, which
+        can destroy the response before the client reads it. So send the
+        response's FIN first, then read and drop input until the client
+        closes. The response never waits for the body, and ``LINGER_BYTES``
+        and ``LINGER_S`` bound what an unauthenticated client can cost.
+        """
+        self.close_connection = True
+        try:
+            self.wfile.flush()
+            self.connection.shutdown(socket.SHUT_WR)
+            deadline = time.monotonic() + LINGER_S
+            received = 0
+            while received < LINGER_BYTES and (left := deadline - time.monotonic()) > 0:
+                self.connection.settimeout(left)
+                chunk = self.connection.recv(65536)
+                if not chunk:
+                    break
+                received += len(chunk)
+        except OSError:
+            pass  # the client is gone; there is nothing left to protect
 
     def _preflight(self, origin: str | None) -> None:
         self.send_response(HTTPStatus.NO_CONTENT)

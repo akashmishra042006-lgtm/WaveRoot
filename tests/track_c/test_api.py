@@ -11,6 +11,7 @@ import hashlib
 import http.client
 import json
 import shutil
+import socket
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -244,7 +245,8 @@ def test_token_file_is_private_and_replaces_a_loose_file(tmp_path: Path) -> None
     path.chmod(0o644)
     write_private(path, "secret\n")
     assert path.read_text() == "secret\n"
-    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    if os.name == "posix":  # Windows has no mode bits; the user profile's ACL applies there
+        assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
 
 
 def test_default_service_bounds_the_causal_step(root: Path, tmp_path: Path) -> None:
@@ -341,6 +343,45 @@ def test_job_body_must_be_json_of_the_right_shape(server: ApiServer, fake: FakeS
     assert call(server, "POST", "/api/jobs", b"[]")[0] == 400
     assert call(server, "POST", "/api/jobs", b"x" * 5000)[0] == 413
     assert fake.calls == []
+
+
+def _raw(srv: ApiServer, method: str, path: str, token: str, length: int, body: bytes, pause: float) -> bytes:
+    """Send a request over a plain socket and return everything the server sent.
+
+    The headers go first and the body after ``pause``, as ``http.client`` sends
+    them. By then the server has answered; if it has also closed, the late body
+    makes Windows abort the connection and the response is lost (#129)."""
+    head = (
+        f"{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{srv.port}\r\nOrigin: {ALLOWED}\r\n"
+        f"Authorization: Bearer {token}\r\nContent-Type: application/json\r\n"
+        f"Content-Length: {length}\r\n\r\n"
+    ).encode()
+    with socket.create_connection(("127.0.0.1", srv.port), timeout=5) as sock:
+        sock.sendall(head)
+        time.sleep(pause)
+        if body:
+            sock.sendall(body)
+            time.sleep(pause)
+        data = b""
+        while chunk := sock.recv(65536):
+            data += chunk
+        return data
+
+
+@pytest.mark.parametrize("size", [100, 200_000])
+def test_a_response_survives_a_body_the_server_did_not_read(server: ApiServer, size: int) -> None:
+    refused = _raw(server, "POST", "/api/jobs", "wrong", size, b"x" * size, 0.3)
+    assert refused.startswith(b"HTTP/1.0 401 ") and b"UNAUTHORIZED" in refused
+    # Not only refusals: a GET answers without looking for a body.
+    unread = _raw(server, "GET", "/api/cases", server.token, size, b"x" * size, 0.3)
+    assert unread.startswith(b"HTTP/1.0 200 ") and b"case_01_fifo_wrap" in unread
+
+
+def test_a_refusal_does_not_wait_for_a_body_that_never_comes(server: ApiServer) -> None:
+    start = time.monotonic()
+    data = _raw(server, "POST", "/api/jobs", "wrong", 1000, b"", 0)
+    assert data.startswith(b"HTTP/1.0 401 ")
+    assert time.monotonic() - start < 2
 
 
 @pytest.mark.parametrize("bad", [
