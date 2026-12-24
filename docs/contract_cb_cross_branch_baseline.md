@@ -7,7 +7,10 @@ Requires all three tracks' agreement under spec §2, coordinated with C-A
 Review state: Dev 2 reviewed `9c1a1a8`, agreed with the selection rules, and
 confirmed the resolution table matches the store's `_clears`. His six
 store-side points are folded in below, marked *(agreed with Dev 2, pending
-Dev 3)*. Dev 3 has not reviewed yet.
+Dev 3)*. The [December 24 follow-up](https://github.com/akashmishra042006-lgtm/WaveRoot/pull/122#issuecomment-8021770236)
+records Track C feedback through Neil's account. Direct confirmation from
+Akash is pending. Freeze `history_context` and `baseline.status` together
+in one spec §2 change after all three tracks agree.
 
 ## Problem and recommendation
 
@@ -175,7 +178,9 @@ Unknown comparison context does not change artifact-based CLI exit codes.
 Invalid baseline evidence must be visible in the report and summary; do not
 silently present it as a successful comparison. A failure preventing the batch
 or report from being produced remains exit 2. No source snippets are added to
-baseline metadata; preserve `--history-without-source` and reject mixed modes.
+baseline metadata. Reject mixed source modes. Track C still needs to expose
+the store's `history_without_source` option as `--history-without-source`
+in the CLI alongside C-A.
 
 ## Acceptance checks and ownership
 

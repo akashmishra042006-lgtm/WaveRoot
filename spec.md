@@ -21,7 +21,8 @@ SystemVerilog source. A suspect is evidence for investigation, not proof.
 - One explicitly named reset with configured polarity, sampled synchronously.
 - Synthesizable synchronous RTL: `assign`, `always_comb`, `always_ff`, `if`,
   `case`/`casez`/`casex`, `?:`, packed vectors, part-selects, module instances.
-- Digital four-state signals. VCD input. Output transactions are in order.
+- Digital four-state signals. VCD input, or FST converted through the Track A
+  adapter (§1.3). Output transactions are in order.
 - Input changes and reset changes never coincide with a sampling clock edge.
 - Explicit hierarchical signal paths; nothing is discovered by name guessing.
 
@@ -31,17 +32,50 @@ Multiple clock domains, clock or reset autodetection, asynchronous reset
 analysis, latches, real-valued signals, gate-level or delayed timing,
 sub-picosecond precision, out-of-order protocols, protocol-violation checks,
 don't-care masks in expected values, sample offsets from the clock edge,
-escaped identifiers in signal paths, FST input (a later Track A adapter),
-automatic RTL patches, and calibrated confidence scores. Assertion synthesis is
-optional and never gates a diagnosis.
+escaped identifiers in signal paths, automatic RTL patches, and calibrated
+confidence scores. Assertion synthesis is optional and never gates a diagnosis.
 
 Unsupported input is reported as `unsupported` or `invalid_input`. It is never
 approximated silently.
+
+### 1.3 FST input adapter
+
+Track A accepts `.vcd` and `.fst` paths (case-insensitive suffixes). FST input
+uses GTKWave's local `fst2vcd` executable, available on `PATH`; WaveRoot does
+not decode FST natively. `src/waveform/fst.py` converts to VCD text in memory
+and passes it through the same parser and provider as VCD input, without
+writing a converted file beside the input.
+
+The opt-in `analyze --cache-dir` parse cache is separate: it stores parsed
+signal declarations and values as JSON in the selected directory. Its FST
+identity includes the converter executable's SHA-256 and `--version` output.
+These files contain design-bearing trace data; the selected cache directory
+may be outside `.waveroot/`.
+
+The converted trace is subject to the same signal-path, four-state value,
+exact-picosecond time, sampling-phase, and coverage rules as VCD (§§3–6, §9).
+Conversion does not reconstruct simulator scheduling phases or relax any
+other scope exclusion. The converter has a positive, finite timeout (120 s
+by default); Track A's comparison options expose it as `--fst-timeout`.
+
+For file comparison, a missing or unstartable converter produces `error`
+with `CONVERTER_UNAVAILABLE`; a nonzero exit, timeout, empty output, or
+non-UTF-8 output produces `error` with `CONVERSION_FAILED`. Converted text
+still undergoes the normal VCD validation: malformed VCD produces
+`invalid_input` with `TRACE_INVALID`, and unsupported trace features remain
+unsupported. An unreadable input produces `error` with `FILE_UNREADABLE`.
+These are failures to obtain usable evidence, never passing comparisons.
+
+`explain --anchor` and `explain --log --wave` also accept FST through
+`load_trace`. They use its default 120 s conversion timeout and expose no
+`--fst-timeout` option. Conversion failures on these paths are reported as
+anchor input errors, not as the file-comparison diagnostic codes above.
 
 ## 2. Data flow and ownership
 
 ```
 benchmark + golden model (C) ──▶ simulator run (C) ──▶ VCD + golden JSONL
+FST ──▶ local fst2vcd adapter (A) ──▶ VCD
 VCD ──▶ WaveformProvider (A)
 golden JSONL + WaveformProvider ──▶ comparison (A) ──▶ ComparisonResult
 FailureAnchor + WaveformProvider + SystemVerilog source ──▶ slicing (B) ──▶ CausalReport
@@ -50,7 +84,7 @@ ComparisonResult + CausalReport ──▶ CLI, service, UI (C)
 
 | Owner | Paths | Produces | Consumes |
 | --- | --- | --- | --- |
-| Track A | `src/waveform/` | A `WaveformProvider` implementation; `ComparisonResult` | VCD, `GoldenTrace` |
+| Track A | `src/waveform/` | A `WaveformProvider` implementation; `ComparisonResult` | VCD or FST (§1.3), `GoldenTrace` |
 | Track B | `src/causal/` | `CausalReport` | `FailureAnchor`, `WaveformProvider`, RTL source |
 | Track C | `src/app/`, `benchmarks/`, `ui/` | VCD, golden JSONL, CLI/service/UI | `ComparisonResult`, `CausalReport` |
 | Dev 1 | `spec.md`, `src/contracts.py`, `tests/test_contracts.py`, `tests/fixtures/mock_fifo_*` | Shared contracts | All three briefs |
@@ -476,6 +510,10 @@ literal X propagation.
 
 - The real provider passes the same query, phase, interval, and error behavior
   the mock provider demonstrates, on real VCD input.
+- FST adapter verification includes a real `vcd2fst`/`fst2vcd` round trip:
+  declarations, coverage, window values, and comparison results match the
+  original VCD (`tests/test_waveform_fst.py`). Tests with stand-in converters
+  cover process and error handling, not real FST decoding.
 - Equivalent 1 ns and 1 ps traces give identical results; fractional
   picoseconds are rejected; large timestamps stay exact.
 - Aliases, both range directions, shortened vectors, and mixed-case `x`/`z`
@@ -1005,6 +1043,27 @@ signature); it is not analysis output.
    the artifacts root).
 5. `suggested_sva` reuses schema-1 `CandidateAssertion`, so an unvalidated
    assertion is never shown as validated.
+6. **Same register.** `same_register_as` lists, sorted, the other clusters in
+   the report whose cone drives the same register: equal `rtl_file`,
+   `module_name`, `signal_stem` and `archetype`
+   (`NormalizedCone.driver_key()`). Validation recomputes it from the cones, so
+   it can't be missing or stale. Fallback buckets list none.
+   - It is a display link, never a merge. The clusters may be one bug that
+     Track B ranked differently by seed (the FIFO bug splits between lines 38
+     and 40 of `wptr`), or two bugs in one register.
+   - The link applies only within this `ClusterReport`. It does not link to
+     earlier runs or change drift classification. A signature that appears
+     only in history is not included; cross-run same-register context is
+     separate history-store work (P2-T10).
+   - Compatibility: the field defaults to an empty tuple in cluster schema 1,
+     but report validation still requires every same-register link. A saved
+     report written before this field was introduced may fail validation if
+     it contains a same-register split and omits those links. Reports with
+     no such split can still omit the field, subject to the other validation
+     rules; no schema-version bump is implied by this clarification.
+   - Displays show it ("same register as …"). That is what makes a
+     same-register split visible to users, which the Phase 3 gate relies on
+     (`docs/phase3_gate.md`, D1 and G6).
 
 ### 18.4 Drift
 

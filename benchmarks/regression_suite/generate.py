@@ -4,7 +4,7 @@ Writes a directory that looks like a nightly regression of the four Phase 1
 benchmark cases, for ``waveroot cluster`` (spec §18) to collapse into root
 causes, and a ground-truth manifest to grade the clusters against.
 
-    uv run python -m benchmarks.regression_suite.generate --out DIR [--seeds 6] [--cases case_01_fifo_wrap ...]
+    uv run python -m benchmarks.regression_suite.generate --out DIR [--seeds 10] [--cases case_01_fifo_wrap ...]
 
 For each case and seed it writes one fresh stimulus schedule, then runs both
 the mutant and the correct variant through the real analysis path (Track A's
@@ -55,7 +55,13 @@ from benchmarks.held_out.generate import DRAIN, LENGTH, MAX_ATTEMPTS, Profile, _
 
 SUITE_VERSION = 1
 NAMESPACE = f"regression_suite/v{SUITE_VERSION}"
-DEFAULT_SEEDS = 6
+DEFAULT_SEEDS = 10
+# Failure target (#96 decision 1): at least this many failing runs over the full
+# suite and at least this many failing mutant runs per bug, so a split bug is
+# visible. If a run misses it, raise --seeds; never hand-pick seeds. Schedule n
+# depends only on (case, n), so raising the count keeps rs_01.. unchanged.
+TARGET_MIN_FAILING = 24
+TARGET_MIN_PER_BUG = 5
 TOOLS = {"verilator": ["verilator", "--version"], "icarus": ["iverilog", "-V"]}
 
 DATA_STYLES = {
@@ -238,6 +244,27 @@ def summarize(artifacts: Sequence[dict[str, object]]) -> dict[str, object]:
     }
 
 
+def target_status(counts: dict[str, object], full_suite: bool) -> dict[str, object]:
+    """Whether a run meets the failure target, measured, never enforced.
+
+    The total applies only to a run of all four cases; the per-bug floor applies
+    to every case run. A miss means "raise --seeds", not "pick other seeds".
+    """
+    by_case = counts["by_case"]
+    assert isinstance(by_case, dict)
+    short = sorted(case for case, row in by_case.items() if row["mutant_failing"] < TARGET_MIN_PER_BUG)
+    failing = counts["failing_with_bug"]
+    assert isinstance(failing, int)
+    total_short = full_suite and failing < TARGET_MIN_FAILING
+    return {
+        "min_failing": TARGET_MIN_FAILING if full_suite else None,
+        "min_per_bug": TARGET_MIN_PER_BUG,
+        "failing_with_bug": failing,
+        "bugs_below_floor": short,
+        "met": not short and not total_short,
+    }
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--out", type=Path, required=True, help="directory to write the regression into")
@@ -260,6 +287,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     result = run_suite(out, work, cases, args.seeds, args.causal_timeout)
     artifacts = result["artifacts"]
     assert isinstance(artifacts, list)
+    counts = summarize(artifacts)
+    target = target_status(counts, full_suite=len(cases) == len(CASES))
     manifest = {
         "suite": "waveroot-regression-suite",
         "suite_version": SUITE_VERSION,
@@ -273,12 +302,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         "tools": {sim: _tool_version(sim) for sim in sorted({c.simulator for c in cases})},
         "platform": platform.platform(),
         "python": sys.version.split()[0],
-        "counts": summarize(artifacts),
+        "counts": counts,
+        "target": target,
         "schedules": result["schedules"],
         "artifacts": artifacts,
     }
     (out / "expected_clusters.json").write_text(json.dumps(manifest, indent=2) + "\n")
     print(json.dumps(manifest["counts"], indent=2))
+    if not target["met"]:
+        print(f"failure target missed ({target}): rerun with a higher --seeds; do not hand-pick seeds",
+              file=sys.stderr)
     return 0
 
 

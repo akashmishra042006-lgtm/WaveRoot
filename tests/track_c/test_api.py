@@ -237,12 +237,12 @@ def test_token_file_is_private_and_replaces_a_loose_file(tmp_path: Path) -> None
     import os
     import stat
 
-    from src.app.cli import _write_private
+    from src.private_output import write_private
 
     path = tmp_path / "token"
     path.write_text("old")
     path.chmod(0o644)
-    _write_private(path, "secret\n")
+    write_private(path, "secret\n")
     assert path.read_text() == "secret\n"
     assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
 

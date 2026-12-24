@@ -22,7 +22,6 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-import os
 import signal
 import sys
 import threading
@@ -49,6 +48,7 @@ from src.app.explain import run as run_explain
 from src.app.runner import Limits, Runner
 from src.app.service import EXIT_CODES, AnalysisOutcome, AnalysisService, load_report
 from src.contracts import AnalysisStatus, SamplingPhase
+from src.private_output import write_private
 from src.waveform.cache import DEFAULT_CACHE_DIR
 from src.waveform.options import (
     DEFAULT_FST_TIMEOUT_S,
@@ -203,18 +203,6 @@ def _parser() -> argparse.ArgumentParser:
 EXPLAIN_CAUSAL_TIMEOUT_S = 120.0  # the same default as analyze --causal-timeout
 
 
-def _write_private(path: Path, text: str) -> None:
-    """Write ``text`` to a file only the user can read. An existing file is
-    removed first, so a looser mode or another owner is never inherited."""
-    try:
-        path.unlink()
-    except FileNotFoundError:
-        pass
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w") as handle:
-        handle.write(text)
-
-
 def _positive_int(text: str) -> int:
     try:
         value = int(text)
@@ -356,7 +344,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
         if args.token_file is not None:
             try:
-                _write_private(args.token_file, server.token + "\n")
+                write_private(args.token_file, server.token + "\n")
             except OSError as exc:
                 print(f"cannot write the token file: {exc}", file=sys.stderr)
                 return 2

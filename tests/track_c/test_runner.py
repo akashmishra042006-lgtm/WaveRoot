@@ -180,6 +180,44 @@ class TestMissingTool:
         assert "iverilog" in record.message and "vvp" in record.message
 
 
+@pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
+@pytest.mark.parametrize("existing_root", [False, True])
+def test_run_outputs_are_private_and_ignored_before_tools_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, existing_root: bool,
+) -> None:
+    """Exercise run setup without a simulator, including a custom existing root."""
+    req = make_case(tmp_path / "case", NO_TRACE_TB)
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    artifacts = tmp_path / "artifacts" / "runs"
+    if existing_root:
+        artifacts.mkdir(parents=True)
+        (artifacts / ".gitignore").write_text("user-rule\n")
+    monkeypatch.setattr(runner_module.shutil, "which", lambda *args, **kwargs: sys.executable)
+    monkeypatch.setattr(Runner, "_tool_version", lambda *args: "test")
+
+    def inspect_before_commands(*args: object) -> None:
+        runs = [p for p in artifacts.iterdir() if p.is_dir()]
+        assert len(runs) == 1
+        run = runs[0]
+        if os.name == "posix":
+            assert run.stat().st_mode & 0o777 == 0o700
+        for name in ("trace.vcd", "observed.jsonl", "build.log", "run.log"):
+            output = run / name
+            output.write_text("design information")
+            result = subprocess.run(
+                ["git", "-C", str(tmp_path), "check-ignore", str(output)],
+                capture_output=True,
+            )
+            assert result.returncode == 0, name
+        if existing_root:
+            assert (artifacts / ".gitignore").read_text() == "user-rule\n"
+        raise RuntimeError("run protection checked before commands")
+
+    monkeypatch.setattr(Runner, "_commands", inspect_before_commands)
+    with pytest.raises(RuntimeError, match="run protection checked before commands"):
+        Runner(artifacts).run(req)
+
+
 # ----------------------------------------------------------------------
 # Real process behavior (Icarus)
 # ----------------------------------------------------------------------

@@ -34,6 +34,7 @@ from src.app.runner import (
 )
 from src.app.selfcheck import ObservedFormatError
 from src.app.tracepaths import rebase_golden
+from src.private_output import write_private
 from src.contracts import (
     AnalysisStatus,
     CausalReport,
@@ -483,7 +484,7 @@ class AnalysisService:
     def _finish(outcome: AnalysisOutcome) -> AnalysisOutcome:
         if outcome.run is not None and outcome.run.run_dir is not None:
             path = outcome.run.run_dir / "report.json"
-            path.write_text(json.dumps(outcome.to_json(), indent=2) + "\n")
+            write_private(path, json.dumps(outcome.to_json(), indent=2) + "\n")
             outcome.report_path = path
         return outcome
 
