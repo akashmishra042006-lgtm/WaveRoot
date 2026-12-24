@@ -7,7 +7,10 @@ signature rules, or reserved first grade.
 
 Review state: Dev 2 reviewed `663a793` and agreed with the direction; his four
 points and two suggestions are folded in below, marked *(agreed with Dev 2,
-pending Dev 3)*. Dev 3 has not reviewed yet.
+pending Dev 3)*. The [December 24 follow-up](https://github.com/akashmishra042006-lgtm/WaveRoot/pull/121#issuecomment-8021754006)
+records Track C feedback through Neil's account. Direct confirmation from
+Akash is pending. Freeze `history_context` and `baseline.status` together
+in one spec §2 change after all three tracks agree.
 
 ## Problem and recommendation
 
@@ -205,8 +208,10 @@ frozen per-run metadata, in one store-v2 migration. Dev 2 confirmed that a
 version-1 database opened by a version-2 writer is already refused untouched
 by the store's version check, pinned by #108's byte/journal test.
 
-The identity and manifest metadata contain no RTL excerpts. The existing
-`--history-without-source` guarantee and source-mode refusal remain intact.
+The identity and manifest metadata contain no RTL excerpts. Preserve
+the store's `history_without_source` mode and refusal to mix modes. As of
+`090bcfe`, the option exists in `src/cluster/options.py`. Track C still needs
+to expose `--history-without-source` in `src/app/cluster_cli.py`.
 
 For the first implementation, recommend a fresh version-2 database and explicit
 refusal of version-1 databases before writes or journal changes. Keep the old

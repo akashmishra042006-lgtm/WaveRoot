@@ -36,6 +36,7 @@ from typing import Final
 from pydantic import ValidationError
 
 from src.cluster.contracts import ClusterReport
+from src.private_output import protect_state_dir
 
 DEFAULT_STATE_DIR: Final = Path(".waveroot")
 STORE_VERSION: Final = 1
@@ -125,6 +126,7 @@ def _branch_of(name: str) -> str | None:
 
 
 def _write_atomic(path: Path, data: bytes) -> None:
+    protect_state_dir(path.parent)  # a .waveroot/ gets mode 0700 and a `*` .gitignore
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     try:

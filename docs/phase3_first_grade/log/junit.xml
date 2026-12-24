@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="3" time="358.091" timestamp="2026-12-11T00:58:31.267390+00:00" hostname="ip-10-0-142-133"><testcase classname="tests.test_p3_e2e" name="test_every_failing_run_is_clustered_and_no_bugs_are_merged" time="357.472"><failure message="AssertionError: C4 case_01_fifo_wrap: localized runs in 3 root_cause clusters (1-2 allowed)&#10;assert ['C4 case_01_...1-2 allowed)'] == []&#10;  &#10;  Left contains one more item: 'C4 case_01_fifo_wrap: localized runs in 3 root_cause clusters (1-2 allowed)'&#10;  &#10;  Full diff: (-: missing in left side, +: extra in left side)&#10;  - []&#10;  + [&#10;  +     'C4 case_01_fifo_wrap: localized runs in 3 root_cause clusters (1-2 '&#10;  +     'allowed)',&#10;  + ]">suite = PosixPath('/tmp/pytest-of-runner/pytest-0/p3_e2e0/suite')
+clustered = (1, ClusterReport(schema_version=1, provenance=Provenance(kind=&lt;ProvenanceKind.ANALYSIS: 'analysis'&gt;, case_id=None, no....CANDIDATE: 'candidate'&gt;, tool=None))), resolved=()), PosixPath('/tmp/pytest-of-runner/pytest-0/p3_state0/comment.md'))
+
+    def test_every_failing_run_is_clustered_and_no_bugs_are_merged(
+        suite: Path, clustered: tuple[int, ClusterReport, Path]
+    ) -&gt; None:
+        _, report, _ = clustered
+        result = grade(placements(report), truth_labels(truth(suite)))
+        rules = check(report, truth(suite))
+        out = os.environ.get("WAVEROOT_P3_E2E_OUT")
+        if out:  # raw outputs, committed verbatim before any commentary (D2)
+            Path(out).mkdir(parents=True, exist_ok=True)
+            (Path(out) / "cluster_report.json").write_text(report.model_dump_json(indent=2) + "\n")
+            (Path(out) / "grade.json").write_text(json.dumps(result.to_json(), indent=2) + "\n")
+            (Path(out) / "gate_rules.json").write_text(json.dumps(
+                {"violations": rules.violations, "track_b_findings": rules.track_b_findings}, indent=2) + "\n")
+        print(json.dumps(result.to_json(), indent=2))  # the measured outcome, as found
+        print("Track B findings (G7, recorded, not failing):", rules.track_b_findings or "none")
+        assert result.missing == [], "failing runs missing from the report"
+        assert result.unexpected == [], "members the suite did not record as failing"
+        assert result.false_merges == [], "a root-cause cluster holds two bugs"
+        assert result.false_positives_in_bug_clusters == [], "a false positive joined a bug's cluster"
+&gt;       assert rules.violations == [], "\n".join(rules.violations)
+E       AssertionError: C4 case_01_fifo_wrap: localized runs in 3 root_cause clusters (1-2 allowed)
+E       assert ['C4 case_01_...1-2 allowed)'] == []
+E         
+E         Left contains one more item: 'C4 case_01_fifo_wrap: localized runs in 3 root_cause clusters (1-2 allowed)'
+E         
+E         Full diff: (-: missing in left side, +: extra in left side)
+E         - []
+E         + [
+E         +     'C4 case_01_fifo_wrap: localized runs in 3 root_cause clusters (1-2 '
+E         +     'allowed)',
+E         + ]
+
+tests/test_p3_e2e.py:126: AssertionError</failure></testcase><testcase classname="tests.test_p3_e2e" name="test_counts_and_exit_code_match_the_suite" time="0.001" /><testcase classname="tests.test_p3_e2e" name="test_markdown_comment_fits_and_links_nothing_external" time="0.000" /></testsuite></testsuites>

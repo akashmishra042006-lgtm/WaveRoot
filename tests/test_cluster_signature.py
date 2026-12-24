@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from src.cluster.canonicalize import (
     DEFAULT_TESTBENCH_ROOTS,
@@ -114,7 +115,7 @@ def test_stem_is_relative_to_the_declared_trace_scope() -> None:
     instance named ``tb`` keeps its level; a testbench top named ``top`` loses it."""
     assert relative_to_scope("top.u_core.tb.q", "top.u_core") == "tb.q"
     assert relative_to_scope("TOP.tb.dut.full", "TOP.tb.dut") == "full"
-    for outside in ("tb.other.q", "tb.dutx.q", "tb.dut"):
+    for outside in ("tb.other.q", "tb.dutx.q", "tb.dut", "tb.dut."):
         with pytest.raises(CanonicalizationError) as err:
             relative_to_scope(outside, "tb.dut")
         assert err.value.code == "SIGNAL_OUTSIDE_SCOPE"
@@ -614,6 +615,7 @@ def test_a_warm_source_index_pickles_for_worker_processes() -> None:
     b = sign_report(report, test_name="t", artifact_path="a", anchor_source=None, report_path="a/r.json",
                     sources=clone, trace_scope=V1_SCOPE)
     assert b == a
+    assert clone._parsed  # the clone arrives warm: nothing is reparsed in the worker
     assert pickle.loads(pickle.dumps(a)) == a
 
 
@@ -648,6 +650,24 @@ def test_end_else_if_lines_are_conditions(tmp_path: Path) -> None:
     sha = hashlib.sha256(src).hexdigest()
     assert index.facts("m.sv", sha, 5, 5).is_condition
     assert not index.facts("m.sv", sha, 6, 6).is_condition
+    assert index.facts("m.sv", sha, 7, 7).is_condition  # `end : blk else if`
+
+
+def test_identical_statements_get_their_occurrence_index(tmp_path: Path) -> None:
+    """Two identical statements in one module are told apart by occurrence,
+    end to end through SourceIndex (not only the contract helper)."""
+    src = (
+        "module m(input clk, output reg q, output reg r);\n"
+        "always @(posedge clk) q <= 0;\n"
+        "always @(posedge clk) q <= 0;\n"
+        "endmodule\n"
+    ).encode()
+    (tmp_path / "m.sv").write_bytes(src)
+    index = SourceIndex(tmp_path)
+    sha = hashlib.sha256(src).hexdigest()
+    facts_by_line = [index.facts("m.sv", sha, line, line) for line in (2, 3)]
+    assert [f.statement_text for f in facts_by_line] == ["always @(posedge clk) q <= 0;"] * 2
+    assert [f.statement_occurrence for f in facts_by_line] == [0, 1]
 
 
 def test_non_utf8_bytes_do_not_shift_predicates(tmp_path: Path) -> None:
@@ -678,6 +698,11 @@ def test_non_utf8_bytes_do_not_shift_predicates(tmp_path: Path) -> None:
         ("rd_cnt_q", "rd_cnt_q <= 0;", FailureArchetype.COUNTER_OR_PTR_WRAP),
         ("s_ready", "s_ready <= 0;", FailureArchetype.HANDSHAKE_DROP),
         ("full_q", "full_q <= 1'b0;", FailureArchetype.HANDSHAKE_DROP),
+        ("request_q", "request_q <= 0;", FailureArchetype.UNKNOWN),  # trailing boundary
+        ("headroom", "headroom <= 0;", FailureArchetype.UNKNOWN),
+        ("wptr0", "wptr0 <= 0;", FailureArchetype.COUNTER_OR_PTR_WRAP),  # digit suffix
+        ("WPTR", "WPTR <= 0;", FailureArchetype.COUNTER_OR_PTR_WRAP),  # case-insensitive
+        ("S_READY", "S_READY <= 0;", FailureArchetype.HANDSHAKE_DROP),
     ],
 )
 def test_archetype_names_match_whole_segments(leaf: str, text: str, expected: FailureArchetype) -> None:
@@ -695,3 +720,86 @@ def test_truncated_reports_share_one_bucket_with_or_without_suspects() -> None:
                                   sources=SourceIndex(root), trace_scope=V1_SCOPE)
     keys = {sign_report(r, **common).signature.fallback_key for r in (with_suspects, without)}
     assert keys == {"fail:truncated"}
+
+
+# --------------------------------------------------------------------------
+# Phase 3 gate evidence (docs/phase3_gate.md)
+# --------------------------------------------------------------------------
+
+
+def test_each_unique_source_is_parsed_once_per_batch(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Gate "single elaboration": Part 1 never elaborates. It does one
+    syntax-only parse per unique (path, SHA-256), however many reports name it.
+    41 real reports name 4 files."""
+    from src.cluster import canonicalize as canon
+
+    parses: list[str] = []
+    original = canon._ParsedSource.__init__
+
+    def counting(self: Any, data: bytes, name: str) -> None:
+        parses.append(name)
+        original(self, data, name)
+
+    monkeypatch.setattr(canon._ParsedSource, "__init__", counting)
+    names = all_real()
+    sources: dict[Path, SourceIndex] = {}
+    for name in names:
+        report, root = real(name)
+        sign(name, sources=sources.setdefault(root, SourceIndex(root)))
+    assert len(names) == 41
+    assert len(parses) == 4 and len(set(parses)) == 4
+
+
+def _sign_in_worker(job: tuple[str, CausalReport, SourceIndex]) -> SignedArtifact:
+    name, report, index = job
+    return sign_report(report, test_name=name, artifact_path=name, anchor_source=None,
+                       report_path=f"{name}/r.json", sources=index, trace_scope=V1_SCOPE)
+
+
+@pytest.mark.parametrize("method", ["spawn", "fork"])
+def test_warm_indexes_sign_identically_in_worker_processes(method: str) -> None:
+    """Gate "ProcessPoolExecutor pickling": warm SourceIndexes and reports go to
+    real worker processes (spawn, as on Windows and macOS; fork, as on Linux)
+    and the signed results equal the serial ones."""
+    import multiprocessing as mp
+    from concurrent.futures import ProcessPoolExecutor
+
+    if method not in mp.get_all_start_methods():
+        pytest.skip(f"{method} is not available on this platform")
+    jobs = []
+    serial = []
+    sources: dict[Path, SourceIndex] = {}
+    for name in all_real()[:12]:
+        report, root = real(name)
+        index = sources.setdefault(root, SourceIndex(root))
+        serial.append(_sign_in_worker((name, report, index)))  # warms the index first
+        jobs.append((name, report, index))
+    with ProcessPoolExecutor(max_workers=2, mp_context=mp.get_context(method)) as pool:
+        pooled = list(pool.map(_sign_in_worker, jobs))
+    assert pooled == serial
+
+
+def test_a_same_register_split_is_linked_both_ways_in_the_report() -> None:
+    """§18.3.6 on real data: the FIFO bug's two clusters (lines 38 and 40 of
+    `wptr`) each list the other; the other bugs list none; and a report that
+    drops the link is rejected."""
+    signed = [sign(n) for n in all_real()]
+    clusters = group(signed)
+    fifo = [c for c in clusters if c.signature.normalized_cone and c.signature.normalized_cone.signal_stem == "wptr"]
+    assert len(fifo) == 2
+    a, b = fifo
+    assert (a.same_register_as, b.same_register_as) == ((b.signature.signature_id,), (a.signature.signature_id,))
+    assert all(c.same_register_as == () for c in clusters if c not in fifo)
+    counts = {s: sum(m.status is s for c in clusters for m in c.members) for s in MemberStatus}
+    data = dict(
+        schema_version=1, provenance={"kind": "analysis", "note": "test"}, run_id="r1", commit_sha=None,
+        created_at_utc="2026-12-10T00:00:00Z", scanned_artifacts=len(signed), total_artifacts=len(signed),
+        localized_count=counts[MemberStatus.LOCALIZED], unlocalized_count=counts[MemberStatus.UNLOCALIZED],
+        compile_error_count=counts[MemberStatus.COMPILE_ERROR], timeout_count=counts[MemberStatus.TIMEOUT],
+        clusters=[c.model_dump(mode="json") for c in clusters],
+    )
+    ClusterReport.model_validate(data)
+    for cluster in data["clusters"]:  # type: ignore[union-attr]
+        cluster["same_register_as"] = []  # type: ignore[index]
+    with pytest.raises(ValidationError, match="same_register_as must list exactly"):
+        ClusterReport.model_validate(data)
