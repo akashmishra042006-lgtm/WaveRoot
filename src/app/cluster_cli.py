@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import importlib
+import math
 import traceback
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -50,6 +51,9 @@ MARKDOWN_LIMIT = 15_000  # bytes; GitHub comments allow 65,536, Phase 4's Action
 EXIT_PASS, EXIT_FAIL, EXIT_UNUSABLE = 0, 1, 2
 SHOWN_MEMBERS = 5  # per cluster in the terminal; --json has them all
 DEFAULT_HISTORY_DB = DEFAULT_STATE_DIR / "history.db"  # the playbook's name; --db overrides
+DEFAULT_TRACE_TIMEOUT_S = 300.0
+DEFAULT_LOOKBACK_RUNS = 10
+DEFAULT_FUZZY_THRESHOLD = 0.80
 
 # Part 2's seam: (artifacts_dir, options) -> ClusterReport. None until Part 2 lands.
 ReportBuilder = Callable[[Path, "BuildOptions"], ClusterReport]
@@ -77,10 +81,18 @@ class BuildOptions:
     db: Path | None = DEFAULT_HISTORY_DB
     commit_sha: str | None = None
     branch: str | None = None
+    rtl_root: Path | None = None
     # Track B's trace path of the analyzed instance and the unnamed-root mapping,
     # for artifacts that still need analysis (anchor captures, simulator logs).
     trace_scope: str | None = None
     unnamed_root: str | None = None
+    trace_timeout_s: float = DEFAULT_TRACE_TIMEOUT_S
+    case_dirs: tuple[Path, ...] = ()
+    localize_truncated: bool = False
+    fuzzy_threshold: float | None = DEFAULT_FUZZY_THRESHOLD
+    merge_same_driver: bool = False
+    history_without_source: bool = False
+    lookback_runs: int = DEFAULT_LOOKBACK_RUNS
     # A .waveroot.yml declaring log_runs (Part 2's P2-T4); never looked up implicitly.
     config: Path | None = None
 
@@ -357,15 +369,21 @@ def render_markdown(report: ClusterReport, *, limit: int = MARKDOWN_LIMIT) -> st
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("artifacts", type=Path, nargs="?", default=None,
-                        help="a regression's artifacts directory (needs Phase 3 Part 2's batch runner)")
+                        help="a regression's artifacts directory")
     parser.add_argument("--report", type=Path, default=None, metavar="REPORT_JSON",
                         help="render a saved ClusterReport instead of building one")
     parser.add_argument("--rtl", type=Path, action="append", default=[], metavar="PATH",
                         help="with ARTIFACTS: RTL file or directory (repeatable)")
+    parser.add_argument("--rtl-root", type=Path, default=None, metavar="DIR",
+                        help="with ARTIFACTS: source root that RTL paths are relative to")
     parser.add_argument("--top", default=None, metavar="MODULE", help="with ARTIFACTS: top module")
     parser.add_argument("--workers", type=int, default=1, metavar="N", help="with ARTIFACTS: parallel workers")
     parser.add_argument("--db", type=Path, default=None, metavar="PATH",
                         help=f"with ARTIFACTS: history database for drift (default {DEFAULT_HISTORY_DB})")
+    parser.add_argument("--history-without-source", action="store_true",
+                        help="with ARTIFACTS: store no statement/predicate text in the history database")
+    parser.add_argument("--lookback", type=int, default=None, metavar="N",
+                        help=f"with ARTIFACTS: prior runs consulted for drift (default {DEFAULT_LOOKBACK_RUNS})")
     parser.add_argument("--commit-sha", default=None, metavar="SHA", help="with ARTIFACTS: this run's commit")
     parser.add_argument("--branch", default=None, help="with ARTIFACTS: this run's branch")
     parser.add_argument("--trace-scope", default=None, metavar="SCOPE",
@@ -373,6 +391,18 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
                              "anchor captures and simulator logs (never guessed)")
     parser.add_argument("--unnamed-root", default=None, metavar="NAME",
                         help="with ARTIFACTS: name for the trace's unnamed root scope (e.g. TOP for older Verilator)")
+    parser.add_argument("--trace-timeout", type=float, default=None, metavar="SECONDS",
+                        help=f"with ARTIFACTS: per-trace Track B wall-clock limit (default {DEFAULT_TRACE_TIMEOUT_S:g} s)")
+    parser.add_argument("--case-dir", type=Path, action="append", default=[], metavar="DIR",
+                        help="with ARTIFACTS: extra directory holding <case_id>/manifest.json (repeatable)")
+    parser.add_argument("--localize-truncated", action="store_true",
+                        help="with ARTIFACTS: keep the rank-1 suspect of a truncated fail report instead of bucketing it unlocalized")
+    parser.add_argument("--fuzzy-threshold", type=float, default=None, metavar="RATIO",
+                        help=f"with ARTIFACTS: near-duplicate merge threshold in (0, 1] (default {DEFAULT_FUZZY_THRESHOLD:g})")
+    parser.add_argument("--no-fuzzy", action="store_true",
+                        help="with ARTIFACTS: disable near-duplicate merging")
+    parser.add_argument("--merge-same-driver", action="store_true",
+                        help="with ARTIFACTS: merge root causes driving the same register (default off)")
     parser.add_argument("--config", type=Path, default=None, metavar="WAVEROOT_YML",
                         help="with ARTIFACTS: a .waveroot.yml whose log_runs section says how to read run "
                              "directories holding a simulator log and its trace (never looked up implicitly)")
@@ -387,10 +417,15 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
 
 def run(args: argparse.Namespace, *, stdout: TextIO, stderr: TextIO) -> int:
     build_flags = [flag for flag, value in (
-        ("--rtl", args.rtl), ("--top", args.top), ("--workers", None if args.workers == 1 else args.workers),
-        ("--db", args.db), ("--commit-sha", args.commit_sha), ("--branch", args.branch),
+        ("--rtl", args.rtl), ("--rtl-root", args.rtl_root), ("--top", args.top),
+        ("--workers", None if args.workers == 1 else args.workers),
+        ("--db", args.db), ("--history-without-source", args.history_without_source or None),
+        ("--lookback", args.lookback), ("--commit-sha", args.commit_sha), ("--branch", args.branch),
         ("--state-dir", args.state_dir), ("--trace-scope", args.trace_scope),
-        ("--unnamed-root", args.unnamed_root), ("--config", args.config),
+        ("--unnamed-root", args.unnamed_root), ("--trace-timeout", args.trace_timeout),
+        ("--case-dir", args.case_dir), ("--localize-truncated", args.localize_truncated or None),
+        ("--fuzzy-threshold", args.fuzzy_threshold), ("--no-fuzzy", args.no_fuzzy or None),
+        ("--merge-same-driver", args.merge_same_driver or None), ("--config", args.config),
     ) if value not in (None, [])]
     try:
         if (args.artifacts is None) == (args.report is None):
@@ -402,9 +437,28 @@ def run(args: argparse.Namespace, *, stdout: TextIO, stderr: TextIO) -> int:
         else:
             if args.workers < 1:
                 raise ClusterInputError("--workers must be at least 1")
+            trace_timeout_s = DEFAULT_TRACE_TIMEOUT_S if args.trace_timeout is None else args.trace_timeout
+            if not math.isfinite(trace_timeout_s) or trace_timeout_s <= 0:
+                raise ClusterInputError("--trace-timeout must be a positive finite number")
+            lookback_runs = DEFAULT_LOOKBACK_RUNS if args.lookback is None else args.lookback
+            if lookback_runs < 1:
+                raise ClusterInputError("--lookback must be at least 1")
+            if args.no_fuzzy and args.fuzzy_threshold is not None:
+                raise ClusterInputError("give at most one of --fuzzy-threshold and --no-fuzzy")
+            fuzzy_threshold: float | None
+            if args.no_fuzzy:
+                fuzzy_threshold = None
+            else:
+                fuzzy_threshold = DEFAULT_FUZZY_THRESHOLD if args.fuzzy_threshold is None else args.fuzzy_threshold
+                if not math.isfinite(fuzzy_threshold) or not 0.0 < fuzzy_threshold <= 1.0:
+                    raise ClusterInputError("--fuzzy-threshold must be in (0, 1]")
             report = build_report(args.artifacts, BuildOptions(
                 tuple(args.rtl), args.top, args.workers, args.db or DEFAULT_HISTORY_DB, args.commit_sha, args.branch,
-                trace_scope=args.trace_scope, unnamed_root=args.unnamed_root, config=args.config))
+                rtl_root=args.rtl_root, trace_scope=args.trace_scope, unnamed_root=args.unnamed_root,
+                trace_timeout_s=trace_timeout_s, case_dirs=tuple(args.case_dir),
+                localize_truncated=args.localize_truncated, fuzzy_threshold=fuzzy_threshold,
+                merge_same_driver=args.merge_same_driver, history_without_source=args.history_without_source,
+                lookback_runs=lookback_runs, config=args.config))
         markdown = render_markdown(report) if args.markdown is not None else None
     except ClusterInputError as error:
         if isinstance(error, BuilderCrash):
