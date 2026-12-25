@@ -17,6 +17,19 @@ uv run python -m docs.track_b_ranking.replay /tmp/ranking
   and prints one table row per set. It takes seconds, so a new variant is
   cheap to try: add a mode to `rank()`.
 
+For the numbers in `../contract_shared_trail_writes.md`, on the same saved
+traces:
+
+```sh
+uv run python -m docs.track_b_ranking.links /tmp/ranking
+uv run pytest docs/track_b_ranking/test_shared.py
+```
+
+- `links` signs and groups the runs with the product's code and today's
+  ranking, then reports which clusters share register writes. It takes seconds.
+- `shared.py` is the proposed rule on its own. Its tests are not part of the
+  default suite.
+
 | Name in the output | Set in the note |
 | --- | --- |
 | `case_*.dev`, `case_*.new` | committed and new schedules of the four cases |
