@@ -45,7 +45,7 @@ jobs:
         run: uv run pytest -m "not integration" -q
 
   windows:
-    name: Windows · PicoRV32 patches (autocrlf)
+    name: Windows · patches + cluster hashing
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -65,6 +65,10 @@ jobs:
         run: >-
           uv run pytest -q tests/track_c/test_picorv32.py
           -k "test_vendored_core_is_the_pinned_upstream_file or test_patch_changes_exactly_the_graded_line"
+      - name: Cluster hashing tests (no simulator)
+        # Phase 4 item 3b: verify contract validation and signature_id hashing
+        # natively on Windows without simulators (-m "not integration").
+        run: uv run pytest -q -m "not integration" tests/test_cluster_contracts.py tests/test_cluster_signature.py
 
   simulators:
     name: Simulators · Verilator, Icarus, GTKWave
