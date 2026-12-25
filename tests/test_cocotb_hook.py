@@ -406,6 +406,45 @@ def test_repeated_runner_keeps_each_waveform(tmp_path, monkeypatch):
     assert (tmp_path / ".waveroot" / ".gitignore").read_text() == STATE_GITIGNORE
 
 
+def test_run_start_uses_the_filesystem_clock(tmp_path, monkeypatch):
+    # Linux may stamp a new file slightly before an earlier time.time_ns().
+    # Exaggerate that lag: a dump written during the run is still current,
+    # and one written before it is still stale.
+    monkeypatch.setattr(lifecycle, "in_simulator", lambda: False)
+    real = time.time_ns
+    monkeypatch.setattr(time, "time_ns", lambda: real() + 10**9)
+    stale = tmp_path / "stale.vcd"
+    stale.touch()
+    os.utime(stale, ns=(real() - 10**9,) * 2)
+    runs = []
+
+    class Runner:
+        build_dir = tmp_path
+        test_dir = tmp_path
+
+        def test(self, *, test_module, extra_env=None, test_args=()):
+            (tmp_path / "dump.fst").write_text("current")
+            capture.write_event(
+                RawFailureEvent(
+                    source=AnchorSource.COCOTB_HOOK,
+                    test_name="tb.fails",
+                    simulator="fake",
+                    waveform_path="",
+                    raw_message="failed",
+                ),
+                Path(extra_env["WAVEROOT_ANCHOR_DIR"]),
+            )
+
+    lifecycle.watch_runner(Runner().test, root=tmp_path / ".waveroot", runs=runs)(
+        test_module="tb"
+    )
+    event = RawFailureEvent.model_validate_json(
+        next(runs[0].anchors.glob("*.json")).read_text()
+    )
+    assert Path(event.waveform_path).is_relative_to(runs[0].anchors.parent)
+    assert Path(event.waveform_path).read_text() == "current"
+
+
 def test_runner_propagates_custom_wave_path(tmp_path, monkeypatch):
     monkeypatch.setattr(lifecycle, "in_simulator", lambda: False)
     runs = []
