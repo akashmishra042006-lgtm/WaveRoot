@@ -8,7 +8,6 @@ import logging
 import os
 import shutil
 import subprocess
-import time
 import uuid
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
@@ -156,11 +155,12 @@ def watch_runner(
             return test(*args, **kwargs)
         bound = signature.bind(*args, **kwargs)
         runner = bound.arguments.get("self", getattr(test, "__self__", None))
-        run = Run(
-            root.resolve() / "runs" / uuid.uuid4().hex / "anchors", time.time_ns()
-        )
-        protect_state_dir(run.anchors)
-        run.anchors.mkdir(parents=True)
+        anchors = root.resolve() / "runs" / uuid.uuid4().hex / "anchors"
+        protect_state_dir(anchors)
+        anchors.mkdir(parents=True)
+        # Compared with file mtimes below, so read it from the same clock. Linux
+        # may stamp a new file a few ms before an earlier time.time_ns().
+        run = Run(anchors, anchors.stat().st_mtime_ns)
         runs.append(run)
         extra = dict(bound.arguments.get("extra_env", {}))
         extra.update(
