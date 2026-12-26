@@ -113,6 +113,41 @@ def test_only_readable_cocotb_results_count(tmp_path: Path) -> None:
     ]
 
 
+def with_doctype(encoding: str, *cases: str) -> bytes:
+    """A results file whose only fault is a DOCTYPE, declared and written in ``encoding``."""
+    text = results(*cases).split("?>", 1)[1]
+    return f'<?xml version="1.0" encoding="{encoding}"?><!DOCTYPE testsuites>{text}'.encode(encoding)
+
+
+@pytest.mark.parametrize("encoding", ["UTF-8", "UTF-16"])  # UTF-16 is written with its BOM
+def test_a_doctype_is_refused_in_any_encoding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, encoding: str
+) -> None:
+    in_process(monkeypatch)
+    root = tmp_path / "artifacts"
+    captures(root, 1)  # tb.monitor_00 fails and is captured
+    source = rtl(tmp_path)
+    db = tmp_path / "history.db"
+    build_cluster_report(root, opts(source, db=db, commit_sha="a" * 7))
+
+    # The next run "passes" only in the refused file; the valid one beside it still counts.
+    shutil.rmtree(root / "anchors")
+    write(root / "doctype" / "results.xml", "").write_bytes(with_doctype(encoding, case("monitor_00")))
+    write(root / "valid" / "results.xml", results(case("other")))
+    found = discover(root)
+    assert found.ignored == ("doctype/results.xml",)
+    assert [a.test_name for a in found.passing] == ["tb.other"]
+    second = build_cluster_report(root, opts(source, db=db, commit_sha="b" * 7, run_id="run-2"))
+    assert second.scanned_artifacts == 1 and second.resolved == ()
+
+
+def test_a_utf_16_results_file_without_a_doctype_counts(tmp_path: Path) -> None:
+    """The control: it is the DOCTYPE that is refused, not the encoding."""
+    text = results(case("a")).replace("UTF-8", "UTF-16")
+    write(tmp_path / "results.xml", "").write_bytes(text.encode("utf-16"))
+    assert [a.test_name for a in discover(tmp_path).passing] == ["tb.a"]
+
+
 def test_a_test_passing_in_two_results_files_is_one_pass(tmp_path: Path) -> None:
     write(tmp_path / "run1" / "results.xml", results(case("a")))
     write(tmp_path / "run2" / "results.xml", results(case("a"), case("b")))

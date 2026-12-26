@@ -218,15 +218,21 @@ class _Case:
     message: str
 
 
+class _NoDoctype(ET.TreeBuilder):
+    """Refuses a DOCTYPE as the parser reaches it, so whatever the file's encoding
+    and before any entity it declares: a results file has no use for one."""
+
+    def doctype(self, name: str, pubid: str | None, system: str | None) -> None:
+        raise ValueError("a results file may not have a DOCTYPE")
+
+
 def _cocotb_cases(raw: bytes) -> tuple[_Case, ...] | None:
     """The test cases of a cocotb results file, skipped ones left out; ``None``
     when it is not one (not readable XML, a DOCTYPE, no test case, or any test case
     without cocotb's ``sim_time_ns``)."""
-    if b"<!DOCTYPE" in raw or b"<!ENTITY" in raw:
-        return None  # never expanded: a results file has no use for them
     try:
-        root = ET.fromstring(raw)
-    except (ET.ParseError, ValueError, LookupError):  # LookupError: an encoding Python doesn't know
+        root = ET.fromstring(raw, parser=ET.XMLParser(target=_NoDoctype()))
+    except (ET.ParseError, ValueError, LookupError):  # ValueError: a DOCTYPE; LookupError: an unknown encoding
         return None
     elements = list(root.iter("testcase"))
     if not elements or any(case.get("sim_time_ns") is None for case in elements):
