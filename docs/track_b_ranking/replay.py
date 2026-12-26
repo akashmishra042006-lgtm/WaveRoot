@@ -57,12 +57,18 @@ def explicit(a):
     return not arith(a.rhs)
 
 
-def trails(sl, anchor):
-    """(computing origins, explicit pass-throughs, arithmetic pass-throughs) as node keys."""
+def trails(sl, anchor, gaps=None):
+    """(computing origins, explicit pass-throughs, arithmetic pass-throughs) as node keys.
+
+    ``gaps``, when given, counts why the search could not follow something. It
+    never changes the result.
+    """
+    gap = collections.Counter() if gaps is None else gaps
     want = sl._failure.expected
     got = sl._sample(*anchor)
     compute, stated, passed = {}, {}, {}
     if want is None or got is None or set(want.bits + got.bits) - set("01") or want.width != got.width:
+        gap["failure_value"] += 1  # X/Z, or no expected value to flip towards
         return compute, stated, passed
     todo, seen = collections.deque([(anchor, want.bits)]), set()
     while todo and len(seen) < MAX_STEPS:
@@ -73,6 +79,8 @@ def trails(sl, anchor):
         sig, cyc, ph = key
         drivers = sl._design.drivers.get(sig, ())
         if len(drivers) != 1 or drivers[0].unsupported or drivers[0].intermediate:
+            if drivers:  # none at all is an input: a natural end
+                gap["driver"] += 1
             continue
         d = drivers[0]
         seq = d.edge_type is EdgeType.SEQUENTIAL
@@ -85,10 +93,12 @@ def trails(sl, anchor):
         oldv = sl._sample(sig, cyc, BEFORE) if seq else None
         now = sl._sample(*key)
         if now is None or (seq and oldv is None):
+            gap["unobserved"] += 1
             continue
         old = oldv.bits if seq else "x" * now.width
         base, last = run_driver(d, look, old)
         if base != now.bits:
+            gap["replay_mismatch"] += 1
             continue
         names = {sig: 1} if seq else {}
         for a in d.assigns:
@@ -97,9 +107,11 @@ def trails(sl, anchor):
                     names[r.signal] = 1
         flips = [i for i in range(now.width) if now.bits[i] != desired[i]]
         self_copy = False
+        found = False
         for n in names:
             v = sl._sample(n, cyc, at)
             if v is None or set(v.bits) - set("01") or v.width > 256:
+                gap["operand_value"] += 1
                 continue
             for i in range(v.width):
                 fv = flip(v.bits, i)
@@ -109,16 +121,21 @@ def trails(sl, anchor):
                 res, _ = run_driver(d, flipped, fv if (seq and n == sig) else old)
                 if res != desired:
                     continue
+                found = True
                 if not seq:
                     todo.append(((n, cyc, at), fv))
                 elif n == sig and flips == [i] and now.bits[i] == v.bits[i]:
                     self_copy = True
                     todo.append(((n, cyc, at), fv))
+        if not found and not seq:
+            gap["no_single_bit"] += 1
         if seq and last is not None:
             if self_copy:
                 (stated if explicit(last) else passed)[key] = 1
             else:
                 compute[key] = 1
+    if todo:
+        gap["step_limit"] += 1
     return compute, stated, passed
 
 

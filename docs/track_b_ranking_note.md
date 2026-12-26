@@ -118,3 +118,5 @@ Limits:
 
 Option 1 changes the report contract, so it needs a spec proposal first. If it
 is agreed, that proposal replaces the ranking fix PR due January 8.
+
+The draft of that proposal is [`contract_shared_trail_writes.md`](contract_shared_trail_writes.md).
