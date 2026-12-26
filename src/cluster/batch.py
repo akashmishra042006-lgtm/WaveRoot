@@ -46,10 +46,13 @@ crosses a process boundary and a stuck analysis is killed at its deadline
 rather than leaving a zombie pool worker. Signing (a syntax-only parse of each
 source file, cached per source root) is cheap and runs under a lock.
 
-Track B elaborates once per anchor capture inside its child process. Building
-the design graph once per ``(rtl_files, top)`` and handing it to every child
-needs a Track C seam in ``src/app/anchor.py``; it is ticket P2-T1 in
-``docs/plan_p3_part2.md``. Run records and saved reports need no elaboration.
+The design is elaborated once per batch (gate G2b, P2-T1): every anchor
+capture shares ``BuildOptions.rtl``/``top``, so the first capture to need it
+builds the design graph (``src/cluster/elaborate.py``, bounded by
+``trace_timeout_s``) and each capture's Track B child loads that graph through
+``AnalysisInputs.design_graph`` instead of elaborating. A failed elaboration
+is reported for every capture, as before, without being repeated. Run records
+and saved reports need no elaboration.
 """
 
 from __future__ import annotations
@@ -57,10 +60,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import tempfile
 import threading
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, fields, is_dataclass
+from dataclasses import dataclass, fields, is_dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
@@ -78,6 +82,7 @@ from src.cluster.contracts import (
     RootCauseSignature,
 )
 from src.cluster.discovery import OUTPUT_DIR, Artifact, ArtifactKind, Discovery, discover
+from src.cluster.elaborate import SharedGraph, build_shared_graph
 from src.cluster.grouper import group
 from src.cluster.options import BatchUnusableError, BuildOptions
 from src.cluster.signature import SignedArtifact, sign_report, sign_without_report
@@ -113,14 +118,40 @@ class _CaseContext:
 class _Context:
     """Shared, thread-safe state for one batch."""
 
-    def __init__(self, root: Path, options: BuildOptions, run_id: str) -> None:
+    def __init__(self, root: Path, options: BuildOptions, run_id: str, *, graphs: Path | None = None) -> None:
         self.root = root
         self.options = options
         self.run_id = run_id
+        self._graphs = graphs
+        self._graph_lock = threading.Lock()
+        self._graph: SharedGraph | None = None
         self._lock = threading.Lock()
         self._indexes: dict[Path, _LockedSourceIndex] = {}
         self._cases: dict[str, _CaseContext | None] = {}
         self.analyzed: dict[str, CausalReport] = {}  # planned report path -> report (anchors)
+
+    def shared_graph(self) -> SharedGraph | None:
+        """The anchors' design graph, elaborated once per batch on first use (gate G2b).
+
+        ``None`` (each capture elaborates, as before) when there is no
+        directory for it or the RTL arguments themselves are unusable, which
+        every capture then reports as its own input error.
+        """
+        options = self.options
+        if self._graphs is None or not options.rtl or options.trace_scope is None:
+            return None
+        with self._graph_lock:  # other workers wait for the one build
+            if self._graph is None:
+                try:
+                    files, root = rtl_sources(options.rtl)
+                except AnchorInputError:
+                    return None
+                # The same files and root analyze_resolved gives Track B.
+                source_root = options.rtl_root.resolve() if options.rtl_root else root
+                self._graph = build_shared_graph(
+                    files, source_root, options.top, self._graphs, timeout_s=options.trace_timeout_s
+                )
+            return self._graph
 
     def remember(self, report_path: str, report: CausalReport) -> None:
         with self._lock:
@@ -304,10 +335,18 @@ def _sign_anchor(artifact: Artifact, ctx: _Context) -> SignedArtifact:
         unnamed_root=options.unnamed_root,
         causal_timeout_s=options.trace_timeout_s,
     )
+    graph = ctx.shared_graph()
+    if graph is not None and graph.path is not None:
+        inputs = replace(inputs, design_graph=graph.path)
+    elif graph is not None:  # the one elaboration failed: resolve only, and report why for each capture
+        inputs = replace(inputs, rtl=(), trace_scope=None)
     try:
         outcome = ANCHOR_RESOLVER(artifact.path, inputs)
     except AnchorInputError as error:
         return _fallback(artifact, MemberStatus.UNLOCALIZED, "anchor:INVALID_INPUT", str(error), anchor_source=src)
+    if graph is not None and graph.code is not None and outcome.failure is not None and outcome.report is None:
+        # What per-capture elaboration reported for the same failure (analyze_resolved).
+        outcome = replace(outcome, diagnostics=((graph.code, graph.message or graph.code),))
     fail_time = outcome.evidence.failure_time_ps
     report = outcome.report if isinstance(outcome.report, CausalReport) else None
     if report is not None:
@@ -458,8 +497,9 @@ def build_cluster_report(artifacts_dir: Path, options: BuildOptions | object) ->
             f"no artifacts found under {artifacts_dir} (run records, causal reports or anchor captures)"
         )
     run_id = options.run_id or _default_run_id(created, options, commit_sha, found)
-    ctx = _Context(root, options, run_id)
-    signed = signed_batch(found, ctx)
+    with tempfile.TemporaryDirectory(prefix="waveroot-graph-") as graphs:  # 0700; gone with the batch
+        ctx = _Context(root, options, run_id, graphs=Path(graphs))
+        signed = signed_batch(found, ctx)
     clusters = group(signed, fuzzy_threshold=options.fuzzy_threshold, merge_same_driver=options.merge_same_driver)
 
     _write_representatives(root, clusters, ctx)
