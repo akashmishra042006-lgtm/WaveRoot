@@ -145,11 +145,33 @@ wire fields to strict schema-1 readers. Propose a `baseline` descriptor with:
   cannot show `resolved`, so an empty resolved list is not read as "nothing
   was fixed" (absent is not passed).
 
-The descriptor is absent for ordinary same-branch mode. Coordinate its status
-with C-A's `history_context`: a usable cross-branch baseline is `comparable`;
-unknown/mixed current provenance retains C-A's corresponding reason. Add an
-explicit context for unavailable/incompatible baseline evidence rather than
-reuse `first_run`. Freeze the exact enum and field names together before code.
+### December 26 proposed field names for joint sign-off
+
+Omit `baseline` in ordinary same-branch mode. For cross-branch requests use
+`baseline.repo`, `base_ref`, `base_sha`, `run_id`, `analyzer_version`,
+`signature_identity_version`, `clustering_settings`, `status`, `reason_code`
+and `message` inside the descriptor. The first three identify the requested
+target. Selection fields are null when unverified. A comparable descriptor
+has all selection fields and null diagnostics. Failure diagnostics use a
+stable code and a short explanation without source text or local paths.
+Compare the clustering fingerprint in addition to the analyzer and
+signature versions, using the same encoding as #121.
+
+| `baseline.status` | Report `history_context` | Meaning |
+| --- | --- | --- |
+| `comparable` | `comparable` | Eligible exact run with matching identities and source mode |
+| `baseline_unavailable` | `baseline_unavailable` | No eligible run for the requested target |
+| `incompatible` | `baseline_incompatible` | Verified run with a different compatibility key or source mode |
+| `invalid` | `baseline_invalid` | Damaged, inconsistent or unverifiable supplied evidence |
+
+First check the current batch. Unknown provenance takes precedence over
+mixed provenance. Either prevents comparison. Use `unknown_analyzer` or
+`mixed_analyzers` as the report context and `baseline.status=incompatible`
+with the current reason when comparison stops at this step. Do not claim
+the target was examined. Never use `first_run` for cross-branch requests.
+Only `comparable` permits resolution. An empty batch never resolves.
+The same-branch statuses and neutral-only rule are in #121. The joint §2
+change still needs all three owners' agreement.
 
 Dev 2's store needs an exact run selector and immutable per-run signature
 metadata. *(Agreed with Dev 2, pending Dev 3.)* The mechanism is C-A's
@@ -178,7 +200,7 @@ Unknown comparison context does not change artifact-based CLI exit codes.
 Invalid baseline evidence must be visible in the report and summary; do not
 silently present it as a successful comparison. A failure preventing the batch
 or report from being produced remains exit 2. No source snippets are added to
-baseline metadata. Reject mixed source modes. Track C still needs to expose
+baseline metadata. Reject mixed source modes. PR #136 proposes exposing
 the store's `history_without_source` option as `--history-without-source`
 in the CLI alongside C-A.
 
