@@ -28,3 +28,17 @@ uv run python -m docs.track_b_ranking.replay /tmp/ranking
 
 New schedules use the namespace `track_b_ranking/dev1`. `regression_suite/v1`
 is never generated or run. Everything here is development data.
+
+For [`../track_b_repair_note.md`](../track_b_repair_note.md) (Icarus only, about a
+minute on 12 cores):
+
+```sh
+uv run python -m docs.track_b_ranking.mutants /tmp/confirm1 --namespace track_b_ranking/confirm1 \
+    --per-case 60 --schedules 8 --doubles 12 --known 30
+uv run python -m docs.track_b_ranking.c4 /tmp/confirm1
+```
+
+- `mutants` applies each operator wherever it matches in the four correct
+  designs and simulates the results. `repair.py` finds the changes that explain a
+  run, and `c4` signs, groups and scores the runs with the product's code. Its
+  `every` columns are the proposed rule; `run` and `batch` are rejected variants.
