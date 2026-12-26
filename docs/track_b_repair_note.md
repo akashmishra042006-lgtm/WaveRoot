@@ -68,8 +68,7 @@ Mutants are applied mechanically to the four Phase 1 designs. PicoRV32 and
 - **Not measured on a large design.** Extra time is a median of 10 to 76 ms per
   run here, and grows with statements times cycles. It needs a budget before
   PicoRV32.
-- The replay ignores one-off edges the evaluator can't model by staying silent.
-  Passing runs of the same RTL are not used yet; they could only rule lines out.
+- Passing runs of the same RTL are not used yet; they could only rule lines out.
 
 ## The #125 fallback (C4-B), measured on the same fresh runs
 
