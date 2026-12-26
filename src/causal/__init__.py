@@ -27,6 +27,7 @@ from src.causal.backward_slicer import (
 )
 from src.causal.graph_io import (
     GraphFormatError,
+    check_design_graph,
     dump_design_graph,
     load_design_graph,
     verify_sources,
@@ -42,6 +43,7 @@ __all__ = [
     "analyze_comparison",
     "analyze_failure",
     "build_design_graph",
+    "check_design_graph",
     "dump_design_graph",
     "load_design_graph",
     "slice_failure",
