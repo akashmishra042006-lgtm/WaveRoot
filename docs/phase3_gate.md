@@ -13,7 +13,7 @@ Sources:
 - `docs/PHASE3_PLAYBOOK.md` §6 (the gate) and §5 Step 3 (the end-to-end run);
 - the gate changes agreed in the #90 and #93 reviews (spec §18).
 
-Updated December 24, 2026. Parts 1–3 are on main, including #108.
+Updated December 26, 2026. Parts 1–3 are on main, including #108.
 Dev 3 approved C1–C5 and scaled T2 at `9999bd0` before the first grade.
 
 **First grade (December 11, 2026 UTC, CI run 48686110694 on `84a7bbd`): E1
@@ -32,14 +32,14 @@ Keep v1 as recorded and v2 on hold. D2 governs any criterion change.
 | --- | --- | --- | --- |
 | G1 | Cross-OS hash determinism (restated) | partial | Part 2 discovery paths |
 | G2a | Clustering parses each source once | met | none |
-| G2b | Track B elaborates once per design in the batch | partial | #119 and #120 fixes and merge |
+| G2b | Track B elaborates once per design in the batch | partial | #119 and #120 integration |
 | G3 | Corrupted artifact isolation | partial | #120 and #130 on main |
 | G4 | Parallel workers give identical reports (restated) | met | none |
-| G5 | SQLite lock resilience | partial | #116 concurrent CLI check on main |
-| G6 | UI drill-down loop and the "same register as …" link | partial | live drill-down |
+| G5 | SQLite lock resilience | met | none |
+| G6 | UI drill-down loop and the "same register as …" link | met | none |
 | G7 | Track B localization on fresh seeds | met (first grade: 0 unlocalized) | none |
 | E1 | Clustering criterion on the regression suite | **failed (C4)** at the first grade | a team decision (D2: Dev 2 and Dev 3 approve any criterion change) |
-| E2 | `NEW` → `PERSISTENT` → `RESOLVED` drift | partial | #116 covers development fixtures only |
+| E2 | `NEW` → `PERSISTENT` → `RESOLVED` drift | partial | real development runs passed, reserved suite outstanding |
 | E3 | Markdown comment under 15 KB | met | none |
 | E4 | Exit codes and `scanned_artifacts` | met | none |
 
@@ -60,6 +60,8 @@ agree): *Windows-style input paths hash identically.*
     tested;
   - the committed real reports were made on macOS, and Linux CI groups them
     identically;
+  - Windows CI run 51736756141 (#135) passed the contract and signature
+    hashing step. That step does not exercise discovery paths.
   - Neil ran Part 1 on native Windows: every test passed except ones that
     wrote RTL in text mode (now bytes in Part 1's tests;
     `benchmarks/picorv32/run.prepare` is Track C's) and the live test, which
@@ -93,13 +95,10 @@ Clustering never elaborates.
     elaborated once per capture, with no counting test. That work is deferred
     to Neil's P2-T1. Ruling: #108 may merge without it, but G2b stays open
     and Phase 3 does not sign off until it lands.
-  - **December 24:** #119 (`5c3acca`) and #120 (`c83da6b`) have counting
-    tests for 24 captures and six logs. Both passed locally on the combined
-    stack. #119 fixes normal include shadowing (#127), but a removed or
-    retargeted symlink can still leave a stale graph accepted. On #120,
-    configuring an unused log macro can cause a capture to lose localization
-    because graph consumers receive different settings. See the Dev 1
-    reviews on both PRs. Recheck the fixes and merged code before sign-off.
+  - **December 26.** Dev 1 rechecked #119 (`4c0bd80`) and #120
+    (`9a70757`). Tests passed for lost and retargeted include symlinks,
+    configured captures and a mixed batch with one compilation. Both PRs
+    have Dev 1 approval. Verify again on main after the merges.
 
 **G3. Corrupted artifact isolation.** One 0-byte `.fst` and one compile-error
 `.log` in a 24-failure batch must not stop the other 22.
@@ -118,8 +117,9 @@ Clustering never elaborates.
   `--top tb --trace-scope tb` and `--json`. All 22 retained identical
   statuses and signature IDs. The CLI defaults leave those 22 unlocalized
   (`fail:truncated`, NO_DRIVER). This checks isolation only. Recheck on
-  main after integration. Separately, #128 needs to isolate a results
-  file with an unknown XML encoding.
+  main after integration. #128 (`025e8c2`) handles unknown
+  encodings. A UTF-16 results file with a DOCTYPE still counted as a
+  pass while the UTF-8 equivalent was ignored. See the #128 review.
 
 **G4. Parallel workers (restated on Dec 10).** The playbook names
 `ProcessPoolExecutor`. #108 uses threads that share one locked
@@ -143,14 +143,24 @@ must both succeed with WAL mode and a busy timeout. This is all Part 2's
 `store.py`. Track C's report store (`src/app/cluster_store.py`) is files with
 atomic renames. The store's process and thread concurrency tests passed.
 #116 adds two simultaneous CLI invocations against one new database and
-checks both commits, the drift outcomes and WAL mode. Verify on main.
+checks both commits, the drift outcomes and WAL mode. On main `eb28385`,
+all 50 tests across `test_p3_drift_development.py` and
+`test_cluster_batch.py` passed, including this case.
 
 **G6. UI drill-down loop, and the "same register as …" link.**
 - #104 added the graph and waveform render assertions. #105 carries
   `same_register_as` in the contract and #123 displays it.
-- Remaining check for Dev 1: use a development run with a same-register
-  split, serve the report, follow the representative into its graph and
-  waveform, then return to the cluster list. Keep v1 untouched.
+- December 26 live check. Analyze the FIFO mutant with Verilator on
+  `directed`, `held_out_01` and `held_out_05`. Cluster the three real
+  records with the FIFO manifest in `cases/case_01_fifo_wrap/`. Main
+  `eb28385` produced the same two cluster objects as the combined
+  #128/#136 stack using `--case-dir benchmarks`. The UI, API and cluster
+  store were unchanged between those trees.
+- In the production UI connected to the local API on the combined stack,
+  Dev 1 followed the same-register link from line 38 to 40 and inspected
+  both representatives. The graph nodes, waveform tracks and failure
+  markers appeared at 85,000 ps (line 40) and 55,000 ps (line 38).
+  Both returns restored the two linked clusters.
 
 **G7. Track B localization on fresh seeds (recorded, owner Track B).**
 - On the development set, all 41 failing runs were localized: complete
@@ -205,8 +215,13 @@ not tuned on it (suite README, #91).
 
 **E2. Drift.** #116 checks the CLI and SQLite history using committed
 development reports and synthetic outcomes, including a pass in a different
-slot. This does not close E2. The remaining check uses real fixed-RTL runs
-on the same schedules, placed at the original failing paths.
+slot. On December 26, a second development check used real simulation
+records on main `eb28385`. With four workers and one fresh database, run
+the directed mutant schedule of each case in a stable case-specific slot.
+All four localized as new. Replacing only the FIFO record at the same path
+with the correct variant resolved just its signature and left three
+persistent. Removing the AXI record left two persistent and zero resolved.
+This is development evidence only. The reserved suite remains on hold.
 
 - That case must go `NEW` → `RESOLVED`.
 - The others must go `NEW` → `PERSISTENT`.
