@@ -38,8 +38,9 @@ from pathlib import Path, PurePath, PureWindowsPath
 from typing import Final
 
 import pyslang
-from pyslang import ast, syntax
+from pyslang import ast
 
+from src.causal import elaboration
 from src.causal import fourstate as fs
 
 
@@ -180,51 +181,17 @@ class AssertionIndex:
         ``AnchorLookupError`` for a missing file, an elaboration error, or an
         unresolved top module.
         """
-        root_path = Path(root).resolve()
-        paths: list[Path] = []
-        for entry in files:
-            path = Path(entry).resolve()
-            if not path.is_file():
-                raise AnchorLookupError(f"source file not found: {entry}")
-            paths.append(path)
-        if not paths:
-            raise AnchorLookupError("no source files were given")
+        try:
+            compiled = elaboration.compile_design(files, top=top, include_dirs=include_dirs, defines=defines)
+        except elaboration.DesignError as error:
+            raise AnchorLookupError(str(error)) from None
+        return cls.from_compiled(compiled, root)
 
-        options = pyslang.parsing.PreprocessorOptions()
-        options.predefines = list(defines)
-        options.additionalIncludePaths = [str(Path(d).resolve()) for d in include_dirs]
-        compilation_options = ast.CompilationOptions()
-        if top is not None:
-            # Elaborate ``top`` as the root even when a testbench in the sources instantiates it.
-            compilation_options.topModules = {top}
-        bag = pyslang.Bag([options, compilation_options])
-        manager = pyslang.SourceManager()
-        compilation = ast.Compilation(bag)
-        for path in sorted(paths):
-            compilation.addSyntaxTree(syntax.SyntaxTree.fromFile(str(path), manager, bag))
-
-        engine = pyslang.DiagnosticEngine(manager)
-        errors = [
-            f"{manager.getFileName(d.location)}:{manager.getLineNumber(d.location)}: "
-            f"{engine.formatMessage(d)}"
-            for d in compilation.getAllDiagnostics()
-            if d.isError()
-        ]
-        if errors:
-            raise AnchorLookupError("SystemVerilog elaboration failed:\n" + "\n".join(errors))
-
-        instances = list(compilation.getRoot().topInstances)
-        names = ", ".join(sorted(candidate.name for candidate in instances)) or "none"
-        if top is None:
-            if len(instances) != 1:
-                raise AnchorLookupError(f"expected exactly one top module, found: {names}")
-            instance = instances[0]
-        else:
-            matches = [candidate for candidate in instances if candidate.name == top]
-            if not matches:
-                raise AnchorLookupError(f"top module {top!r} not found among top instances: {names}")
-            instance = matches[0]
-
+    @classmethod
+    def from_compiled(cls, compiled: elaboration.CompiledDesign, root: Path | str) -> AssertionIndex:
+        """The index of an already elaborated design (see ``build``), so one
+        compilation can serve both this index and the design graph."""
+        manager, instance, root_path = compiled.manager, compiled.instance, Path(root).resolve()
         collector = _Collector(manager, root_path, instance.hierarchicalPath)
         records = collector.run(instance)
         return cls(instance.hierarchicalPath, records, collector.files)

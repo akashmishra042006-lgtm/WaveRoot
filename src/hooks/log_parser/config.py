@@ -156,9 +156,47 @@ class LogParserConfig(_Model):
         return self
 
 
+class LogRunsConfig(_Model):
+    """``waveroot cluster --config``: run directories that hold a simulator log
+    and its trace. Everything the log does not say is declared here, as
+    ``waveroot explain --log`` takes it on the command line; nothing is guessed.
+
+    Example::
+
+        log_runs:
+          log_file: sim.log        # the log's name in each run directory
+          simulator: verilator     # or icarus
+          clock: tb.clk            # trace paths
+          reset: tb.rst_n
+          reset_active: "0"
+          include_dirs: [rtl]      # relative to this file
+          defines: [CASE_A]
+    """
+
+    log_file: Annotated[str, Field(pattern=r"^[^/\\]+\.log$")] = "sim.log"
+    simulator: Literal["verilator", "icarus"]
+    clock: Annotated[str, Field(min_length=1)]
+    reset: Annotated[str, Field(min_length=1)]
+    reset_active: Literal["0", "1"]
+    phase: Literal["before", "settled"] = "before"
+    include_dirs: tuple[str, ...] = ()
+    defines: tuple[str, ...] = ()
+    simulator_roots: tuple[str, ...] = ()
+    allow_unclassified: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def _level_as_text(cls, data: Any) -> Any:
+        # YAML reads an unquoted 0 or 1 as an integer; the level is the same.
+        if isinstance(data, dict) and type(data.get("reset_active")) is int:
+            return {**data, "reset_active": str(data["reset_active"])}
+        return data
+
+
 class WaverootConfig(_Model):
     version: Literal[1]
     log_parser: LogParserConfig = LogParserConfig()
+    log_runs: LogRunsConfig | None = None
 
 
 def parse_config(text: str, *, origin: str = CONFIG_FILENAME) -> WaverootConfig:

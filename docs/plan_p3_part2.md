@@ -109,19 +109,17 @@ is background, and where they differ the spec wins. December 8, 2026.
      never pickled.
 
    Signing shares one `SourceIndex` per source root, behind a lock.
-2. **Single elaboration is not done yet** (P2-T1). Run records and saved
-   reports are already analyzed, so the batch elaborates nothing for them.
-   Anchor captures go through Track C's `resolve_anchor`, which elaborates
-   once per capture inside its child process. Reusing one graph needs a seam
-   in `src/app/anchor.py`, which is Track C's file.
+2. **Single elaboration: done in P2-T1** (stacked on #108). Run records and
+   saved reports are already analyzed, so the batch elaborates nothing for
+   them. Anchor captures share one design graph per batch, through a small
+   Track C seam (`AnalysisInputs.design_graph`) that Dev 3 reviews.
 3. **`representative_report_path` of a run-record cluster names the run
    record itself.** That record contains the `CausalReport`, and
    `src.app.explain.load` already reads both kinds. Track C's representative
    route (P3C-04) should use that loader. Anchor clusters name the extracted
    report that the batch writes.
-4. **Log + waveform pairs are not discovered yet** (P2-T4). They need
-   per-regression clock and reset declarations, which a directory scan can't
-   guess.
+4. **Log + waveform runs: done in P2-T4** (stacked on P2-T1). The clock,
+   reset and simulator are declared in `--config`'s `log_runs` section.
 5. **Ticket 0 (pywellen)** is formally triggered by the precheck ("shells
    out"), but measured at 0.10 s per trace. It goes last and is done only if
    P2-T7 measures over 1.5 s.
@@ -132,28 +130,56 @@ Each ticket: stay inside Part 2's files unless the ticket says it
 coordinates; add tests; `uv run mypy src/` and `uv run pytest` green; one
 commit. Never modify `src/cluster/contracts.py` on this branch.
 
-### P2-T1 Single elaboration for anchor captures (coordinate with Dev 3)
+### P2-T1 Single elaboration for anchor captures (coordinate with Dev 3): done
 Closes Phase 3 gate G2b (Dev 1's ruling on #108: not a #108 blocker, but
-Phase 3 doesn't sign off without it).
+Phase 3 doesn't sign off without it). Branch `feat/p3-single-elaboration`,
+stacked on #108.
 
-Propose to Track C an optional `design_graph: Path | None` on `AnalysisInputs`.
-When it is set, `AnchorCausal.analyze` would:
-- load the graph with `load_design_graph(text, root=...)`, which re-hashes its
-  sources (`verify_sources`) so a stale graph is never sliced silently;
-- call `slice_failure` instead of `analyze_failure`.
+Every anchor in a batch shares `BuildOptions.rtl`/`top`, so a batch has one
+design, and it is elaborated once.
+- **Track C seam (Dev 3 approves):** `AnalysisInputs.design_graph: Path | None`.
+  When set, `AnchorCausal` loads the graph, refuses it unless Track B's
+  `check_design_graph` confirms it matches the RTL as it is now
+  (`CAUSAL_FAILED`), and calls `slice_failure` instead of `analyze_failure`.
+  `None` is the old behaviour.
+- **Track B (Dev 1's review on #119):** the check covers every compiled file,
+  not just the listed ones. `src/causal/elaboration.py` holds the one
+  `compile_design` that both `build_design_graph` and `AssertionIndex.build`
+  use; it records every file read through `` `include`` (transitively), with
+  the defines and include directories. The graph stores them (graph format 2),
+  `verify_sources` re-hashes the headers too, and `check_design_graph` refuses
+  a graph whose sources, top, preprocessor settings or any header changed.
+- **#127 (Dev 1's follow-up):** re-hashing the headers a graph read misses a
+  same-named file added *earlier* in slang's search (the including file's own
+  directory, then the include directories in order), which a fresh build
+  would read instead. The graph now records where each `` `include`` was
+  found (`include_searches`), and the check repeats the search
+  (`elaboration.search_include`) and refuses a graph whose include now finds
+  another file, or none. An absolute include is recorded too, since it may be
+  a link to a different file by then. It also records the top as requested (`requested_top`;
+  `null` when auto-detected) and refuses a graph built for a named top when
+  checked without one, or the reverse (Akash's point on #119).
+- **Batch side (`src/cluster/elaborate.py`):** the first capture that needs
+  it builds the graph with the same files and root `analyze_resolved` uses,
+  in a killable child bounded by `trace_timeout_s`. Other workers wait for
+  that one build. A failed build (`CAUSAL_DESIGN_ERROR`, `CAUSAL_FAILED`,
+  `CAUSAL_TIMEOUT`) is reported for every capture after resolving it, as
+  per-capture elaboration did, and is not repeated.
+- **Deviation from the first plan:** the graph goes to a private temporary
+  directory that lives only for the batch, not to
+  `.waveroot/clusters/graphs/`. Nothing is cached across batches, so a graph
+  can't be stale, and nothing is written into the artifacts directory (a
+  read-only artifacts folder still works).
 
-Batch side, which is ours:
-- group failing anchors by the key `sha256(sorted (relpath, sha256) of the
-  RTL files, top)`;
-- build each graph once with `build_design_graph`, in a bounded child, so an
-  elaboration that hangs is killed too;
-- write it with `dump_design_graph` to
-  `.waveroot/clusters/graphs/<key>.json` (0600, via `write_private`), and
-  pass the path.
-
-Test: across a 24-capture batch of 2 designs, `build_design_graph` is called
-exactly twice (count it with a monkeypatch in the child or with a marker
-file). This meets the gate "pyslang elaborates once per unique RTL design".
+Tests (`tests/test_cluster_elaborate.py`, 9): a 24-capture batch with 4
+workers calls `build_design_graph` exactly once, and the report is
+byte-identical to elaborating per capture (24 calls); a broken design is
+elaborated once and every capture gets the per-capture result; the child
+build matches the in-process one; a build over the limit is stopped; a graph
+from edited RTL or another `top`, or after an included header changed, is never
+sliced; the graph is gone after the batch. Production runs each elaboration in a child, so the counting tests run
+the same code in process; `test_children_give_the_same_report` shows the
+child path gives the same report.
 
 ### P2-T2 CLI flags for the extra options (Track C wires `src/app/cli.py`)
 Hand Dev 3 the flag list. Each maps to a `BuildOptions` field:
@@ -175,15 +201,58 @@ and the `latest` pointer. Part 2's side:
 Landed in #98: each branch keeps its own `latest-<branch>.json`, so a
 feature-branch run never replaces main's.
 
-### P2-T4 Log + waveform pairs
-Closes Phase 3 gate G3 for raw artifacts (same ruling as P2-T1).
+### P2-T4 Log + waveform runs: done
+Closes Phase 3 gate G3 for raw artifacts (same ruling as P2-T1), and G2b for
+logs. Branch `feat/p3-log-discovery`, stacked on P2-T1.
 
-Discover `(sim.log, *.fst|*.vcd)` directories. Read clock and reset from an
-explicit `.waveroot.yml` passed with `--config`, never looked up implicitly.
-Then call Track C's `resolve_log`, with the same fallback mapping as anchors:
-`CAUSAL_TIMEOUT` is a timeout, a refusal is `log:<status>:<code>`. A 0-byte
-`.fst` or a compile-error `.log` must become one member and leave the rest of
-the batch alone (gate "corrupted artifact isolation").
+- **Config (ours, `src/hooks/log_parser/config.py`):** a new optional
+  `log_runs` section of `.waveroot.yml`: `log_file` (default `sim.log`),
+  `simulator`, `clock`, `reset`, `reset_active`, `phase`, `include_dirs`
+  (relative to the file), `defines`, `simulator_roots`, `allow_unclassified`.
+  `BuildOptions.config` passes it; it is never looked up implicitly. A config
+  without `log_runs`, or one that doesn't validate, is exit 2. **Track C:**
+  `waveroot cluster --config PATH` to wire.
+- **Discovery:** a file named `log_file` is a run, named by its directory,
+  unless the directory holds a `report.json` (then the record speaks for the
+  run and the log is ignored). The log is scanned with the configured rules:
+  - a failed build is a failure (a `compile_error` member);
+  - failure events, or error-looking lines no rule matched, are a failure;
+  - an empty or non-UTF-8 log is `UNREADABLE`;
+  - **a log that reports no failure is scanned but is not a pass**: it never
+    clears a drift signature, because a run that died early prints none
+    either (the resolver's own rule). Decision for the team.
+- **Signing:** Track C's `resolve_log` with the directory's one `.vcd`/`.fst`;
+  mapping as for anchors with the prefix `log:`. A trace that resolves
+  outside the artifacts directory (a link out) is never read; the run is
+  `log:WAVEFORM_OUTSIDE_ROOT`, discovery's own boundary.
+- **Elaborated once (G2b, after Dev 1's review on #120):** one
+  `compile_design` per batch, with the configured include directories and
+  defines, in the killable child bounded by `trace_timeout_s`. The design
+  graph and the `AssertionIndex` both come from that one compilation, so G2b
+  holds as written: one elaboration per `(rtl_files, defines, top)`. A timeout
+  is kept and reported for every log (`TIMEOUT`, key `causal`); a compile
+  error is reported for every log as `log:INVALID_INPUT`.
+- **Track C seams (Dev 3 approves); defaults keep today's behaviour:**
+  `LogInputs.assertion_index` (a prebuilt index), `AnalysisInputs.causal`
+  (`False` resolves without Track B, with diagnostic `CAUSAL_NOT_RUN`,
+  used after the one shared elaboration failed), and `AnalysisInputs.include_dirs`/`defines`, which `resolve_log`
+  now fills from its `LogInputs` so Track B elaborates with the same
+  preprocessor settings as the index. That also fixes `waveroot explain
+  --log`, whose causal step ignored `--define`/`--include-dir` before.
+
+Tests (`tests/test_cluster_logs.py`, 13, real Verilator captures):
+- G3: a 24-run batch with a 0-byte `.fst` and a compile-error log gives
+  exactly those two fallback members, and the other 22 one root cause;
+- 6 logs compile the design exactly once, for both the index and the graph;
+- a failed index is tried once and reported for every log;
+- a define the RTL needs, declared only in `log_runs.defines`, reaches
+  Track B in the batch and in a single `resolve_log`;
+- a compilation over the limit stops every log once, as a timeout;
+- a trace linked from outside the artifacts directory is never read;
+- a clean log never resolves a failure;
+- empty and non-UTF-8 logs; a log beside a run record; no config, a config
+  without `log_runs`, or an invalid one;
+- the declared fields and the config's place in the run id.
 
 ### P2-T5 Passing tests for cocotb regressions
 A cocotb regression writes captures only for failures. Without its passing
