@@ -1,12 +1,13 @@
 # Proposal: show the register writes that failing runs share
 
 Status: **draft** by Dev 2, December 25, 2026, for the January 8 slot of the
-ranking fix (#125, #132). Not an amendment to `spec.md` and not approval to
+ranking fix (#125, #132); revised December 26 with Dev 1's review
+([#137](https://github.com/akashmishra042006-lgtm/WaveRoot/pull/137)). Not an amendment to `spec.md` and not approval to
 implement. All three tracks must agree under spec §2 first.
 
 | Track | Position on option 1 of the [ranking note](track_b_ranking_note.md) |
 | --- | --- |
-| Dev 1 (Hasan) | Supports a spec proposal, with conditions ([#132](https://github.com/akashmishra042006-lgtm/WaveRoot/pull/132), December 24). |
+| Dev 1 (Hasan) | Supports it as optional display context in C-A's version-2 reports, with conditions (#132, December 24; #137, December 26). The conditions are written in below. |
 | Dev 2 (Neil) | Author. |
 | Dev 3 (Akash) | **Not confirmed by Akash directly.** Agreement was posted through Neil's account only (#132, December 24). Drafting went ahead without waiting; `spec.md` must not change until Akash confirms from their own account. |
 
@@ -83,10 +84,11 @@ generated or run.
 
 ## Naming
 
-The discussion on #132 calls these "candidate writes". I propose **trail
+The discussion on #132 calls these "candidate writes". This proposal uses **trail
 writes** instead. "Candidate" already means an unvalidated assertion (§12) and a
 ranked suspect, and the MAC case shows a shared write may be nowhere near the
-bug. *(Open: Dev 1, Dev 3.)*
+bug. *(Dev 1 agreed on #137. Dev 3's agreement was posted through Neil's
+account, so it is pending like the rest.)*
 
 ## Causal report (Track B)
 
@@ -112,8 +114,12 @@ Reason codes: `FAILURE_VALUE` (X/Z, or no expected value), `NO_SINGLE_BIT`,
   `sources`.
 - X/Z is never converted to 0 or 1 to make a trail.
 - The trail does not affect `suspects`, `nodes`, `edges` or `truncated`.
-- The step limit is a `SliceOptions` field, so it is one of Track B's analyzer
-  identity settings under C-A.
+- Whether trails are computed, and their step limit, are recorded in the report
+  but stay **outside** both C-A digests (`analyzer_version` and
+  `clustering_settings`, #121). They change only what is displayed, so changing
+  them must not start a new baseline. So they must not become `SliceOptions`
+  fields that C-A's `slice` settings pick up. Changing the trail code still
+  changes the analyzer identity, like any other code in `src/causal/`.
 
 ## Cluster report (Track C displays, Dev 1 owns the model)
 
@@ -122,7 +128,18 @@ exact meaning and validation.
 
 A `TrailWrite` has the identity fields a cone uses (`rtl_file`, `module_name`,
 `signal_stem`, `statement_text`, `statement_occurrence`), so a comment added
-above a line does not split it, plus line numbers for display only.
+above a line does not split it, plus a line span for display only.
+
+- **Matching** uses the whole identity. Two files that both have a `count`
+  register give two different writes, never one.
+- **Source:** the identity is built from the text of the file the write's own
+  span names, never from the top suspect's file or the first source listed.
+- **Display span:** members can see the same write on different lines. Show the
+  smallest `(line_start, line_end)` among the cluster's traced members, and in
+  `shared_trail_writes` the smallest among the clusters listed. A span is never
+  put together from two members.
+- **Order:** every list of writes is sorted by the full identity, in the field
+  order above, before it is serialized. The display span is not part of the key.
 
 `FailureCluster.trail_writes`, for `root_cause` clusters, null otherwise:
 
@@ -152,12 +169,13 @@ are linked because each is linked to a third.
 Suggested wording, for the CLI, Markdown and UI:
 
 ```text
-Register writes shared by several root causes
-  wptr  fifo.sv:38  on every traced run of #1 (11 of 11 runs), #2 (8 of 8), #3 (4 of 4), #4 (2 of 2)
+Register writes shared across clusters
+  wptr  fifo.sv:38  on every traced run of #1 (11 of 11 runs traced), #2 (8 of 8), #3 (4 of 4), #4 (2 of 2)
   Not merged: this can be one bug or several, and the write itself may be correct.
 ```
 
-- Always show "traced of total" beside a cluster's writes.
+- Always show "traced of total" beside a cluster's writes, and the partial count
+  when it is not zero: "4 of 18 runs traced, 1 partial".
 - Say "no trace available" for null and "no write in common" for empty.
 - Never call the writes a cause, or the clusters the same bug.
 - Keep it separate from "same register as".
@@ -173,10 +191,13 @@ Register writes shared by several root causes
 | Trails that share nothing | Empty, not null; no shared entry. |
 | MAC overflow (**negative**) | Line 38 may be listed for its cluster; suspects keep today's order. |
 | X/Z at the failure | `none` with `FAILURE_VALUE`. |
-| Trail turned on or off | Suspects, signature ids, clusters and drift are identical. |
+| Trail turned on or off, or its step limit changed, against one existing history | Suspects, signature ids, clusters, both C-A digests and drift are identical; no new baseline. |
 | Two unrelated designs in one batch | No shared entry between them. |
 | Comment line added above a write | Same write identity, new display line. |
-| Two bugs in one real FIFO version, not combined batches | Behaves as the combined batch did. |
+| Members of one cluster see a write on different lines | One write, shown at the smallest span, whatever the input order. |
+| Two files with the same leaf signal name | Two writes, each with its own file's text; neither is shared unless its own identity is. |
+| Some trails are partial | The partial count is shown beside "traced of total". |
+| Two bugs in one real FIFO version, not combined batches (**negative**) | Shared writes may be listed, nothing is merged, and the wording claims no common cause. |
 | Version-1 report read by a version-2 reader | `trail` is null and counts as a run without a trail. |
 | Shuffled input, Linux and Windows | Byte-identical report. |
 | Missing or altered shared entry | Report rejected. |
@@ -191,9 +212,9 @@ so this says nothing about PicoRV32; hence the check above.
 ## Decisions needed
 
 1. Akash confirms option 1 from their own account. *(Dev 3)*
-2. The name: trail writes or candidate writes. *(Dev 1, Dev 3)*
-3. Ship in C-A's version-2 reports. If C-A slips, this waits rather than adding
-   its own version. *(Dev 1)*
+2. The name "trail writes": Dev 1 agreed (#137); Akash to confirm. *(Dev 3)*
+3. Settled with Dev 1 (#137): ship in C-A's version-2 reports. If C-A slips,
+   this waits rather than adding its own version.
 4. How Phase 3 closes while C4 is red. This proposal does not settle it. The #125
    fallback would be evaluated separately, as agreed on #132. *(all)*
 
