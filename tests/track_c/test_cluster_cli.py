@@ -29,6 +29,7 @@ from src.cluster.contracts import (
     SignatureKind,
 )
 from src.contracts import Provenance, ProvenanceKind
+from tests.test_cluster_elaborate import captures, in_process, rtl
 
 MOCK = Path(__file__).parents[1] / "fixtures" / "cluster" / "mock_cluster_report.json"
 
@@ -256,6 +257,30 @@ def test_history_db_defaults_under_waveroot(tmp_path: Path, monkeypatch: pytest.
     assert seen[-1].db == Path(".waveroot/history.db")
     assert cluster_cli.BuildOptions().db == Path(".waveroot/history.db")
     assert run("--report", str(MOCK), "--json")[0] == 1  # the default is not a stray build flag
+
+
+def test_relative_rtl_is_read_from_the_working_directory_not_rtl_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``--rtl-root`` only names the files in the report; it never locates ``--rtl``."""
+    in_process(monkeypatch)
+    project = tmp_path / "project"
+    source = rtl(project)  # project/rtl/top.sv; there is no project/top.sv
+    captures(tmp_path / "artifacts", 1)
+    monkeypatch.chdir(source.parent)
+    code, out, err = run(str(tmp_path / "artifacts"), "--rtl", "top.sv", "--rtl-root", "..", "--top", "top",
+                         "--trace-scope", "top", "--localize-truncated", "--json")
+    assert code == 1, err
+    (cluster,) = ClusterReport.model_validate_json(out).clusters
+    assert [m.top_suspect_file for m in cluster.members] == ["rtl/top.sv"]
+
+
+def test_help_says_what_rtl_root_does_not_do(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        cli.main(["cluster", "--help"])
+    text = " ".join(capsys.readouterr().out.split())
+    assert "source root for the RTL paths shown in the report" in text
+    assert "relative --rtl paths are still read from the working directory" in text
 
 
 def test_artifacts_directory_uses_part_2s_seam(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -375,7 +375,8 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--rtl", type=Path, action="append", default=[], metavar="PATH",
                         help="with ARTIFACTS: RTL file or directory (repeatable)")
     parser.add_argument("--rtl-root", type=Path, default=None, metavar="DIR",
-                        help="with ARTIFACTS: source root that RTL paths are relative to")
+                        help="with ARTIFACTS: source root for the RTL paths shown in the report; relative --rtl "
+                             "paths are still read from the working directory")
     parser.add_argument("--top", default=None, metavar="MODULE", help="with ARTIFACTS: top module")
     parser.add_argument("--workers", type=int, default=1, metavar="N", help="with ARTIFACTS: parallel workers")
     parser.add_argument("--db", type=Path, default=None, metavar="PATH",
