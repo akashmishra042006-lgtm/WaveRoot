@@ -129,6 +129,8 @@ def analyze_failure(
     root: Path | str,
     options: SliceOptions,
     top: str | None = None,
+    include_dirs: Sequence[Path | str] = (),
+    defines: Sequence[str] = (),
 ) -> CausalReport:
     """Track C's entry point: elaborate ``sources`` and slice back from ``failure``.
 
@@ -138,13 +140,14 @@ def analyze_failure(
     ``top`` names the module to analyze when the sources hold more than one
     top-level module. ``provider`` serves the same trace the failure came from,
     and ``options.trace_scope`` is the trace path of that module's instance.
+    ``include_dirs`` and ``defines`` are the simulator's preprocessor settings.
 
     The report validates against ``src.contracts.CausalReport`` and holds only
     analysis (``provenance.kind`` is ``analysis``). Raises ``DesignError`` when a
     source is missing or outside ``root``, elaboration fails, or ``top`` is not
     resolved.
     """
-    design = build_design_graph(sources, root=root, top=top)
+    design = build_design_graph(sources, root=root, top=top, include_dirs=include_dirs, defines=defines)
     return slice_failure(failure, provider, design, options)
 
 
