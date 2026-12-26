@@ -12,6 +12,62 @@ records Track C feedback through Neil's account. Direct confirmation from
 Akash is pending. Freeze `history_context` and `baseline.status` together
 in one spec §2 change after all three tracks agree.
 
+## December 26 proposed field names for sign-off
+
+These are proposed wire names for the joint §2 decision with #122. No
+implementation or change to the existing spec is implied.
+
+- Keep the envelope field `schema_version`, set to 2 for the new causal,
+  run-record and cluster envelopes. Use a distinct report-format constant.
+  Keep `RootCauseSignature.schema_version` and the digest input
+  `cluster_schema_version` at 1. The store and baseline call this identity
+  version `signature_identity_version`.
+- Use `analyzer_version` for the lowercase SHA-256 of the canonical manifest.
+  Use the existing `src.cluster.contracts.canonical_json` rules (sorted keys,
+  compact ASCII, escaped non-ASCII, no NaN or infinities). Hash the ASCII
+  bytes with no trailing newline. Expand effective defaults before encoding.
+- Manifest keys are `manifest_version` (1), `code_sha256`, `dependencies`,
+  `design_graph_format_version` and `settings`. Use a sorted map of
+  repository-relative POSIX paths to lowercase SHA-256 of deployed file
+  bytes, then hash its canonical JSON to get `code_sha256`. Include Python
+  sources under `src/waveform`, `src/causal` and `src/hooks`, plus
+  `src/contracts.py`, `src/app/adapters.py`, `src/app/service.py`,
+  `src/app/anchor.py` and `src/app/log_anchor.py`. Any additional code
+  used to decide outcomes must be enumerated by its owner before sign-off.
+- `dependencies` maps normalized package names to exact installed versions
+  for `pydantic`, `pyslang` and `pyyaml`. Record active external decoder
+  identities when used. An unidentifiable required component makes the
+  producer unknown. `settings` has `comparison`, `sampling` and `slice`
+  objects. Record the comparison adapter and effective comparison and
+  sampling policies, and use the slice fields listed below. Design-specific
+  values remain input evidence. Track owners must confirm the complete
+  inventory before the spec change.
+- Hash `clustering_settings` separately with the same encoding. Its input
+  keys are `localize_truncated`, `merge_same_driver` (booleans), and
+  `fuzzy_threshold` (null when disabled, otherwise the shortest round-trip
+  decimal string from Python's finite float representation). Record the
+  display-only trail toggle and trail limit separately from both digests,
+  provided the #137 invariance tests pass. Changing the actual analysis
+  code can still change the producer identity.
+- With only neutral verdicts and at least one scanned outcome, use the
+  known current batch producer for partition selection only. Never stamp
+  those outcomes or infer the identity from previous history. If the batch
+  producer is unavailable, use `unknown_analyzer`. A genuinely empty
+  discovery still creates no baseline.
+
+Serialization check only, with synthetic values and deliberately empty
+settings. This example must never be used as a production identity.
+
+```json
+{"code_sha256":"0000000000000000000000000000000000000000000000000000000000000000","dependencies":{"pyslang":"12.0.0"},"design_graph_format_version":2,"manifest_version":1,"settings":{"comparison":{},"sampling":{},"slice":{}}}
+```
+
+The line alone hashes to
+`7594491c96ad8d202bf438bc470316398a49f9652b7361bf9e7403dd0a34dd2e`.
+The canonical default clustering input
+`{"fuzzy_threshold":"0.8","localize_truncated":false,"merge_same_driver":false}`
+hashes to `b65362ffd6015bdd9b006c28df351f95e4273010f4145c3f6e45777e53289a18`.
+
 ## Problem and recommendation
 
 An analyzer update can change the top suspect for unchanged RTL. History must
@@ -123,7 +179,7 @@ Propose cluster report version 2 with:
 | Field | Meaning |
 | --- | --- |
 | `analyzer_version` | One known producer identity shared by every scanned artifact that carries a WaveRoot judgement, otherwise null. Passing artifacts with a WaveRoot judgement count; identity-neutral outcomes (below) do not. |
-| `history_context` | `not_requested`, `unknown_analyzer`, `mixed_analyzers`, `first_run`, or `comparable`, as below. |
+| `history_context` | `not_requested`, `unknown_analyzer`, `mixed_analyzers`, `first_run`, or `comparable` for same-branch runs. #122 adds `baseline_unavailable`, `baseline_incompatible` and `baseline_invalid` for cross-branch comparisons. |
 
 Report-format versioning must be separated explicitly from signature-identity
 versioning. Preserve the existing `RootCauseSignature` schema and its canonical
@@ -131,7 +187,7 @@ hash payload's `cluster_schema_version: 1`. Introduce a separate report-format
 constant instead of incrementing the current shared constant and accidentally
 changing every signature ID. If the identity rule itself changes later, spec
 §18.2.3 still requires its own version change. This separation is a proposed
-contract change, not permission to modify Part 1 before its first grade.
+contract change, pending the joint sign-off.
 
 Readers must dispatch explicitly on envelope versions. New readers may accept
 old reports for display/grouping with unknown provenance; old readers must
@@ -210,8 +266,8 @@ by the store's version check, pinned by #108's byte/journal test.
 
 The identity and manifest metadata contain no RTL excerpts. Preserve
 the store's `history_without_source` mode and refusal to mix modes. As of
-`090bcfe`, the option exists in `src/cluster/options.py`. Track C still needs
-to expose `--history-without-source` in `src/app/cluster_cli.py`.
+`090bcfe`, the option exists in `src/cluster/options.py`. Track C proposes
+`--history-without-source` in `src/app/cluster_cli.py` in #136.
 
 For the first implementation, recommend a fresh version-2 database and explicit
 refusal of version-1 databases before writes or journal changes. Keep the old
