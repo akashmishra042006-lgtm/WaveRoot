@@ -12,7 +12,9 @@ uv run python -m docs.track_b_ranking.replay /tmp/ranking
 
 - `collect` runs 134 simulations, one build each, and saves the trace of every
   failing run. The directory must not exist yet. `--workers` sets how many run
-  at once (default 8).
+  at once (default 8). It exits with an error if any run neither passes nor
+  fails (a build or simulation error, say): the saved set is then incomplete,
+  so don't replay it.
 - `replay` ranks every saved trace with today's order and with variants A-D,
   and prints one table row per set. It takes seconds, so a new variant is
   cheap to try: add a mode to `rank()`.

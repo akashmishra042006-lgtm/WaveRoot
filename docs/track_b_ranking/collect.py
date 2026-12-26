@@ -101,6 +101,11 @@ def jobs(work: Path) -> list[tuple[Path, str, Path, str]]:
     return found
 
 
+def expected(saved: bool, status: str) -> bool:
+    """A run either fails and is saved, or passes; anything else broke."""
+    return status == ("fail" if saved else "pass")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("work", type=Path, help="a new directory outside the repository")
@@ -110,11 +115,18 @@ def main() -> None:
     work.mkdir(parents=True)  # refuses to reuse one
     todo = jobs(work)
     print(f"{len(todo)} simulations", flush=True)
+    broken = 0
     with get_context("spawn").Pool(args.workers) as pool:
         for label, schedule, saved, status in pool.imap_unordered(job, todo):
-            if not saved:
+            if not expected(saved, status):
+                broken += 1
+                print(f"broken run: {label} {schedule} ({status})", flush=True)
+            elif not saved:
                 print(f"no failure to rank: {label} {schedule} ({status})", flush=True)
-    print(f"saved {len(list((work / 'caps').iterdir()))} failing runs")
+    caps = work / "caps"
+    print(f"saved {len(list(caps.iterdir())) if caps.exists() else 0} failing runs")
+    if broken:
+        raise SystemExit(f"{broken} of {len(todo)} runs broke, so {work} is incomplete: do not replay it")
 
 
 if __name__ == "__main__":
