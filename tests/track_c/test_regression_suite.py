@@ -136,3 +136,29 @@ def test_one_schedule_through_the_real_analysis_path(tmp_path: Path) -> None:
     mutant = by_variant["mutant"]
     assert mutant["bug"] == (case.case_id if mutant["failing"] else None)
     assert by_variant["correct"]["bug"] is None
+
+
+def test_v1_seeds_stay_as_graded() -> None:
+    """v1's schedules were graded with these seeds; they must never change."""
+    seeds = {(c, n): suite.base_seed("regression_suite/v1", c, n) for c in (k.case_id for k in CASES) for n in range(1, 100)}
+    for (case_id, n), seed in seeds.items():
+        assert seed == int.from_bytes(f"regression_suite/v1/{case_id}/{n}".encode(), "big") % 2**32
+    assert seeds["case_01_fifo_wrap", 1] == 1634742065
+
+
+def test_another_suite_draws_other_schedules(monkeypatch: pytest.MonkeyPatch) -> None:
+    def rows(namespace: str) -> set[tuple[str, str]]:
+        monkeypatch.setattr(suite, "NAMESPACE", namespace)
+        drawn = [suite.generate_schedule(c, n) for c in CASES for n in (1, 2)]
+        return {(s.case_id, "\n".join(x for x in s.text.splitlines() if not x.startswith("#"))) for s in drawn}
+
+    v1, v2 = rows("regression_suite/v1"), rows("regression_suite/v2")
+    assert len(v2) == 2 * len(CASES)
+    assert not v1 & v2
+
+
+def test_no_two_schedules_of_a_new_suite_share_a_seed_range() -> None:
+    """v1's seeds for n and n+1 are neighbours, so a rejected draw can repeat the next schedule."""
+    for case_id in (c.case_id for c in CASES):
+        seeds = sorted(suite.base_seed("regression_suite/v2", case_id, n) for n in range(1, 100))
+        assert min(b - a for a, b in zip(seeds, seeds[1:])) >= suite.MAX_ATTEMPTS
