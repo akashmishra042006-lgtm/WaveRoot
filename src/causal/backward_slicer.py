@@ -49,6 +49,7 @@ from src.causal.ast_graph import (
     build_design_graph,
 )
 from src.causal.fourstate import Tri, Vec
+from src.causal.repair import RepairOptions, find_repairs
 from src.causal.sva_synth import synthesize_assertion
 from src.contracts import (
     AnalysisStatus,
@@ -63,12 +64,15 @@ from src.contracts import (
     Diagnostic,
     EdgeRole,
     EdgeType,
+    ExpectedRun,
     FailureAnchor,
     LogicValue,
     Observation,
     OutOfRangeError,
     Provenance,
     ProvenanceKind,
+    RepairCandidate,
+    RepairSearch,
     SamplingPhase,
     SignalNotFoundError,
     SourceSpan,
@@ -76,6 +80,7 @@ from src.contracts import (
     WaveformProvider,
     WaveformWindow,
 )
+from src.repair_order import order_batch
 
 _PROVENANCE_NOTE: Final = (
     "Backward dependency slice computed by src.causal from the RTL and the trace. "
@@ -131,6 +136,8 @@ def analyze_failure(
     top: str | None = None,
     include_dirs: Sequence[Path | str] = (),
     defines: Sequence[str] = (),
+    expected: ExpectedRun | None = None,
+    repair: RepairOptions = RepairOptions(),
 ) -> CausalReport:
     """Track C's entry point: elaborate ``sources`` and slice back from ``failure``.
 
@@ -141,6 +148,9 @@ def analyze_failure(
     top-level module. ``provider`` serves the same trace the failure came from,
     and ``options.trace_scope`` is the trace path of that module's instance.
     ``include_dirs`` and ``defines`` are the simulator's preprocessor settings.
+    ``expected`` holds the golden values on the trace's clock edges; with it, the
+    lines that could repair the run are searched for and ranked first
+    (``src.causal.repair``). If that search cannot finish, the slice's order stands.
 
     The report validates against ``src.contracts.CausalReport`` and holds only
     analysis (``provenance.kind`` is ``analysis``). Raises ``DesignError`` when a
@@ -148,7 +158,73 @@ def analyze_failure(
     resolved.
     """
     design = build_design_graph(sources, root=root, top=top, include_dirs=include_dirs, defines=defines)
-    return slice_failure(failure, provider, design, options)
+    report = slice_failure(failure, provider, design, options)
+    if expected is None or not report.suspects:
+        return report
+    search, notes = find_repairs(
+        design, provider, expected,
+        failure_time_ps=failure.observation.time_ps, trace_scope=options.trace_scope, options=repair,
+    )
+    return _with_repairs(report, provider, search, notes)
+
+
+def _with_repairs(
+    report: CausalReport,
+    provider: WaveformProvider,
+    search: RepairSearch | None,
+    notes: tuple[Diagnostic, ...],
+) -> CausalReport:
+    """``report`` with the search attached and its suspects reordered.
+
+    A candidate the slice did not list becomes a suspect at the failing
+    observation, with the value the trace holds there and no edges: the search
+    shows that it matters, not along which path.
+    """
+    diagnostics = (*report.diagnostics, *notes)
+    if search is None:
+        return report.model_copy(update={"diagnostics": diagnostics})
+    assert report.failure is not None
+    at = report.failure.observation
+    ranks = {s.location: s.rank for s in report.suspects if s.location is not None}
+    nodes, suspects = list(report.nodes), list(report.suspects)
+    candidates: list[RepairCandidate] = []
+    for candidate in search.candidates:
+        rank = ranks.get(candidate.location)
+        candidates.append(candidate.model_copy(update={"slice_rank": rank}))
+        reason = _repair_reason(candidate)
+        if rank is not None:
+            suspect = suspects[rank - 1]
+            suspects[rank - 1] = suspect.model_copy(update={"reason": f"{suspect.reason} {reason}"})
+            continue
+        try:
+            value = provider.get_value_at(candidate.signal_path, at.time_ps, phase=at.phase)
+        except ContractError:
+            value = None
+        node = CausalNode(
+            id=f"r{len(nodes) + 1:04d}", signal_path=candidate.signal_path, observation=at,
+            value=value, location=candidate.location,
+        )
+        nodes.append(node)
+        suspects.append(SuspectLocation(
+            id=f"s{len(suspects) + 1}", rank=len(suspects) + 1, node_id=node.id, location=candidate.location,
+            reason=f"The backward slice did not list this line. {reason}",
+        ))
+    data = report.model_copy(update={
+        "nodes": tuple(nodes), "suspects": tuple(suspects), "diagnostics": diagnostics,
+        "repairs": search.model_copy(update={"candidates": tuple(candidates)}),
+    })
+    (ordered,) = order_batch([data])
+    return CausalReport.model_validate(ordered.model_dump())
+
+
+def _repair_reason(candidate: RepairCandidate) -> str:
+    said = []
+    if candidate.one_execution:
+        said.append("Changing it during one execution makes every expected output right up to this failure.")
+    if candidate.every_execution:
+        said.append(f"Changing it every time it runs ({', '.join(candidate.every_execution)}) makes the whole run right.")
+    said.append(f"It was active in {candidate.active_cycles} of {candidate.observed_cycles} cycles.")
+    return " ".join(said)
 
 
 def slice_failure(

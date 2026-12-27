@@ -40,6 +40,7 @@ from src.cluster.contracts import (
 from src.cluster.grouper import group, jaccard, related_by_driver
 from src.cluster.signature import SignedArtifact, sign_report, sign_without_report
 from src.contracts import AnchorSource, CausalReport
+from src.repair_order import order_batch
 
 REPO = Path(__file__).resolve().parents[1]
 REAL = REPO / "tests/fixtures/cluster/real"
@@ -554,6 +555,7 @@ def test_live_analyze_runs_cluster_without_mixing_bugs(tmp_path: Path) -> None:
             pytest.fail(f"{tool} is required (hard gate, not a skip)")
     signed = []
     for case, schedules in LIVE.items():
+        reports, scopes = [], []
         for schedule in schedules:
             proc = subprocess.run(
                 [sys.executable, "-m", "src.app.cli", "analyze", f"benchmarks/{case}/manifest.json",
@@ -565,7 +567,10 @@ def test_live_analyze_runs_cluster_without_mixing_bugs(tmp_path: Path) -> None:
             report = CausalReport.model_validate(out["causal"])
             manifest = json.loads((REPO / "benchmarks" / case / "manifest.json").read_text())
             # Verilator 5.020 (CI) records "TOP.", 5.054 records "": read it, never assume it.
-            scope = declared_trace_scope(out["run"]["trace_scope_prefix"], manifest["top"], manifest["dut_instance"])
+            scopes.append(declared_trace_scope(out["run"]["trace_scope_prefix"], manifest["top"], manifest["dut_instance"]))
+            reports.append(report)
+        # Runs of one RTL are ranked together before signing, as src/cluster/batch.py does (spec 18.2).
+        for schedule, scope, report in zip(schedules, scopes, order_batch(reports)):
             a = sign_report(report, test_name=case, artifact_path=f"{case}/{schedule}",
                             report_path=f"{case}/{schedule}/report.json", anchor_source=AnchorSource.GOLDEN_DIFF,
                             sources=SourceIndex(REPO / "benchmarks" / case), trace_scope=scope)

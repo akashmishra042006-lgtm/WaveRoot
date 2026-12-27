@@ -152,6 +152,24 @@ clocked-process drivers it does not model (`reg_op2`, `latched_branch`,
 assignments in clocked processes, Track B ticket B-06 (#67). The node limit is
 therefore not the blocker; B-06 is.
 
+### Rerun with the repair ranking (spec 12)
+
+Single run, December 27, 2026 (Verilator 5.032). `localize.py` now gives Track B
+its golden, so lines that could repair the run rank first. The testbench reacts
+to the core, so only the one-execution test is used.
+
+| Bug | Mutated line, slice alone | With the repair ranking | Candidates |
+| --- | --- | --- | --- |
+| `bug_01_branch_bgeu_signed` | not in the top 10 (34th of all) | **rank 1** | 47 |
+| `bug_02_axi_wvalid_held` | rank 1 | **rank 1** | 2 |
+| `bug_03_alu_slt_unsigned` | not in the top 10 (153rd of all) | **rank 2** | 41 |
+
+**These three bugs are development data.** The rule was adjusted while looking at
+them, so this table is not evidence that it generalizes. The three bugs take about
+100 s together on four processes.
+
+The Phase 2 path below has no golden, so this ranking never applies there.
+
 ## Phase 2 end to end (`e2e.py`, P3-05)
 
 ```bash

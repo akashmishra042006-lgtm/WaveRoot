@@ -87,7 +87,8 @@ def explain(capture: str, rtl: Path, scope: str) -> tuple[int, dict[str, object]
 
 def golden(runs: Path) -> dict[str, dict[str, object]]:
     cmd = [sys.executable, str(HERE / "localize.py"), "--runs", str(runs)]
-    proc = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True, timeout=TIMEOUT_S, check=False)
+    # The repair search takes minutes per bug.
+    proc = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True, timeout=TIMEOUT_S * max(1, len(bugs())), check=False)
     try:
         summary = json.loads(proc.stdout)
     except json.JSONDecodeError:
@@ -177,7 +178,8 @@ def report(out: Path) -> dict[str, object]:
     for row in rows:
         if row["bug"] != "clean":
             g = gold.get(str(row["bug"]), {})
-            keys = ("comparison", "status", "anchor", "rank", "suspects", "truncated", "detail")
+            keys = ("comparison", "status", "anchor", "rank", "slice_rank", "repair_candidates",
+                    "repair_search_complete", "causal_seconds", "suspects", "truncated", "detail")
             row[GOLDEN] = {k: g.get(k) for k in keys if g.get(k) is not None}
     return {"path": "run.py --waveroot -> explain --anchor -> Track B", "counts": counts(rows), "runs": rows}
 

@@ -8,7 +8,8 @@ per bug). For each bug:
 1. a cycle-mode golden of the core's AXI outputs is taken from the **clean**
    run's trace (sampled after every rising edge, one epoch per reset release),
 2. Track A compares the bug run's trace with it and reports the first failure,
-3. Track B slices back from that failure over the patched RTL,
+3. Track B slices back from that failure over the patched RTL, and ranks first
+   the lines that could repair the run (spec 12), which needs this golden,
 4. only then the grader is read (its hash checked against the analyzed RTL)
    and the rank of the mutated line is recorded, as found.
 
@@ -36,15 +37,18 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import time
+from concurrent.futures import ProcessPoolExecutor
+from functools import partial
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 
-from src.causal import SliceOptions, analyze_failure  # noqa: E402
+from src.causal import RepairOptions, SliceOptions, analyze_failure  # noqa: E402
 from src.contracts import (  # noqa: E402
     AnalysisStatus,
     ComparisonMode,
@@ -54,7 +58,9 @@ from src.contracts import (  # noqa: E402
     GoldenTrace,
     SamplingPhase,
 )
+from src.repair_order import slice_order  # noqa: E402
 from src.waveform import VcdWaveformProvider, parse_vcd  # noqa: E402
+from src.waveform.expected import expected_run  # noqa: E402
 from src.waveform.options import WaveformOptions, run_comparison  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
@@ -126,7 +132,7 @@ def golden_from(provider: VcdWaveformProvider, scope: str) -> GoldenTrace:
     return GoldenTrace(header=header, records=tuple(records))
 
 
-def measure(runs: Path, bug: str, golden_path: Path, scope: str) -> dict[str, object]:
+def measure(runs: Path, bug: str, *, golden: GoldenTrace, golden_path: Path, scope: str) -> dict[str, object]:
     run_dir = runs / bug
     rtl = run_dir / "src" / "rtl" / "picorv32.v"
     vcd = vcd_path(run_dir)
@@ -149,10 +155,14 @@ def measure(runs: Path, bug: str, golden_path: Path, scope: str) -> dict[str, ob
     report = analyze_failure(
         failure, provider, [rtl], root=rtl.parent.parent, top="picorv32_axi",
         options=SliceOptions(trace_scope=scope, reset_path=f"{scope}.resetn", reset_active="0", case_id=f"picorv32.{bug}"),
+        # The testbench's memory answers the core's requests, so it is not open loop.
+        expected=expected_run(provider, golden), repair=RepairOptions(open_loop=False),
     )
     row["causal_seconds"] = round(time.monotonic() - started, 2)
     row["suspects"] = len(report.suspects)
     row["truncated"] = report.truncated
+    row["repair_candidates"] = len(report.repairs.candidates) if report.repairs else None
+    row["repair_search_complete"] = report.repairs.complete if report.repairs else None
     row["diagnostics"] = sorted({d.code for d in report.diagnostics})
     # The grader is read only now, after analysis, and only for the analyzed revision.
     grader = json.loads((HERE / "graders" / f"{bug}.json").read_text())
@@ -167,6 +177,9 @@ def measure(runs: Path, bug: str, golden_path: Path, scope: str) -> dict[str, ob
         and s.location.line <= span["start_line"] <= s.location.end_line
     )
     row["rank"] = hits[0][0] if hits else None
+    slice_places = [s.location for s in slice_order(report)]
+    row["slice_rank"] = next((i for i, at in enumerate(slice_places[:10], 1) if at is not None
+                              and at.line <= span["start_line"] <= at.end_line), None)
     row["rank_span_lines"] = (hits[0][2] - hits[0][1] + 1) if hits else None
     row["top3"] = [
         f"#{s.rank} {s.location.line}-{s.location.end_line}" if s.location else f"#{s.rank} (no location)"
@@ -185,7 +198,9 @@ def main(argv: list[str] | None = None) -> int:
     golden = golden_from(clean, scope)
     golden_path = args.runs / "golden_axi.jsonl"
     golden_path.write_text(golden.to_jsonl())
-    rows = [measure(args.runs, bug, golden_path, scope) for bug in bugs]
+    # The repair search takes minutes per bug, in one process each.
+    with ProcessPoolExecutor(max_workers=max(1, min(4, (os.cpu_count() or 2) // 2))) as pool:
+        rows = list(pool.map(partial(measure, args.runs, golden=golden, golden_path=golden_path, scope=scope), bugs))
     summary = {
         "golden_records": len(golden.records),
         "trace_scope": scope,

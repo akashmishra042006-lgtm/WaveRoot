@@ -613,8 +613,8 @@ class _Lowerer:
 
     def build(self, sources: tuple[SourceFile, ...]) -> DesignGraph:
         # Declare the whole hierarchy first, so a reference resolves wherever it appears.
-        self._declare_scope(self._instance, "")
-        self._lower_scope(self._instance, "")
+        self._declare_scope(self._instance.body, "")
+        self._lower_scope(self._instance.body, "")
         drivers = {name: tuple(found) for name, found in self._drivers.items()}
         return DesignGraph(
             top_module=self._instance.definition.name,
@@ -626,8 +626,13 @@ class _Lowerer:
             aliases=MappingProxyType(dict(self._aliases)),
         )
 
-    def _declare_scope(self, instance: ast.InstanceSymbol, scope: str) -> None:
-        members = list(instance.body)
+    @staticmethod
+    def _active_generate(member: ast.Symbol) -> bool:
+        """An elaborated ``if``/``case`` generate block (B-05). Loops stay untraversed."""
+        return isinstance(member, ast.GenerateBlockSymbol) and not member.isUninstantiated and bool(member.name)
+
+    def _declare_scope(self, body: ast.InstanceBodySymbol | ast.GenerateBlockSymbol, scope: str) -> None:
+        members = list(body)
         directions: dict[str, SignalKind] = {}
         if not scope:
             for member in members:
@@ -640,11 +645,13 @@ class _Lowerer:
                 kind = directions.get(member.name, SignalKind.INTERNAL)
                 self._declare(member, f"{scope}{member.name}", kind)
             elif isinstance(member, ast.InstanceSymbol):
+                self._declare_scope(member.body, f"{scope}{member.name}.")
+            elif isinstance(member, ast.GenerateBlockSymbol) and self._active_generate(member):
                 self._declare_scope(member, f"{scope}{member.name}.")
 
-    def _lower_scope(self, instance: ast.InstanceSymbol, scope: str) -> None:
+    def _lower_scope(self, body: ast.InstanceBodySymbol | ast.GenerateBlockSymbol, scope: str) -> None:
         outer, self._scope = self._scope, scope
-        for member in instance.body:
+        for member in body:
             if isinstance(member, ast.ContinuousAssignSymbol):
                 self._lower_continuous(member)
             elif isinstance(member, ast.ProceduralBlockSymbol):
@@ -653,8 +660,10 @@ class _Lowerer:
                 self._lower_net_initializer(member)
             elif isinstance(member, ast.InstanceSymbol):
                 child = f"{scope}{member.name}."
-                self._lower_scope(member, child)
+                self._lower_scope(member.body, child)
                 self._lower_instance(member, child)
+            elif isinstance(member, ast.GenerateBlockSymbol) and self._active_generate(member):
+                self._lower_scope(member, f"{scope}{member.name}.")
             elif member.kind in (
                 ast.SymbolKind.GenerateBlock,
                 ast.SymbolKind.GenerateBlockArray,
@@ -886,7 +895,7 @@ class _Lowerer:
     def _lower_untraversed(self, member: ast.Symbol) -> None:
         """Give every module signal a scope may write an unsupported driver.
 
-        Generate blocks, instance and checker arrays, and gate primitives are not
+        Generate loops, instance and checker arrays, and gate primitives are not
         traversed. Without a driver, a signal they write would look driven only by
         the traversed code, so the slice would silently miss them (spec 12).
         """

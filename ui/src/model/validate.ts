@@ -20,6 +20,8 @@ import type {
   Mode,
   Observation,
   Provenance,
+  RepairCandidate,
+  RepairSearch,
   RunMeta,
   SignalWindow,
   SourceFile,
@@ -257,9 +259,35 @@ function waveform(value: unknown, where: string): WaveformWindow {
   return { start_ps: start, end_ps: end, signals, unavailable };
 }
 
+const sameSpan = (a: SourceSpan, b: SourceSpan) =>
+  a.source_id === b.source_id && a.line === b.line && a.end_line === b.end_line;
+
+function repairSearch(value: unknown, where: string, sourceIds: Set<string>, suspects: Suspect[]): RepairSearch {
+  const o = object(value, where, ["complete", "open_loop"], ["candidates"]);
+  const candidates: RepairCandidate[] = (o.candidates === undefined ? [] : array(o.candidates, `${where}.candidates`)).map((c, i) => {
+    const w = `${where}.candidates[${i}]`;
+    const co = object(c, w, ["location", "signal_path", "one_execution", "active_cycles", "observed_cycles"], ["every_execution", "slice_rank"]);
+    const candidate: RepairCandidate = {
+      location: span(co.location, `${w}.location`, sourceIds),
+      signal_path: str(co.signal_path, `${w}.signal_path`),
+      every_execution: (co.every_execution === undefined ? [] : array(co.every_execution, `${w}.every_execution`))
+        .map((e, j) => str(e, `${w}.every_execution[${j}]`)),
+      one_execution: bool(co.one_execution, `${w}.one_execution`),
+      active_cycles: count(co.active_cycles, `${w}.active_cycles`, 1),
+      observed_cycles: count(co.observed_cycles, `${w}.observed_cycles`, 1),
+      slice_rank: nullable(co.slice_rank, (v) => count(v, `${w}.slice_rank`, 1)),
+    };
+    if (!candidate.one_execution && candidate.every_execution.length === 0) fail(w, "a repair candidate needs at least one repairing change");
+    if (candidate.active_cycles > candidate.observed_cycles) fail(w, "active_cycles exceeds observed_cycles");
+    if (!suspects.some((s) => s.location !== null && sameSpan(s.location, candidate.location))) fail(w, "every repair candidate must also be a suspect");
+    return candidate;
+  });
+  return { complete: bool(o.complete, `${where}.complete`), open_loop: bool(o.open_loop, `${where}.open_loop`), candidates };
+}
+
 export function causalReport(value: unknown, where = "report"): CausalReport {
   const o = object(value, where, ["schema_version", "provenance", "status", "failure"],
-    ["anchor_node_id", "nodes", "edges", "suspects", "sources", "assertions", "waveform", "truncated", "diagnostics"]);
+    ["anchor_node_id", "nodes", "edges", "suspects", "sources", "assertions", "waveform", "truncated", "diagnostics", "repairs"]);
   schemaVersion(o.schema_version, where);
   const po = object(o.provenance, `${where}.provenance`, ["kind", "note"], ["case_id"]);
   const provenance: Provenance = {
@@ -386,6 +414,7 @@ export function causalReport(value: unknown, where = "report"): CausalReport {
     waveform: nullable(o.waveform, (v) => waveform(v, `${where}.waveform`)),
     truncated: o.truncated === undefined ? false : bool(o.truncated, `${where}.truncated`),
     diagnostics: diagnostics(o.diagnostics, `${where}.diagnostics`),
+    repairs: nullable(o.repairs, (v) => repairSearch(v, `${where}.repairs`, sourceIds, suspects)),
   };
 
   if (status === "fail") {

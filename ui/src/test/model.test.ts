@@ -59,6 +59,17 @@ describe("validation", () => {
     expect(() => loadDocument(bad)).toThrow(/ranks must be exactly 1..N/);
   });
 
+  it("reads a repair search, and rejects a candidate that is not a suspect", () => {
+    const good = structuredClone(mockFifo) as unknown as { report: Record<string, unknown> & typeof mockFifo.report };
+    const location = good.report.suspects.find((s) => s.location !== null)!.location!;
+    const candidate = { location, signal_path: "tb.dut.wptr", one_execution: true, active_cycles: 1, observed_cycles: 5 };
+    good.report.repairs = { complete: true, open_loop: false, candidates: [candidate] };
+    expect(loadDocument(good).report?.repairs?.candidates[0]).toMatchObject({ one_execution: true, every_execution: [], slice_rank: null });
+    expect(loadDocument(structuredClone(mockFifo)).report?.repairs).toBeNull();
+    good.report.repairs = { complete: true, open_loop: false, candidates: [{ ...candidate, location: { ...location, line: 1, end_line: 1 } }] };
+    expect(() => loadDocument(good)).toThrow(/must also be a suspect/);
+  });
+
   it("rejects an anchor node whose value differs from the failure's actual", () => {
     const bad = structuredClone(mockFifo);
     bad.report.nodes[0]!.value = { width: 1, bits: "1" };

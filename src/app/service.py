@@ -106,6 +106,7 @@ class CaseManifest:
     dut_instance: str | None = None
     reset_path: str | None = None
     reset_active: str | None = None
+    open_loop: bool = False
 
     @property
     def directory(self) -> Path:
@@ -177,6 +178,10 @@ def load_manifest(path: Path) -> CaseManifest:
     reset = data.get("reset")
     reset_obj = cast(Mapping[str, object], reset) if isinstance(reset, dict) else {}
 
+    open_loop = data.get("open_loop", False)
+    if not isinstance(open_loop, bool):
+        raise ManifestError("manifest.open_loop must be true or false")
+
     def opt(obj: Mapping[str, object], key: str) -> str | None:
         v = obj.get(key)
         return v if isinstance(v, str) and v else None
@@ -195,6 +200,7 @@ def load_manifest(path: Path) -> CaseManifest:
         dut_instance=opt(data, "dut_instance"),
         reset_path=opt(reset_obj, "path"),
         reset_active=opt(reset_obj, "active"),
+        open_loop=open_loop,
     )
 
 
@@ -392,6 +398,8 @@ class AnalysisService:
                         dut_instance=manifest.dut_instance,
                         reset_path=manifest.reset_path,
                         reset_active=manifest.reset_active,
+                        golden=goldens.get(ComparisonMode.CYCLE),
+                        open_loop=manifest.open_loop,
                     )
                     if self.causal_timeout_s is None:
                         outcome.causal = self.causal.analyze(failure, run, sources, context)

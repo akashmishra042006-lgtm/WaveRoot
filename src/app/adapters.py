@@ -27,6 +27,7 @@ from src.contracts import (
     CausalReport,
     ComparisonMode,
     ComparisonResult,
+    ContractError,
     FailureAnchor,
     GoldenTrace,
     load_mock_fixture,
@@ -52,7 +53,12 @@ class CausalContext:
     """What a causal engine needs beyond the failure, taken from the case
     manifest (never from the run's output): the case directory that every
     ``SourceFile.path`` is relative to, the DUT's place in the testbench, and
-    the reset signal's manifest-declared path and active level."""
+    the reset signal's manifest-declared path and active level.
+
+    ``golden`` is the cycle-mode golden, already rebased onto the trace, when the
+    failure came from comparing against it. ``open_loop`` is the manifest's
+    declaration that the testbench never reacts to the DUT's outputs. Both only
+    serve Track B's repair search (spec 12)."""
 
     case_id: str
     root: Path
@@ -60,6 +66,8 @@ class CausalContext:
     dut_instance: str | None
     reset_path: str | None
     reset_active: str | None
+    golden: GoldenTrace | None = None
+    open_loop: bool = False
 
 
 class CausalAdapter(Protocol):
@@ -182,6 +190,12 @@ class TrackBCausal:
     name = "track_b_causal"
     kind: AdapterKind = "analysis"
 
+    def __init__(self, *, repair_time_limit_s: float | None = None) -> None:
+        """``repair_time_limit_s`` stops the repair search, keeping the report in
+        the slice's order. Set it below the step's own limit, which kills the
+        child process and loses the report."""
+        self.repair_time_limit_s = repair_time_limit_s
+
     def analyze(
         self,
         failure: FailureAnchor,
@@ -191,8 +205,9 @@ class TrackBCausal:
     ) -> CausalReport:
         # Imported here so the fixture-only and comparison-only paths do not
         # load the engine.
-        from src.causal import DesignError, SliceOptions, analyze_failure
+        from src.causal import DesignError, RepairOptions, SliceOptions, analyze_failure
         from src.waveform import VcdWaveformProvider, parse_vcd
+        from src.waveform.expected import expected_run
 
         missing = [
             n for n, v in (("top", context.top), ("dut_instance", context.dut_instance),
@@ -209,6 +224,12 @@ class TrackBCausal:
         except (OSError, ValueError) as exc:
             raise AdapterError(f"cannot read the trace for causal analysis: {exc}") from exc
         assert context.top and context.dut_instance and context.reset_path and context.reset_active
+        expected = None
+        if context.golden is not None and failure.mode is ComparisonMode.CYCLE:
+            try:
+                expected = expected_run(provider, context.golden)
+            except ContractError:
+                expected = None  # an ambiguous clock or reset; the slice does not need the golden
         try:
             return analyze_failure(
                 failure,
@@ -221,6 +242,8 @@ class TrackBCausal:
                     reset_active=context.reset_active,
                     case_id=context.case_id,
                 ),
+                expected=expected,
+                repair=RepairOptions(open_loop=context.open_loop, time_limit_s=self.repair_time_limit_s),
             )
         except DesignError as exc:
             raise AdapterError(f"the design could not be analyzed: {exc}") from exc

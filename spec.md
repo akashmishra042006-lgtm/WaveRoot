@@ -451,7 +451,7 @@ range, unavailable. No method returns a placeholder for a failed query.
 
 `CausalReport` contains `provenance`, `status`, `failure`, `anchor_node_id`,
 `nodes`, `edges`, `suspects`, `sources`, `assertions`, `waveform`, `truncated`,
-and `diagnostics`.
+`diagnostics`, and optionally `repairs`.
 
 - `pass`: no failure and no graph.
 - `fail`: the failure is present. The graph may be empty when localization was
@@ -479,6 +479,31 @@ and `diagnostics`.
   never presented as validated.
 - `provenance.kind` is `analysis` or `synthetic_fixture`. Fixture data is always
   labeled.
+- `repairs` (`RepairSearch`) says which single lines could repair the failing
+  run. It is present only when a cycle-mode golden was available and the search
+  ran; otherwise the key is absent. A candidate is a statement (one result bit
+  inverted) or a condition (negated), with two separate claims:
+  - `one_execution`: changing it during one clock cycle, or one unbroken run of
+    at most 40 active cycles, within 40 cycles of the failure makes every
+    expected value match up to and including the failure;
+  - `every_execution`: the listed changes, made every time it runs, make every
+    expected value of the whole run match. This is claimed only for a testbench
+    declared open loop (`"open_loop": true` in the case manifest): one whose
+    inputs never depend on the design's outputs. It is never inferred.
+- The search simulates only the difference from the recorded trace. A signal
+  whose driver is unmodeled, or whose model does not reproduce the trace, becomes
+  `x` once something it reads differs, and an expected value never matches `x`.
+- Candidates that repair one execution rank first, those active in the fewest
+  cycles first, then by `slice_rank`. When the failing value has `x` or `z` bits
+  the slice's order stands instead, because inverting a bit cannot turn `x` into
+  a value. The other suspects follow in the backward
+  slice's order. `slice_rank` is the candidate's rank by the slice alone, so that
+  order can always be rebuilt (`src/repair_order.py`). Every candidate is a
+  suspect; one the slice did not list gets a node at the failing observation and
+  no edges. The candidate assertion is still built from the slice's first suspect.
+- When the search cannot run, or hits its time limit, `repairs` is absent and a
+  `REPAIR_*` diagnostic says why; the slice's order stands. When it hits its
+  evaluation limit, `complete` is false.
 
 ## 13. Four-state validation
 
@@ -1021,6 +1046,16 @@ signature); it is not analysis output.
    decide it, producers use `unknown` rather than let one seed split a bug.
    The playbook's `top-5 suspect` similarity is **not** part of the identity;
    it is only used for §18.3 merges.
+
+6. **Ranking a batch together.** Localized reports of the same RTL (equal set of
+   source paths and hashes) in one batch are ranked together before signing
+   (`src/repair_order.py`). First come lines where one same `every_execution`
+   change repairs every run; if there is none, lines that repair every run in
+   `one_execution`, by the smallest mean share of active cycles; if there is
+   none, or any of those reports has no `repairs`, each run keeps the slice's
+   order. So a run's signature can depend on the other runs of that RTL in the
+   batch. Saved reports are not rewritten, and may show another first suspect
+   than their cluster.
 
 ### 18.3 Clusters and near-duplicate merges
 
