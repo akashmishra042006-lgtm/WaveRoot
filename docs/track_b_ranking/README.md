@@ -42,3 +42,8 @@ uv run python -m docs.track_b_ranking.c4 /tmp/confirm1
   designs and simulates the results. `repair.py` finds the changes that explain a
   run, and `c4` signs, groups and scores the runs with the product's code. Its
   `every` columns are the proposed rule; `run` and `batch` are rejected variants.
+
+`one_execution/` holds the second rule as it was frozen (`frozen.sha` has the hashes
+before its paths were made relative) and its results. Set `WAVEROOT_EXP` to a
+folder beside the capture sets, then run `combo.py <set> ...`. `fresh.py` wraps
+`mutants` with a seed that depends on the namespace (#139).

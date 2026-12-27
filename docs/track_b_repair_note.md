@@ -3,10 +3,11 @@
 Neil (Dev 2), December 26, 2026. Experiment and proposal only: `src/` and
 `spec.md` are unchanged. `regression_suite/v1` was not generated, run or graded.
 
-**Result: on fresh schedules the shipped FIFO bug goes from 4 of 26 runs with the
-true line first to 26 of 26, and passes C4.** The same bug in the other coding
-style, where the #132 approach stayed at 2 of 10, also goes from 4 to 26 of 26.
-No bug that passes C4 today stops passing.
+> **Correction, December 27.** The results table below was labelled "fresh", and it
+> wasn't. The schedule generator ignored its namespace (#139), so those schedules
+> were largely the development ones, and the same ones as `regression_suite/v1`.
+> The results that count are in "Second rule" below, on schedules checked to share
+> nothing with any earlier set.
 
 ## Why today's ranking fails
 
@@ -31,10 +32,9 @@ If the unchanged replay does not reproduce the trace exactly, nothing is claimed
 
 ## Results
 
-The rule was committed (`79956d0`) before the fresh data was generated, and the
-fresh set was run once.
+The rule was committed (`79956d0`) before this set was generated. See the correction above.
 
-| Fresh set (`track_b_ranking/confirm1`) | Bugs | C4 today | C4 new | True line first, today | New |
+| First set, **not fresh** (`track_b_ranking/confirm1`) | Bugs | C4 today | C4 new | True line first, today | New |
 | --- | --- | --- | --- | --- | --- |
 | Shipped FIFO bug | 1 | 0 | 1 | 4/26 | 26/26 |
 | Same bug, restyled | 1 | 0 | 1 | 4/26 | 26/26 |
@@ -70,7 +70,49 @@ Mutants are applied mechanically to the four Phase 1 designs. PicoRV32 and
   PicoRV32.
 - Passing runs of the same RTL are not used yet; they could only rule lines out.
 
-## The #125 fallback (C4-B), measured on the same fresh runs
+## Second rule: change the line for one execution
+
+The first rule can't help when a line is usually right and only sometimes wrong,
+which is the case for PicoRV32 bugs 1 and 3, the MAC, and most real bugs. So:
+
+1. Change a statement (one result bit) or condition for **one execution**: one clock
+   cycle, or one unbroken run of up to 40 cycles in which it is active.
+2. It is a candidate if every expected output is then right up to and including the
+   first failure. That needs no open-loop testbench.
+3. Rank candidates by how few cycles they were active in, fewest first.
+4. In a batch, use only candidates that work in **every** failing run of that RTL.
+
+The first rule still goes first when it applies; otherwise today's order stands.
+
+**New schedules, run once after freezing the code** (`one_execution/frozen.sha`; no
+schedule shared with any earlier set; 54 of the 117 bugs were also new):
+
+| | Today | First rule | Both rules |
+| --- | --- | --- | --- |
+| Bugs passing C4 | 86 of 117 | 97 | **108**, none lost |
+| True line first | 172 of 746 runs | 353 | **437** |
+| Shipped FIFO bug, true line first | 2 of 17 | 17 | **17** |
+| MAC overflow | 0 of 10 | 0 | **10** |
+| Opposite FIFO bug | 13 of 17 | 13 | **17** |
+| Bug B | 7 of 20, fails C4 | same | same |
+| ALU X-propagation | 0 of 17 | 0 | 0 |
+| Only the 54 new bugs: C4 | 39 | 44 | **47** |
+
+**PicoRV32's three public bugs** (golden path, single run). These are development
+bugs: the rule was adjusted while looking at them, so they prove nothing yet.
+
+| Bug | Today | New |
+| --- | --- | --- |
+| 1, line 1260 | 34 | **1** |
+| 2, line 2781 | 1 | 1 |
+| 3, line 1262 | 153 | **2** |
+
+It took 2.5 to 4 minutes per bug on 5 to 10 processes, so the product needs a time
+limit. Bug 1 also needed values assigned with `=` and read later in the same clocked
+process (B-06, #67), evaluated as of the line that reads them. That model
+reproduced the trace on every cycle checked.
+
+## The #125 fallback (C4-B), measured on the first set
 
 C4-B allows two rank-1 registers per bug if the second feeds the failed check.
 
