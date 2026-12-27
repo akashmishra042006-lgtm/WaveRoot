@@ -9,8 +9,10 @@ by the integration test at the end.
 from __future__ import annotations
 
 import os
+import pickle
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -20,7 +22,17 @@ from src.app.adapters import AdapterError, CausalContext, FixtureCausal
 from src.app.bounded import CausalCancelled, CausalTimeout, analyze_bounded
 from src.app.runner import RunRecord, RunStatus, SimRequest
 from src.app.service import AnalysisService
-from src.contracts import AnalysisStatus, ComparisonResult, load_mock_fixture
+from src.contracts import (
+    AnalysisStatus,
+    ComparisonMode,
+    ComparisonResult,
+    GoldenHeader,
+    GoldenRecord,
+    GoldenSignal,
+    GoldenTrace,
+    SamplingPhase,
+    load_mock_fixture,
+)
 
 REPO = Path(__file__).resolve().parent.parent.parent
 FIFO_MANIFEST = REPO / "benchmarks" / "case_01_fifo_wrap" / "manifest.json"
@@ -60,6 +72,22 @@ def test_report_crosses_the_process_boundary_unchanged(tmp_path: Path) -> None:
     expected = adapter.analyze(FAILURE, _record(tmp_path), [], CTX)
     got = analyze_bounded(adapter, FAILURE, _record(tmp_path), [], CTX, timeout_s=60)
     assert got == expected
+
+
+def test_a_golden_larger_than_a_pipe_buffer_reaches_the_child(tmp_path: Path) -> None:
+    """The child is still importing at the parent's first poll, so a request the
+    pipe cannot hold was never sent in full and the child waited until the limit."""
+    header = GoldenHeader(
+        type="metadata", schema_version=1, mode=ComparisonMode.CYCLE, clock="tb.clk", reset="tb.rst_n",
+        reset_active="0", sampling=SamplingPhase.SETTLED, signals=(GoldenSignal(name="q", path="tb.q", width=1),),
+    )
+    golden = GoldenTrace(header=header, records=tuple(
+        GoldenRecord(type="expected", epoch=0, cycle_index=i, values={"q": "0"}) for i in range(3000)))
+    context = replace(CTX, golden=golden)
+    assert len(pickle.dumps(context)) > 2 * 65_536
+    adapter = FixtureCausal(MOCK_FIXTURE)
+    got = analyze_bounded(adapter, FAILURE, _record(tmp_path), [], context, timeout_s=20)
+    assert got == adapter.analyze(FAILURE, _record(tmp_path), [], CTX)
 
 
 def test_works_from_a_caller_without_an_importable_main(tmp_path: Path) -> None:

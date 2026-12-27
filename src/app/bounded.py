@@ -92,22 +92,25 @@ def analyze_bounded(
         (adapter, failure, run, list(sources), context)
     )
     deadline = time.monotonic() + timeout_s
-    with tempfile.TemporaryFile() as err:
+    # The request goes through a file, not a pipe: it holds the golden, and
+    # ``communicate`` does not finish sending a large input after a timeout.
+    with tempfile.TemporaryFile() as err, tempfile.TemporaryFile() as stdin:
+        stdin.write(request)
+        stdin.seek(0)
         proc = subprocess.Popen(
             [sys.executable, "-c", _BOOTSTRAP],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err,
+            stdin=stdin, stdout=subprocess.PIPE, stderr=err,
         )
         try:
-            pending: bytes | None = request
             while True:
                 # A cancel wins over a result that arrives at the same time.
                 if cancel is not None and cancel.is_set():
                     raise CausalCancelled("cancelled during causal analysis")
                 try:
-                    out, _ = proc.communicate(pending, timeout=POLL_S)
+                    out, _ = proc.communicate(timeout=POLL_S)
                     break
                 except subprocess.TimeoutExpired:
-                    pending = None  # sent; a retry must not send it again
+                    pass
                 if time.monotonic() >= deadline:
                     raise CausalTimeout(f"causal analysis exceeded its {timeout_s:g} s limit and was stopped")
             if cancel is not None and cancel.is_set():
