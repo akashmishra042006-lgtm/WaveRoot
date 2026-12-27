@@ -168,6 +168,20 @@ to the core, so only the one-execution test is used.
 them, so this table is not evidence that it generalizes. The three bugs take about
 100 s together on four processes.
 
+**Sealed test: it did not generalize to the top 3.** The five sealed bugs (#88) ran
+once, on December 27, 2026, at tag `ranking-freeze-2026-12-27`. The raw report is
+`docs/sealed_picorv32/report.json`.
+
+| Sealed bug | Slice alone | With the repair ranking | Candidates |
+| --- | --- | --- | --- |
+| `heldout_01` | not in the top 10 | 13 | 68 |
+| `heldout_02` | not in the top 10 | 41 | 68 |
+| `heldout_03` | not in the top 10 | 10 | 33 |
+| `heldout_04` | not in the top 10 | not listed | 0 |
+| `heldout_05` | not in the top 10 | 5 | 18 |
+
+Top 1: 0 of 5. Top 3: 0 of 5. These bugs must not be used to tune the ranking.
+
 The Phase 2 path below has no golden, so this ranking never applies there.
 
 ## Phase 2 end to end (`e2e.py`, P3-05)
