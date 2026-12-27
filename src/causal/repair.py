@@ -15,9 +15,14 @@ condition: if it alone had behaved differently, would the outputs be right?
 Only the difference from the recorded trace is simulated. A signal whose driver
 is not modeled, or whose model does not reproduce the trace at every edge up to
 the failure, becomes ``x`` as soon as something it reads differs, and an output
-that is ``x`` never counts as a match. So a reported candidate really does
-repair the modeled run, and an unmodeled design yields fewer candidates, not
-wrong ones.
+that is ``x`` never counts as a match. State the model cannot follow (a latch, an
+asynchronous reset, a register on another or a disturbed clock, a block that is
+not analyzed) becomes ``x`` at that moment, not at the next edge, and stays ``x``.
+An operator that turns ``x`` into a known value, such as ``===``, gives ``x`` when
+what it reads is unknown because of the change. So a reported candidate repairs
+the modeled run, and an unmodeled design yields fewer candidates, not wrong ones.
+One gap is known: signals that a user function reads without taking them as
+arguments are not seen.
 
 The search is bounded by a count of driver evaluations, not by time, so the same
 inputs give the same answer on every machine. One-execution candidates are tried
@@ -37,8 +42,8 @@ from typing import Final
 
 from src.causal import expr as ir
 from src.causal import fourstate as fs
-from src.causal.ast_graph import DesignGraph, Driver, GuardedAssign
-from src.causal.fourstate import Tri, Vec
+from src.causal.ast_graph import DesignGraph, Driver, GuardedAssign, ProcessKind
+from src.causal.fourstate import BinaryOp, CaseFlavor, Tri, Vec
 from src.contracts import (
     ContractError,
     Diagnostic,
@@ -57,6 +62,10 @@ BEFORE: Final = SamplingPhase.BEFORE
 SETTLED: Final = SamplingPhase.SETTLED
 _MEMO_LIMIT: Final = 400_000
 _CONDITIONS: Final = (ir.GuardKind.IF, ir.GuardKind.TERNARY)
+_KNOWN_FROM_X: Final = (BinaryOp.CASE_EQ, BinaryOp.CASE_NE, BinaryOp.WILD_EQ, BinaryOp.WILD_NE)
+_CHECK_EVERY: Final = 4096  # driver evaluations or statements between two looks at the clock
+_HELD: Final = "-"  # a combinational bit that no assignment wrote: a latch holds its value
+_STATELESS: Final = (ProcessKind.CONTINUOUS, ProcessKind.PORT, ProcessKind.INSTANCE)
 
 Place = tuple[str, int, int]  # source id, first and last line
 Bit = int | str | None  # a result bit, "x" for all of them unknown, None for the condition
@@ -85,6 +94,10 @@ class _Stop(Exception):
         self.code = code
 
 
+class _Unsettled(Exception):
+    """Under this change a combinational loop oscillates, so it repairs nothing."""
+
+
 class _Spent(Exception):
     """``max_evaluations`` was reached."""
 
@@ -101,6 +114,7 @@ class _Step:
 
     value: Vec
     places: tuple[tuple[Place, int | None], ...]  # (place, result width), None for a condition
+    held: bool  # no assignment wrote some bit of a combinational signal
 
 
 @dataclass(slots=True)
@@ -123,6 +137,37 @@ def _reads(driver: Driver) -> set[str]:
             for operand in ir.guard_operands(guard):
                 found.update(ir.signals_of(operand))
     return found
+
+
+def _expressions(driver: Driver) -> Iterable[ir.Expr]:
+    for assign in driver.assigns:
+        todo = [assign.rhs, *assign.index_operands, *(e for g in assign.guards for e in ir.guard_operands(g))]
+        while todo:
+            expr = todo.pop()
+            yield expr
+            todo.extend(ir.children(expr))
+
+
+def _hides_reads(driver: Driver) -> bool:
+    """It holds a value whose own dependencies are not known."""
+    return any(isinstance(e, ir.Unsupported) and e.hidden for e in _expressions(driver))
+
+
+def _hides_unknown(driver: Driver) -> bool:
+    """An operator in it can turn ``x`` into a known value."""
+    return any(
+        (isinstance(e, ir.Convert) and e.two_state) or (isinstance(e, ir.Binary) and e.op in _KNOWN_FROM_X)
+        for e in _expressions(driver)
+    ) or any(g.flavor is CaseFlavor.CASEX for a in driver.assigns for g in a.guards)
+
+
+def _may_hold(driver: Driver) -> bool:
+    """An unmodeled driver that may keep an earlier value, so it need not recover with its inputs."""
+    if driver.edge_type is EdgeType.SEQUENTIAL:
+        return True
+    if driver.process in _STATELESS:
+        return False
+    return driver.unsupported is not None or not any(a.full_write and not a.guards for a in driver.assigns)
 
 
 def _supported(driver: Driver) -> bool:
@@ -194,6 +239,7 @@ class _Search:
             name: any(d.edge_type is EdgeType.SEQUENTIAL for d in found) for name, found in design.drivers.items()
         }
         self._clock_ok: dict[str, bool] = {}
+        self._statements = 0
         self._classify()
         self._connect(outputs)
         self.base: dict[tuple[str, int, SamplingPhase], Vec | None] = {}
@@ -215,8 +261,9 @@ class _Search:
         in_order: dict[str, Driver] = {}
         for name, found in self.design.drivers.items():
             driver = found[0]
-            if not any(d.assigns for d in found):
+            if not any(d.assigns for d in found) or any(_hides_reads(d) for d in found):
                 self.opaque.add(name)
+                continue
             if len(found) != 1 or not _supported(driver) or not self._clocked_here(driver):
                 continue
             if driver.edge_type is EdgeType.SEQUENTIAL and (driver.intermediate or any(a.blocking for a in driver.assigns)):
@@ -226,13 +273,41 @@ class _Search:
             elif driver.unsupported is None and not driver.intermediate:
                 self.drivers[name] = driver
         while True:
-            broken = [n for n, d in in_order.items() if any(m not in in_order for m in d.intermediate)]
+            broken = [
+                n for n, d in in_order.items()
+                if any(m not in in_order for m in d.intermediate) or self._shares_a_line(d, in_order)
+            ]
             if not broken:
                 break
             for name in broken:
                 del in_order[name]
         self.in_order = in_order
         self.drivers.update(in_order)
+
+    def _hidden(self, driver: Driver) -> list[str]:
+        """Every same-process variable the driver's value passes through, however many steps back."""
+        found: dict[str, None] = {}
+        todo = list(driver.intermediate)
+        while todo:
+            name = todo.pop()
+            if name not in found:
+                found[name] = None
+                todo.extend(m for d in self.design.drivers.get(name, ()) for m in d.intermediate)
+        return sorted(found)
+
+    @staticmethod
+    def _shares_a_line(driver: Driver, in_order: Mapping[str, Driver]) -> bool:
+        """A variable is written on the line that reads it (a loop, or two statements).
+
+        Statements are ordered by line, so which of them ran first is not known.
+        """
+        for assign in driver.assigns:
+            spans = {assign.span, *(g.span for g in assign.guards)}
+            read = {s for e in (assign.rhs, *(o for g in assign.guards for o in ir.guard_operands(g))) for s in ir.signals_of(e)}
+            for name in read.intersection(driver.intermediate):
+                if any(other is not assign and other.span in spans for other in in_order[name].assigns):
+                    return True
+        return False
 
     def _clocked_here(self, driver: Driver) -> bool:
         """Registers must change only at the rising edges the golden values are indexed by."""
@@ -254,12 +329,16 @@ class _Search:
         self.reads: dict[str, frozenset[str]] = {}
         for name, found in self.design.drivers.items():
             reads = set().union(*(_reads(d) for d in found))
-            for hidden in self.in_order[name].intermediate if name in self.in_order else ():
-                reads |= _reads(self.in_order[hidden])
+            for hidden in {h for d in found for h in self._hidden(d)}:
+                reads = reads.union(*(_reads(d) for d in self.design.drivers.get(hidden, ())))
             self.reads[name] = frozenset(reads)
+        self.clocks = {
+            name: frozenset(d.clock.signal for d in found if d.clock is not None) for name, found in self.design.drivers.items()
+        }
         cone, todo = set(outputs), list(outputs)
         while todo:
-            for name in self.reads.get(todo.pop(), ()):
+            current = todo.pop()
+            for name in self.reads.get(current, frozenset()) | self.clocks.get(current, frozenset()):
                 if name not in cone:
                     cone.add(name)
                     todo.append(name)
@@ -269,9 +348,9 @@ class _Search:
         self.readers: dict[str, list[str]] = defaultdict(list)
         for name, names in self.reads.items():
             if name in cone:
-                for read in names:
+                for read in sorted(names | self.clocks[name]):
                     self.readers[read].append(name)
-        self.level: dict[str, int] = {}
+        self.level: dict[str, int] = {name: 0 for name, sequential in self.sequential.items() if sequential}
         for name in self.reads:
             if not self.sequential[name]:
                 self._rank_level(name)
@@ -287,13 +366,40 @@ class _Search:
                         keys[_place(guard.span), True] = None
             for key in keys:
                 self.owners[key].append(name)
+        # What else a changed line writes. The model cannot say to what value.
+        for name in sorted(cone.intersection(self.design.drivers).difference(self.drivers)):
+            spots = {
+                (_place(span), condition)
+                for d in self.design.drivers[name] for a in d.assigns
+                for span, condition in ((a.span, False), *((g.span, True) for g in a.guards)) if span is not None
+            }
+            for spot in sorted(spots):
+                self.owners[spot].append(name)
+        self.fragile = {
+            name for name, driver in self.drivers.items()
+            if any(_hides_unknown(d) for d in (driver, *(self.in_order[m] for m in self._hidden(driver) if m in self.in_order)))
+        }
+        # Signals that, once disturbed, are unknown for the rest of the run.
+        self.sticky = set(self.opaque)
+        for name in cone.intersection(self.design.drivers).difference(self.drivers):
+            if any(_may_hold(d) for d in self.design.drivers[name]):
+                self.sticky.add(name)
+        for name, driver in self.drivers.items():
+            if self.sequential[name] and any(self._racy(driver, read) for read in self.reads[name]):
+                self.sticky.add(name)
+
+    def _racy(self, driver: Driver, read: str) -> bool:
+        """``read`` is written with ``=`` at a clock edge by another process: either may run first."""
+        return self.sequential.get(read, False) and any(
+            d.span != driver.span and any(a.blocking for a in d.assigns) for d in self.design.drivers[read]
+        )
 
     def _rank_level(self, name: str) -> None:
         """Longest combinational path to ``name``; members of a loop get an arbitrary order."""
         stack: list[tuple[str, bool]] = [(name, False)]
         while stack:
             current, done = stack.pop()
-            inputs = [r for r in self.reads[current] if r in self.reads and not self.sequential[r]]
+            inputs = [r for r in sorted(self.reads[current]) if r in self.reads and not self.sequential[r]]
             if done:
                 self.level[current] = 1 + max((self.level[r] for r in inputs), default=0)
             elif current not in self.level:
@@ -319,7 +425,7 @@ class _Search:
     def step(self, name: str, look: ir.Lookup, change: _Change | None) -> _Step:
         """One evaluation of the driver of ``name``. Combinational drivers start from ``x``."""
         self.evaluations += 1
-        if self.evaluations % 4096 == 0:
+        if self.evaluations % _CHECK_EVERY == 0:
             self._check_time()
         old = look(name) if self.sequential[name] else None
         values = tuple(None if v is None else v.bits for v in map(look, self.order[name]))
@@ -329,8 +435,9 @@ class _Search:
             if len(self.memo) >= _MEMO_LIMIT:
                 self.memo.clear()
             places: dict[tuple[Place, int | None], None] = {}
-            bits = self._run(self.drivers[name], look, old, change, None, places)
-            found = self.memo[key] = _Step(Vec(bits), tuple(places))
+            start = _HELD * self.design.signals[name].width if not self.sequential[name] else None
+            bits = self._run(self.drivers[name], look, old, change, None, places, {}, start)
+            found = self.memo[key] = _Step(Vec(bits.replace(_HELD, "x")), tuple(places), _HELD in bits)
         return found
 
     def _run(
@@ -341,19 +448,27 @@ class _Search:
         change: _Change | None,
         before: tuple[int, int] | None,
         places: dict[tuple[Place, int | None], None] | None,
+        done: dict[tuple[str, int, int], Vec],
+        start: str | None = None,
     ) -> str:
-        """Execute the driver's assignments in order; stop at line ``before`` if given."""
+        """Execute the driver's assignments in order; stop at line ``before`` if given.
+
+        ``done`` holds the same-process values already computed in this evaluation.
+        """
         width = self.design.signals[driver.target].width
-        bits = old.bits if old is not None else "x" * width
+        bits = start if start is not None else old.bits if old is not None else "x" * width
         for assign in driver.assigns:
             span = assign.span
             assert span is not None
+            self._statements += 1
+            if self._statements % _CHECK_EVERY == 0:
+                self._check_time()
             if before is not None and (span.line, span.end_line) >= before:
                 break
             runs = Tri.TRUE
             for guard in assign.guards:
                 spot = guard.span or span
-                verdict = self._holds(guard, self._as_of(driver, spot, look, change))
+                verdict = self._holds(guard, self._as_of(driver, spot, look, change, done))
                 if guard.kind in _CONDITIONS and guard.span is not None:
                     if places is not None:
                         places[_place(guard.span), None] = None
@@ -364,7 +479,7 @@ class _Search:
                     break
             if runs is Tri.FALSE:
                 continue
-            value = self._value(assign, self._as_of(driver, span, look, change))
+            value = self._value(assign, self._as_of(driver, span, look, change, done))
             if places is not None:
                 places[_place(span), len(value)] = None
             if change is not None and change.place == _place(span):
@@ -399,7 +514,10 @@ class _Search:
             found = self.values[seen] = ir.evaluate(assign.rhs, look).bits
         return found
 
-    def _as_of(self, driver: Driver, span: SourceSpan, look: ir.Lookup, change: _Change | None) -> ir.Lookup:
+    def _as_of(
+        self, driver: Driver, span: SourceSpan, look: ir.Lookup, change: _Change | None,
+        done: dict[tuple[str, int, int], Vec],
+    ) -> ir.Lookup:
         """What a statement at ``span`` reads: same-process ``=`` writes above it have happened."""
         if not driver.intermediate:
             return look
@@ -408,14 +526,19 @@ class _Search:
         def seen(name: str) -> Vec | None:
             if name not in hidden:
                 return look(name)
-            return Vec(self._run(self.in_order[name], look, look(name), change, (span.line, span.end_line), None))
+            key = (name, span.line, span.end_line)
+            if key not in done:
+                done[key] = Vec(self._run(self.in_order[name], look, look(name), change, key[1:], None, done))
+            return done[key]
 
         return seen
 
     def _defined(self, name: str, value: Vec, edge: int, phase: SamplingPhase) -> Vec:
         """Keep the traced bit where the model gives ``x`` with or without the change.
 
-        A two-state simulator records some 0 or 1 for an ``'bx`` assignment.
+        A two-state simulator records some 0 or 1 for an ``'bx`` assignment. Valid
+        only while nothing the driver reads differs: the ``x`` may stand for a value
+        the model does not compute, and that value could be another one now.
         """
         known = self.undefined.get((name, edge, phase))
         if known is None or "x" not in value.bits:
@@ -429,14 +552,23 @@ class _Search:
         hidden = [n for n in self.drivers if self.sequential[n] and self.recorded(n, 0, BEFORE) is None]
         for name in hidden:  # e.g. memory words the trace leaves out: simulated from unknown
             self.base[name, 0, BEFORE] = self._unknown(name)
+        # In order, so that a long chain the trace leaves out does not recurse once per signal.
+        absent = [n for n in self.drivers if not self.sequential[n] and self._is_absent(n)]
+        absent.sort(key=lambda n: (self.level[n], n))
         for edge in range(last + 1):
+            for name in absent:
+                self.recorded(name, edge, BEFORE)
             look = self._look({}, edge, BEFORE)
             new = {n: self.step(n, look, None).value for n in hidden}
             for name, value in new.items():
                 self.base[name, edge, SETTLED] = value
                 self.base[name, edge + 1, BEFORE] = value
+            for name in absent:
+                self.recorded(name, edge, SETTLED)
         for name in list(self.drivers):
             if not self._agrees(name, last):
+                if any(_may_hold(d) for d in self.design.drivers[name]):
+                    self.sticky.add(name)
                 del self.drivers[name]
         for name in self.drivers:
             for edge in range(last + 1):
@@ -446,6 +578,13 @@ class _Search:
                     self.cycles[item[0]].add(edge)
                     self.live[edge][item] = None
 
+    def _is_absent(self, name: str) -> bool:
+        try:
+            self.provider.get_signal_decl(f"{self.scope}.{name}")
+        except ContractError:
+            return True
+        return False
+
     def _agrees(self, name: str, last: int) -> bool:
         sequential = self.sequential[name]
         for edge in range(last + 1):
@@ -453,6 +592,8 @@ class _Search:
             for phase in (SETTLED,) if sequential else (BEFORE, SETTLED):
                 step = self.step(name, self._look({}, edge, BEFORE if sequential else phase), None)
                 active.update(place for place, width in step.places if width is not None)
+                if step.held:
+                    self.sticky.add(name)
                 mine, traced = step.value.bits, self.recorded(name, edge, phase)
                 if traced is None or len(mine) != len(traced.bits):
                     return False
@@ -477,14 +618,19 @@ class _Search:
     def _settle(
         self, state: Mapping[str, Vec], edge: int, phase: SamplingPhase, roots: Iterable[str], change: _Change | None
     ) -> dict[str, Vec]:
-        """Every signal that differs from the trace, given the registers that differ."""
+        """Every signal that differs from the trace, given the state that differs."""
         changed = dict(state)
         owners = {r for r in roots if not self.sequential[r]}
+        if not changed and not owners:
+            return changed
         heap: list[tuple[int, str]] = []
         queued: set[str] = set()
 
-        def push(name: str) -> None:
-            if name not in queued and not self.sequential[name]:
+        def push(name: str, source: str | None = None) -> None:
+            # A register changes between edges only if its clock moves or it is not modeled as one.
+            if self.sequential[name] and name not in self.sticky and source not in self.clocks[name]:
+                return
+            if name not in queued:
                 queued.add(name)
                 heapq.heappush(heap, (self.level[name], name))
 
@@ -492,10 +638,9 @@ class _Search:
             push(name)
         for source in state:
             for name in self.readers.get(source, ()):
-                push(name)
-        if changed or owners:
-            for name in self.opaque:
-                push(name)
+                push(name, source)
+        for name in self.opaque:
+            push(name)
         look = self._look(changed, edge, phase)
         rounds = 0
         while heap:
@@ -503,15 +648,19 @@ class _Search:
             queued.discard(name)
             rounds += 1
             if rounds > 20 * len(self.reads):
-                raise _Stop("REPAIR_NOT_APPLICABLE", "a combinational loop does not settle")
+                raise _Unsettled
             traced = self.recorded(name, edge, phase)
-            if name in self.drivers:
-                step = self.step(name, look, change if name in owners else None)
-                value: Vec | None = self._defined(name, step.value, edge, phase)
-            elif name in self.opaque or not self.reads[name].isdisjoint(changed):
-                value = self._unknown(name)
+            disturbed = not self.reads[name].isdisjoint(changed)
+            value: Vec | None
+            if self.sequential[name] or name in self.sticky or name not in self.drivers:
+                lost = (
+                    name in self.opaque or (name in state and name in self.sticky)
+                    or not self.clocks[name].isdisjoint(changed)
+                    or ((disturbed or name in owners) and (name in self.sticky or name not in self.drivers))
+                )
+                value = self._unknown(name) if lost else changed.get(name, traced) if self.sequential[name] else traced
             else:
-                value = traced
+                value = self._evaluate(name, look, change if name in owners else None, changed, disturbed, edge, phase)
             if value == changed.get(name, traced):
                 continue
             if value is None or value == traced:
@@ -519,27 +668,43 @@ class _Search:
             else:
                 changed[name] = value
             for reader in self.readers.get(name, ()):
-                push(reader)
+                push(reader, name)
         return changed
+
+    def _evaluate(
+        self, name: str, look: ir.Lookup, change: _Change | None, changed: Mapping[str, Vec], disturbed: bool,
+        edge: int, phase: SamplingPhase,
+    ) -> Vec:
+        """The modeled driver's value under a difference."""
+        if disturbed and name in self.fragile and any(
+            r in changed and "x" in changed[r].bits for r in self.order[name]
+        ):
+            return self._unknown(name)
+        value = self.step(name, look, change).value
+        return value if disturbed else self._defined(name, value, edge, phase)
+
+    def _kept(self, state: Mapping[str, Vec], settled: Mapping[str, Vec]) -> dict[str, Vec]:
+        """``state`` and what was lost while the signals settled, which the next edge does not bring back."""
+        return {**state, **{n: v for n, v in settled.items() if n in self.sticky or self.sequential.get(n)}}
 
     def _clock(
         self, before: Mapping[str, Vec], edge: int, roots: Iterable[str], change: _Change | None
     ) -> dict[str, Vec]:
-        """Registers that differ after ``edge``."""
+        """State that differs after ``edge``."""
         owners = {r for r in roots if self.sequential[r]}
-        names = owners | {n for n in before if self.sequential.get(n)}
+        names = owners | {n for n in before if self.sequential.get(n) or n in self.sticky}
         for source in before:
             names.update(n for n in self.readers.get(source, ()) if self.sequential[n])
-        if before:
+        if before or owners:
             names.update(n for n in self.opaque if self.sequential[n])
         look = self._look(before, edge, BEFORE)
         after: dict[str, Vec] = {}
-        for name in names:
-            if name in self.drivers:
-                step = self.step(name, look, change if name in owners else None)
-                value = self._defined(name, step.value, edge, SETTLED)
-            else:
+        for name in sorted(names):
+            if name not in self.drivers or name in self.sticky or not self.clocks[name].isdisjoint(before):
                 value = self._unknown(name)
+            else:
+                disturbed = name in before or not self.reads[name].isdisjoint(before)
+                value = self._evaluate(name, look, change if name in owners else None, before, disturbed, edge, SETTLED)
             if value != self.recorded(name, edge, SETTLED):
                 after[name] = value
         return after
@@ -563,7 +728,7 @@ class _Search:
         state: dict[str, Vec] = {}
         for edge in range(last + 1):
             if change.bit is not None and not state and not any(
-                change.place in self.active[n, edge] for n in owners if n in self.drivers
+                n not in self.drivers or change.place in self.active[n, edge] for n in owners
             ):
                 if self._verdict({}, edge) is not Tri.TRUE:
                     return False
@@ -572,16 +737,30 @@ class _Search:
             if self.phase is BEFORE and self._verdict(before, edge) is not Tri.TRUE:
                 return False
             state = self._clock(before, edge, owners, change)
-            if self.phase is SETTLED and self._verdict(self._settle(state, edge, SETTLED, owners, change), edge) is not Tri.TRUE:
+            settled = self._settle(state, edge, SETTLED, owners, change)
+            if self.phase is SETTLED and self._verdict(settled, edge) is not Tri.TRUE:
                 return False
+            state = self._kept(state, settled)
         return True
+
+    def _tried_always(self, change: _Change, last: int) -> bool:
+        try:
+            return self._always(change, last)
+        except _Unsettled:
+            return False
+
+    def _tried(self, change: _Change, edges: tuple[int, ...], last: int) -> Tri:
+        try:
+            return self._during(change, edges, last)
+        except _Unsettled:
+            return Tri.UNKNOWN
 
     def _during(self, change: _Change, edges: tuple[int, ...], last: int) -> Tri:
         """Whether the change, applied at ``edges`` only, repairs the run up to ``last``.
 
         A combinational result settles after an edge and is still there before the next.
         """
-        owners = [n for n in self.owners[change.place, change.bit is None] if n in self.drivers]
+        owners = self.owners[change.place, change.bit is None]
         chosen, state = set(edges), dict[str, Vec]()
         for edge in range(edges[0], last + 1):
             held = owners if edge - 1 in chosen else ()
@@ -590,10 +769,10 @@ class _Search:
                 return verdict
             now = owners if edge in chosen else ()
             state = self._clock(before, edge, now, change)
-            if self.phase is SETTLED:
-                after = self._settle(state, edge, SETTLED, now, change) if state or now else {}
-                if (verdict := self._verdict(after, edge)) is not Tri.TRUE:
-                    return verdict
+            after = self._settle(state, edge, SETTLED, now, change) if state or now else {}
+            if self.phase is SETTLED and (verdict := self._verdict(after, edge)) is not Tri.TRUE:
+                return verdict
+            state = self._kept(state, after)
             if edge > edges[-1] and not state and edge < last:
                 return Tri.FALSE  # the difference died out, so the failure is unchanged
         return Tri.TRUE
@@ -661,15 +840,15 @@ class _Search:
             for event in sorted(events, key=lambda ev: (-ev[-1], len(ev))):
                 self._spend()
                 if kind is None:
-                    if self._during(_Change(place, None), event, self.failing) is Tri.TRUE:
+                    if self._tried(_Change(place, None), event, self.failing) is Tri.TRUE:
                         return True
                     continue
                 # If even an unknown result leaves the failure in place, no bit can repair it.
-                if self._during(_Change(place, "x"), event, self.failing) is Tri.FALSE:
+                if self._tried(_Change(place, "x"), event, self.failing) is Tri.FALSE:
                     continue
                 for bit in range(max(w for w in widths if w is not None)):
                     self._spend()
-                    if self._during(_Change(place, bit), event, self.failing) is Tri.TRUE:
+                    if self._tried(_Change(place, bit), event, self.failing) is Tri.TRUE:
                         return True
         return False
 
@@ -681,7 +860,7 @@ class _Search:
             bits: Iterable[Bit] = (None,) if condition else range(max(widths, default=0))
             for bit in bits:
                 self._spend()
-                if self._always(_Change(place, bit), last):
+                if self._tried_always(_Change(place, bit), last):
                     found.every.setdefault(place, []).append(bit)
 
     def _candidates(self, found: _Found) -> tuple[RepairCandidate, ...]:

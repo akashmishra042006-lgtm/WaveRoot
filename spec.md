@@ -493,6 +493,12 @@ range, unavailable. No method returns a placeholder for a failed query.
 - The search simulates only the difference from the recorded trace. A signal
   whose driver is unmodeled, or whose model does not reproduce the trace, becomes
   `x` once something it reads differs, and an expected value never matches `x`.
+  State the model cannot follow (a latch, an asynchronous reset, a register on
+  another or a disturbed clock, a block that is not analyzed) becomes `x` at once
+  and stays `x`. A signal that is unknown because of the change also gives `x`
+  through operators that would turn `x` into a known value, such as `===`. So a
+  line can be missing from the candidates because the model is limited; its
+  absence is not evidence that the line is correct.
 - Candidates that repair one execution rank first, those active in the fewest
   cycles first, then by `slice_rank`. When the failing value has `x` or `z` bits
   the slice's order stands instead, because inverting a bit cannot turn `x` into

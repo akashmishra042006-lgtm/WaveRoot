@@ -1248,7 +1248,7 @@ class _Lowerer:
                 f"pattern or multi-clause condition at {self._where(statement.sourceRange.start)} "
                 "is not evaluated; both branches are kept.",
             )
-            predicate = ir.Const(1, False, "x")
+            predicate = ir.Unsupported(1, False, "pattern condition", (), hidden=True)
             kind = ir.GuardKind.UNSUPPORTED
             text = "pattern condition"
             span = self._span(statement.sourceRange)
@@ -1348,7 +1348,7 @@ class _Lowerer:
             value = rhs
             if target.rhs_offset != 0 or target.width != rhs.width:
                 if isinstance(rhs, ir.Unsupported):
-                    value = ir.Unsupported(target.width, False, rhs.what, rhs.operands)
+                    value = ir.Unsupported(target.width, False, rhs.what, rhs.operands, rhs.hidden)
                 else:
                     label = f"[{rhs.width - target.rhs_offset - 1}-:{target.width}]"
                     value = ir.PartSelect(target.width, False, rhs, target.rhs_offset, label)
@@ -1466,12 +1466,19 @@ class _Lowerer:
         )
         assignments: list[ast.AssignmentExpression] = []
         reads: dict[str, ir.Expr] = {}
+        hidden = False
+        start, end = statement.sourceRange.start.offset, statement.sourceRange.end.offset
 
         def visit(node: object) -> None:
+            nonlocal hidden
             if isinstance(node, ast.AssignmentExpression):
                 assignments.append(node)
-            elif isinstance(node, ast.NamedValueExpression):
-                for ref in _signal_refs(self._lower_named(node, quiet=True)):
+            elif isinstance(node, (ast.NamedValueExpression, ast.HierarchicalValueExpression)):
+                value = self._lower_named(node, quiet=True)
+                # A variable of the loop itself gets its value from reads that are listed.
+                if isinstance(value, ir.Unsupported) and value.hidden:
+                    hidden = hidden or not start <= node.symbol.location.offset < end
+                for ref in _signal_refs(value):
                     reads.setdefault(ref.signal, ref)
 
         statement.visit(visit)
@@ -1492,7 +1499,7 @@ class _Lowerer:
                     GuardedAssign(
                         target=target.signal,
                         full_write=False,
-                        rhs=ir.Unsupported(target.width, False, f"{what} statement", operands),
+                        rhs=ir.Unsupported(target.width, False, f"{what} statement", operands, hidden),
                         guards=(*guards, *target.guards, guard),
                         index_operands=(),
                         blocking=not assignment.isNonBlocking,
@@ -1717,7 +1724,7 @@ class _Lowerer:
 
     def _aggregate_name(self, expression: ast.Expression) -> str | None:
         """Flattened name of a variable or an unpacked struct field chain, ``s.inner.f``."""
-        if isinstance(expression, ast.NamedValueExpression):
+        if isinstance(expression, (ast.NamedValueExpression, ast.HierarchicalValueExpression)):
             return self._relative(expression.symbol)
         if (
             isinstance(expression, ast.MemberAccessExpression)
@@ -1764,7 +1771,7 @@ class _Lowerer:
         return ir.Const(lowered.width, lowered.signed, value.bits)
 
     def _lower_raw(self, expression: ast.Expression) -> ir.Expr:
-        if isinstance(expression, ast.NamedValueExpression):
+        if isinstance(expression, (ast.NamedValueExpression, ast.HierarchicalValueExpression)):
             return self._lower_named(expression)
         if isinstance(expression, ast.EmptyArgumentExpression) and self._port_value is not None:
             # The right-hand side of an output port connection: the child port's value.
@@ -1832,7 +1839,7 @@ class _Lowerer:
             return self._lvalue
         return self._unsupported(expression, expression.kind.name, width, signed)
 
-    def _lower_named(self, expression: ast.NamedValueExpression, quiet: bool = False) -> ir.Expr:
+    def _lower_named(self, expression: ast.NamedValueExpression | ast.HierarchicalValueExpression, quiet: bool = False) -> ir.Expr:
         symbol = expression.symbol
         info = _integral(expression.type)
         if isinstance(symbol, (ast.ParameterSymbol, ast.EnumValueSymbol)):
@@ -1874,7 +1881,7 @@ class _Lowerer:
                 f"{what} at {self._where(expression.sourceRange.start)} is not a signal of the "
                 "analyzed module; its value is treated as unknown.",
             )
-        return ir.Unsupported(width, signed, what, ())
+        return ir.Unsupported(width, signed, what, (), hidden=True)
 
     def _lower_ternary(
         self, expression: ast.ConditionalExpression, width: int, signed: bool
@@ -2112,12 +2119,16 @@ class _Lowerer:
         self, expression: ast.Expression, what: str, width: int, signed: bool = False
     ) -> ir.Expr:
         operands: dict[str, ir.Expr] = {}
+        hidden = False
 
         def visit(node: object) -> None:
+            nonlocal hidden
             if isinstance(node, ast.CallExpression):
                 self._check_call(node)
-            elif isinstance(node, ast.NamedValueExpression):
-                for ref in _signal_refs(self._lower_named(node, quiet=True)):
+            elif isinstance(node, (ast.NamedValueExpression, ast.HierarchicalValueExpression)):
+                value = self._lower_named(node, quiet=True)
+                hidden = hidden or (isinstance(value, ir.Unsupported) and value.hidden)
+                for ref in _signal_refs(value):
                     operands.setdefault(ref.signal, ref)
 
         expression.visit(visit)
@@ -2126,7 +2137,7 @@ class _Lowerer:
             f"{what} at {self._where(expression.sourceRange.start)} is not evaluated; its "
             "value is treated as unknown and every signal it reads is kept.",
         )
-        return ir.Unsupported(width, signed, what, tuple(operands.values()))
+        return ir.Unsupported(width, signed, what, tuple(operands.values()), hidden)
 
     # ---- source locations ----------------------------------------------
 
