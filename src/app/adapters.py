@@ -16,6 +16,7 @@ are labeled by ``kind`` so nothing synthetic can pass for analysis:
 
 from __future__ import annotations
 
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,6 +29,7 @@ from src.contracts import (
     ComparisonMode,
     ComparisonResult,
     ContractError,
+    Diagnostic,
     FailureAnchor,
     GoldenTrace,
     load_mock_fixture,
@@ -191,9 +193,10 @@ class TrackBCausal:
     kind: AdapterKind = "analysis"
 
     def __init__(self, *, repair_time_limit_s: float | None = None) -> None:
-        """``repair_time_limit_s`` stops the repair search, keeping the report in
-        the slice's order. Set it below the step's own limit, which kills the
-        child process and loses the report."""
+        """``repair_time_limit_s`` stops the repair search that long after ``analyze``
+        starts, keeping the report in the slice's order. Reading the trace and
+        slicing count, so set it below the step's own limit, which kills the child
+        process and loses the report."""
         self.repair_time_limit_s = repair_time_limit_s
 
     def analyze(
@@ -203,6 +206,7 @@ class TrackBCausal:
         sources: Sequence[Path],
         context: CausalContext,
     ) -> CausalReport:
+        started = time.monotonic()
         # Imported here so the fixture-only and comparison-only paths do not
         # load the engine.
         from src.causal import DesignError, RepairOptions, SliceOptions, analyze_failure
@@ -224,14 +228,18 @@ class TrackBCausal:
         except (OSError, ValueError) as exc:
             raise AdapterError(f"cannot read the trace for causal analysis: {exc}") from exc
         assert context.top and context.dut_instance and context.reset_path and context.reset_active
-        expected = None
+        expected, no_search = None, None
         if context.golden is not None and failure.mode is ComparisonMode.CYCLE:
             try:
                 expected = expected_run(provider, context.golden)
-            except ContractError:
-                expected = None  # an ambiguous clock or reset; the slice does not need the golden
+            except ContractError as exc:  # an ambiguous clock or reset; the slice does not need the golden
+                no_search = Diagnostic(
+                    code="REPAIR_NOT_APPLICABLE",
+                    message=f"the golden values cannot be placed on the trace: {exc}; suspects keep the slice's order",
+                )
+        limit = self.repair_time_limit_s
         try:
-            return analyze_failure(
+            report = analyze_failure(
                 failure,
                 provider,
                 list(sources),
@@ -243,7 +251,10 @@ class TrackBCausal:
                     case_id=context.case_id,
                 ),
                 expected=expected,
-                repair=RepairOptions(open_loop=context.open_loop, time_limit_s=self.repair_time_limit_s),
+                repair=RepairOptions(open_loop=context.open_loop, deadline=None if limit is None else started + limit),
             )
         except DesignError as exc:
             raise AdapterError(f"the design could not be analyzed: {exc}") from exc
+        if no_search is None:
+            return report
+        return report.model_copy(update={"diagnostics": (*report.diagnostics, no_search)})

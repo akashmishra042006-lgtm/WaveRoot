@@ -1095,9 +1095,13 @@ class CausalReport(ContractModel):
             raise ValueError("repair candidate: unknown source")
         if not set(places) <= {suspect.location for suspect in self.suspects}:
             raise ValueError("every repair candidate must also be a suspect")
+        on_candidates = [s.location for s in self.suspects if s.location in set(places)]
+        if len(on_candidates) != len(places):
+            raise ValueError("a repair candidate's line must be one suspect")
         ranks = [c.slice_rank for c in self.repairs.candidates if c.slice_rank is not None]
-        if len(set(ranks)) != len(ranks) or any(rank > len(self.suspects) for rank in ranks):
-            raise ValueError("repair candidate slice ranks must be distinct suspect ranks")
+        listed = len(self.suspects) - (len(places) - len(ranks))  # the others were added by the search
+        if len(set(ranks)) != len(ranks) or any(rank > listed for rank in ranks):
+            raise ValueError("repair candidate slice ranks must be distinct ranks among the suspects the slice listed")
 
 
 # --------------------------------------------------------------------------

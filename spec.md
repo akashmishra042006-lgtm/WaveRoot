@@ -499,11 +499,15 @@ range, unavailable. No method returns a placeholder for a failed query.
   a value. The other suspects follow in the backward
   slice's order. `slice_rank` is the candidate's rank by the slice alone, so that
   order can always be rebuilt (`src/repair_order.py`). Every candidate is a
-  suspect; one the slice did not list gets a node at the failing observation and
-  no edges. The candidate assertion is still built from the slice's first suspect.
-- When the search cannot run, or hits its time limit, `repairs` is absent and a
-  `REPAIR_*` diagnostic says why; the slice's order stands. When it hits its
-  evaluation limit, `complete` is false.
+  suspect, and its line is one suspect only; one the slice did not list gets a
+  node at the failing observation and no edges. `slice_rank` values are distinct
+  ranks among the suspects the slice listed. The candidate assertion is still built from the slice's first suspect.
+- When a cycle-mode golden is available but the search cannot run, or hits its
+  time limit, `repairs` is absent and a `REPAIR_*` diagnostic says why; the
+  slice's order stands. The product counts that limit from the start of the
+  causal step, not of the search. When the search hits its evaluation limit,
+  `complete` is false: the most preferred candidates were tried first, but a line
+  that is not listed may not have been tried.
 
 ## 13. Four-state validation
 
@@ -1050,10 +1054,15 @@ signature); it is not analysis output.
 6. **Ranking a batch together.** Localized reports of the same RTL (equal set of
    source paths and hashes) in one batch are ranked together before signing
    (`src/repair_order.py`). First come lines where one same `every_execution`
-   change repairs every run; if there is none, lines that repair every run in
-   `one_execution`, by the smallest mean share of active cycles; if there is
-   none, or any of those reports has no `repairs`, each run keeps the slice's
-   order. So a run's signature can depend on the other runs of that RTL in the
+   change repairs every run. If there is none, lines that repair every run in
+   `one_execution` come first, but only when each run's own best such line is
+   among them: a line near the output can repair one execution of any bug behind
+   it, so it must not join runs whose best lines do not repair each other. Both
+   kinds are ordered by the smallest mean share of active cycles, then by the
+   smallest sum of slice ranks, so every run gets the same order. If there is no
+   such line, or any of those reports has no `repairs` or an incomplete one, each
+   run keeps the slice's order. If ranking them together fails, each keeps its own
+   first signature and its `detail` says so. So a run's signature can depend on the other runs of that RTL in the
    batch. Saved reports are not rewritten, and may show another first suspect
    than their cluster.
 

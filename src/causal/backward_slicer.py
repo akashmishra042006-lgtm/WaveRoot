@@ -164,6 +164,7 @@ def analyze_failure(
     search, notes = find_repairs(
         design, provider, expected,
         failure_time_ps=failure.observation.time_ps, trace_scope=options.trace_scope, options=repair,
+        slice_ranks={s.location: s.rank for s in report.suspects if s.location is not None},
     )
     return _with_repairs(report, provider, search, notes)
 

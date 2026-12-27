@@ -21,9 +21,9 @@ wrong ones.
 
 The search is bounded by a count of driver evaluations, not by time, so the same
 inputs give the same answer on every machine. One-execution candidates are tried
-in the order they are ranked (least active first), so a stopped search still
-holds the best of them. ``time_limit_s`` is a safety net: when it is hit, nothing
-is reported at all.
+in the order they are ranked (least active first, then by the slice's rank), so a
+stopped search still holds the best of them. ``deadline`` is a safety net: when it
+is passed, nothing is reported at all.
 """
 
 from __future__ import annotations
@@ -64,12 +64,17 @@ Bit = int | str | None  # a result bit, "x" for all of them unknown, None for th
 
 @dataclass(frozen=True, slots=True)
 class RepairOptions:
-    """``open_loop`` must be declared by the caller, never inferred."""
+    """``open_loop`` must be declared by the caller, never inferred.
+
+    ``deadline`` is a ``time.monotonic()`` value; ``time_limit_s`` counts from the
+    start of the search. Whichever comes first applies.
+    """
 
     open_loop: bool = False
     window: int = 40
     max_evaluations: int = 4_000_000
     time_limit_s: float | None = None
+    deadline: float | None = None
 
 
 class _Stop(Exception):
@@ -132,10 +137,16 @@ def find_repairs(
     failure_time_ps: int,
     trace_scope: str,
     options: RepairOptions,
+    slice_ranks: Mapping[SourceSpan, int] | None = None,
 ) -> tuple[RepairSearch | None, tuple[Diagnostic, ...]]:
-    """The search's result, or None (with the reason) when it could not run."""
+    """The search's result, or None (with the reason) when it could not run.
+
+    ``slice_ranks`` orders lines that were active equally often, as the final
+    ranking does.
+    """
+    ranks = {_place(span): rank for span, rank in (slice_ranks or {}).items()}
     try:
-        search = _Search(design, provider, expected, failure_time_ps, trace_scope, options)
+        search = _Search(design, provider, expected, failure_time_ps, trace_scope, options, ranks)
         return search.run()
     except _Stop as stop:
         return None, (Diagnostic(code=stop.code, message=f"{stop}; suspects keep the slice's order"),)
@@ -150,11 +161,17 @@ class _Search:
         failure_time_ps: int,
         scope: str,
         options: RepairOptions,
+        slice_ranks: Mapping[Place, int],
     ) -> None:
+        self.slice_ranks = slice_ranks
         self.design, self.provider, self.scope, self.options = design, provider, scope, options
         self.phase = expected.phase
         self.times = expected.edges
-        self.deadline = None if options.time_limit_s is None else time.monotonic() + options.time_limit_s
+        limits = [] if options.deadline is None else [options.deadline]
+        if options.time_limit_s is not None:
+            limits.append(time.monotonic() + options.time_limit_s)
+        self.deadline = min(limits, default=None)
+        self._check_time()
         self.evaluations = 0
         if failure_time_ps not in self.times:
             raise _Stop("REPAIR_NOT_APPLICABLE", "the failure is not at a recorded rising clock edge")
@@ -620,10 +637,11 @@ class _Search:
         return sorted(e for e in self.cycles[place] if e <= self.failing)
 
     def _by_activity(self) -> list[tuple[Place, list[int]]]:
-        """Places active within ``window`` cycles of the failure, least active first."""
+        """Places active within ``window`` cycles of the failure, in the order they are ranked."""
+        last = len(self.slice_ranks) + 1
         found = [(place, self._up_to_failure(place)) for place in self.cycles]
         recent = [(p, edges) for p, edges in found if edges and edges[-1] >= self.failing - self.options.window]
-        return sorted(recent, key=lambda item: (len(item[1]), item[0]))
+        return sorted(recent, key=lambda item: (len(item[1]), self.slice_ranks.get(item[0], last), item[0]))
 
     def _repairs_once(self, place: Place, edges: list[int]) -> bool:
         window, low = self.options.window, max(0, self.failing - self.options.window)

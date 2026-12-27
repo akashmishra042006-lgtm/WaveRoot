@@ -282,6 +282,15 @@ function repairSearch(value: unknown, where: string, sourceIds: Set<string>, sus
     if (!suspects.some((s) => s.location !== null && sameSpan(s.location, candidate.location))) fail(w, "every repair candidate must also be a suspect");
     return candidate;
   });
+  candidates.forEach((c, i) => {
+    if (candidates.findIndex((other) => sameSpan(other.location, c.location)) !== i) fail(where, "duplicate repair candidate location");
+    if (suspects.filter((s) => s.location !== null && sameSpan(s.location, c.location)).length !== 1) fail(where, "a repair candidate's line must be one suspect");
+  });
+  const ranks = candidates.flatMap((c) => (c.slice_rank === null ? [] : [c.slice_rank]));
+  const listed = suspects.length - (candidates.length - ranks.length); // the others were added by the search
+  if (new Set(ranks).size !== ranks.length || ranks.some((rank) => rank > listed)) {
+    fail(where, "repair candidate slice ranks must be distinct ranks among the suspects the slice listed");
+  }
   return { complete: bool(o.complete, `${where}.complete`), open_loop: bool(o.open_loop, `${where}.open_loop`), candidates };
 }
 

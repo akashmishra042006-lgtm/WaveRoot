@@ -6,8 +6,15 @@ The backward slice ranks suspects from one wrong value. When a report carries a
 1. in a batch of two or more failing runs of the same RTL, lines where one same
    change, made every time the line runs, repairs every run (open loop only);
 2. otherwise lines that repair **every** run of the batch when changed during one
-   execution, those active in the smallest share of cycles first;
+   execution, those active in the smallest share of cycles first, but only when
+   each run's own best such line is among them. A line near the output can repair
+   one execution of any bug behind it, so runs whose best lines do not repair each
+   other may well have different bugs, and must not be joined on that line;
 3. otherwise the slice's own order.
+
+A run whose search is missing or stopped early says nothing about the lines it did
+not reach, so a batch that holds one uses only rule 3. Every run of a batch gets
+the same lines in the same order.
 
 A single report is a batch of one, so only rules 2 and 3 apply to it; when its
 failing value has ``x`` or ``z`` bits, only rule 3. Flipping a bit cannot turn
@@ -50,6 +57,15 @@ def _by_place(report: CausalReport) -> dict[_Place, RepairCandidate]:
     }
 
 
+def _own_best(report: CausalReport, places: dict[_Place, RepairCandidate]) -> _Place | None:
+    """The one-execution line this run alone would rank first."""
+    last = len(report.suspects) + 1
+    return min(
+        (p for p, c in places.items() if c.one_execution),
+        key=lambda p: (places[p].active_cycles, places[p].slice_rank or last, p), default=None,
+    )
+
+
 def _share(candidate: RepairCandidate) -> Fraction:
     return Fraction(candidate.active_cycles, candidate.observed_cycles)
 
@@ -67,29 +83,29 @@ def order_batch(reports: Sequence[CausalReport]) -> list[CausalReport]:
     found = [_by_place(report) for report in reports]
     if not found:
         return []
+    together = len(reports) > 1
+    if together and not all(r.repairs is not None and r.repairs.complete for r in reports):
+        found = [{} for _ in reports]
     common = set(found[0]).intersection(*found[1:])
-    weight: dict[_Place, Fraction] | None = None
-    if len(reports) > 1 and all(r.repairs is not None and r.repairs.open_loop for r in reports):
+    if together and all(r.repairs is not None and r.repairs.open_loop for r in reports):
         same = {p for p in common if set(found[0][p].every_execution).intersection(*(f[p].every_execution for f in found))}
     else:
         same = set()
     if not same:
         common = {p for p in common if all(f[p].one_execution for f in found)}
-        weight = {p: sum((_share(f[p]) for f in found), Fraction()) for p in common}
+        if not all(_own_best(report, places) in common for report, places in zip(reports, found)):
+            common = set()
     chosen = same or common
     if len(reports) == 1 and _unknown_failure(reports[0]):
         chosen = set()
 
-    ordered = []
-    for report, places in zip(reports, found):
-        def key(place: _Place, places: dict[_Place, RepairCandidate] = places) -> tuple[Fraction, int, _Place]:
-            candidate = places[place]
-            first = weight[place] if weight is not None else Fraction(candidate.active_cycles)
-            return first, candidate.slice_rank or len(report.suspects) + 1, place
+    def key(place: _Place) -> tuple[Fraction, int, _Place]:
+        share = sum((_share(places[place]) for places in found), Fraction())
+        rank = sum(places[place].slice_rank or len(report.suspects) + 1 for report, places in zip(reports, found))
+        return share, rank, place
 
-        front = [places[place].location for place in sorted(chosen, key=key)]
-        ordered.append(_promote(report, front))
-    return ordered
+    front = sorted(chosen, key=key)
+    return [_promote(report, [places[place].location for place in front]) for report, places in zip(reports, found)]
 
 
 def _promote(report: CausalReport, front: Sequence[object]) -> CausalReport:

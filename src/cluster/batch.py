@@ -533,9 +533,11 @@ def _reorder_together(signed: list[SignedArtifact], ctx: _Context) -> list[Signe
 
     Runs of the same RTL share its bug, so a line that repairs all of them is a
     better first suspect than one that repairs a single run (spec 18). Without a
-    repair search in every such run, each keeps the slice's order. The saved
-    reports are not changed.
+    completed repair search in every such run, each keeps the slice's order. The
+    saved reports are not changed. If ranking or signing one of them again fails,
+    the whole group keeps its first signatures and says so (spec 18.5.5).
     """
+    first = {s.member.artifact_path: s for s in signed}
     groups: dict[frozenset[tuple[str, str]], list[str]] = {}
     for rel_path, (report, _) in sorted(ctx.localized.items()):
         groups.setdefault(frozenset((s.path, s.sha256) for s in report.sources), []).append(rel_path)
@@ -544,9 +546,22 @@ def _reorder_together(signed: list[SignedArtifact], ctx: _Context) -> list[Signe
         reports = [ctx.localized[path][0] for path in rel_paths]
         if len(reports) < 2 or all(report.repairs is None for report in reports):
             continue
-        for path, before, after in zip(rel_paths, reports, order_batch(reports)):
-            if after is not before:
-                again[path] = ctx.localized[path][1](after)
+        try:
+            new = {
+                path: ctx.localized[path][1](after)
+                for path, before, after in zip(rel_paths, reports, order_batch(reports)) if after is not before
+            }
+            problem = next((s.member.detail for s in new.values() if s.member.status is not MemberStatus.LOCALIZED), None)
+        except Exception as error:  # noqa: BLE001 - isolated to this group and reported in its members' detail
+            new, problem = {}, f"{type(error).__name__}: {error}"
+        if problem is not None:
+            note = f"not ranked together with the other runs of this RTL: {problem}"
+            new = {
+                path: replace(first[path], member=first[path].member.model_copy(update={
+                    "detail": f"{first[path].member.detail}; {note}" if first[path].member.detail else note}))
+                for path in rel_paths
+            }
+        again.update(new)
     return [again.get(s.member.artifact_path, s) for s in signed]
 
 
