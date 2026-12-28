@@ -274,7 +274,7 @@ def render_text(report: ClusterReport, *, color: bool) -> str:
             out.append(f"  {bucket(c)}: {c.blast_radius} run(s)  {c.signature.signature_id}  {c.signature.human_label}")
             out += _members(c, s)
     if report.resolved:
-        out += ["", s.bold("Resolved") + s.dim("  (failing in the last comparable run, absent now)")]
+        out += ["", s.bold("Resolved") + s.dim("  (failed in an earlier run; every test that failed with it passes now)")]
         out += [f"  {s.green(resolved_text(r))}" for r in report.resolved]
     return "\n".join(out) + "\n"
 

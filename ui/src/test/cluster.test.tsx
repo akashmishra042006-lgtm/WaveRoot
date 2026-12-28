@@ -185,6 +185,34 @@ describe("cluster view", () => {
     expect(within(view).getByTestId("resolved-item")).toHaveTextContent("4 runs last time");
   });
 
+  it("explains each drift status by the store's rules (spec §18.4.3)", async () => {
+    const user = userEvent.setup();
+    const doc = fixture();
+    doc.clusters[1].drift_status = "flaky";
+    doc.clusters[1].first_seen_commit = null;
+    render(<App />);
+    const view = await openClusters(user, doc);
+    const title = (el: HTMLElement) => within(el).getByTestId("drift").getAttribute("title");
+    const causes = within(view).getAllByTestId("cause");
+    expect(title(causes[0]!)).toBe("Failed in an earlier run, and no later run has cleared it");
+    expect(title(causes[1]!)).toBe("Failed in an earlier run, was cleared by a later one, and fails again");
+    // Absent is not resolved: a test that was not run clears nothing.
+    expect(within(view).getByTestId("resolved")).toHaveTextContent("every test that failed with it passes now");
+    expect(view).not.toHaveTextContent("absent now");
+  });
+
+  it("does not say a failure with history has none when its first commit was not recorded", async () => {
+    const user = userEvent.setup();
+    const doc = fixture();
+    doc.clusters[0].first_seen_commit = null; // persistent
+    render(<App />);
+    const view = await openClusters(user, doc);
+    const cause = within(view).getAllByTestId("cause")[0]!;
+    await user.click(within(cause).getAllByRole("button")[0]!);
+    expect(view).toHaveTextContent("First seencommit not recorded");
+    expect(view).not.toHaveTextContent("First seenno history");
+  });
+
   it("says when members point outside the representative's lines, and only then", async () => {
     const user = userEvent.setup();
     render(<App />);

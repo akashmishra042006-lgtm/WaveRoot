@@ -13,11 +13,13 @@ import { Fragment, useEffect, useState } from "react";
 import type { ClusterMember, ClusterReport, DriftStatus, FailureCluster, SignatureKind } from "../model/cluster";
 import { formatTime } from "../model/values";
 
+// The store's rules (spec §18.4.3). A run "clears" a failure when every test that
+// failed with it was run and passed; a test that was not run clears nothing.
 const DRIFT: Record<DriftStatus, { label: string; title: string }> = {
-  new: { label: "New", title: "Not seen in the previous comparable run" },
-  persistent: { label: "Persistent", title: "Also failing in the previous comparable run" },
-  flaky: { label: "Flaky", title: "Seen in earlier runs but not in every one" },
-  resolved: { label: "Resolved", title: "Seen before, absent now" },
+  new: { label: "New", title: "Not seen in the earlier runs it was compared with" },
+  persistent: { label: "Persistent", title: "Failed in an earlier run, and no later run has cleared it" },
+  flaky: { label: "Flaky", title: "Failed in an earlier run, was cleared by a later one, and fails again" },
+  resolved: { label: "Resolved", title: "Failed in an earlier run; every test that failed with it passes now" },
   unknown: { label: "No history", title: "No earlier run was consulted" },
 };
 
@@ -153,7 +155,7 @@ function CauseDetail({ cluster, others, onOpen, onInspect, live }: {
           )}
           <div><dt>Class</dt><dd>{cone.archetype.replaceAll("_", " ")}</dd></div>
           <div><dt>Modules</dt><dd>{cluster.affected_modules.join(", ")}</dd></div>
-          <div><dt>First seen</dt><dd>{cluster.first_seen_commit ? <code>{cluster.first_seen_commit}</code> : <span className="muted">no history</span>}</dd></div>
+          <div><dt>First seen</dt><dd>{cluster.first_seen_commit ? <code>{cluster.first_seen_commit}</code> : <span className="muted">{cluster.drift_status === "unknown" ? "no history" : "commit not recorded"}</span>}</dd></div>
         </dl>
       )}
       {sva && (
@@ -342,6 +344,7 @@ export function ClusterView({ report, onInspect, live = false }: {
       {report.resolved.length > 0 && (
         <section aria-labelledby="resolved-title" className="panel" data-testid="resolved">
           <h2 id="resolved-title">Resolved since the last run</h2>
+          <p>Each failed in an earlier run, and every test that failed with it passes now.</p>
           <ul>
             {report.resolved.map((r) => (
               <li key={r.signature_id} data-testid="resolved-item">
