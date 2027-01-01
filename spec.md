@@ -1,6 +1,6 @@
 # WaveRoot shared specification
 
-Schema version 1. Status: decided by the contracts coordinator (Dev 1). Changes
+Schema version 1, with proposed causal repair reports v2 (§12). Status: decided by the contracts coordinator (Dev 1). Changes
 from here go through the process in section 2. `src/contracts.py` implements the types named here; where this document
 and the code disagree, that is a bug in one of them and must be fixed in both.
 
@@ -443,15 +443,18 @@ range, unavailable. No method returns a placeholder for a failed query.
   booleans are rejected.
 - Absent or inapplicable data is `null`. It is never a fabricated value.
 - Every top-level document (`GoldenHeader`, `ComparisonResult`, `CausalReport`,
-  `MockFixture`) carries `schema_version`, currently the integer `1`. Any other
-  version is rejected rather than read loosely.
+  `MockFixture`) carries `schema_version`, the integer `1` except for a
+  `CausalReport` carrying repair evidence (§12), which uses `2`. Readers
+  reject other versions. Enclosing documents retain their own version.
 - Models are immutable. A JSON round-trip reproduces an equal object.
 
 ## 12. Causal report
 
 `CausalReport` contains `provenance`, `status`, `failure`, `anchor_node_id`,
 `nodes`, `edges`, `suspects`, `sources`, `assertions`, `waveform`, `truncated`,
-`diagnostics`, and optionally `repairs`.
+`diagnostics`, and, in version 2 only, `repairs`. Version 1 forbids that key,
+even if null. Version 2 requires a repair search object and a localized failure.
+Reports without a search keep the version 1 wire format.
 
 - `pass`: no failure and no graph.
 - `fail`: the failure is present. The graph may be empty when localization was
@@ -490,6 +493,9 @@ range, unavailable. No method returns a placeholder for a failed query.
     expected value of the whole run match. This is claimed only for a testbench
     declared open loop (`"open_loop": true` in the case manifest): one whose
     inputs never depend on the design's outputs. It is never inferred.
+    Changes are unique strings, either `condition` or `bit N` with N an unsigned
+    ASCII decimal integer without leading zeros except for zero itself.
+    If any compared signal cannot be mapped, skip the entire search.
 - The search simulates only the difference from the recorded trace. A signal
   whose driver is unmodeled, or whose model does not reproduce the trace, becomes
   `x` once something it reads differs, and an expected value never matches `x`.
@@ -1066,8 +1072,9 @@ signature); it is not analysis output.
    it, so it must not join runs whose best lines do not repair each other. Both
    kinds are ordered by the smallest mean share of active cycles, then by the
    smallest sum of slice ranks, so every run gets the same order. If there is no
-   such line, or any of those reports has no `repairs` or an incomplete one, each
-   run keeps the slice's order. If ranking them together fails, each keeps its own
+   such line after complete searches, each run keeps the slice's order.
+   If any search is missing or incomplete, skip joint ranking and retain
+   each report's individual order. If ranking them together fails, each keeps its own
    first signature and its `detail` says so. So a run's signature can depend on the other runs of that RTL in the
    batch. Saved reports are not rewritten, and may show another first suspect
    than their cluster.
@@ -1118,7 +1125,12 @@ signature); it is not analysis output.
 ### 18.4 Drift
 
 1. `drift_status` on a cluster is `new`, `persistent`, `flaky` or `unknown` (no
-   history consulted; then `first_seen_commit` is null). A `new` cluster's
+   history consulted or a member's signature changed under joint ranking).
+   For unknown drift, `first_seen_commit` is null. History records each
+   artifact's individual signature before joint ranking. With history enabled,
+   a changed member's `detail` identifies its individual signature. Both current
+   individual and displayed signatures, including merged IDs, are excluded
+   from resolution. A `new` cluster's
    `first_seen_commit`, when set, is this report's commit.
 2. `resolved` never labels a cluster: a resolved signature has no current
    members, so no representative. It is listed in `ClusterReport.resolved` as

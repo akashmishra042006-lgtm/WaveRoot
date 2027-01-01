@@ -31,7 +31,9 @@ ARTIFACTS_DIR`` calls (#94):
 3. **Group** with Part 1's ``group``.
 4. **Drift**: with ``options.db``, classify against and record into the
    history store in one transaction (``src.cluster.store``); without it every
-   cluster's drift is ``unknown``.
+   cluster's drift is ``unknown``. History uses each report's individual
+   signature. A cluster whose member identity changed under joint ranking
+   has unknown drift because its displayed identity depends on its peers.
 
 ``run_id`` defaults to ``<created_at_utc, compact>-<8 hex>``, the hex being a
 hash of the creation time, branch, commit, the options that change the result
@@ -150,6 +152,8 @@ class _Context:
         self._cases: dict[str, _CaseContext | None] = {}
         self.analyzed: dict[str, CausalReport] = {}  # planned report path -> report (anchors)
         # artifact path -> its report and how to sign it again with another order
+        # Original signatures only for artifacts whose ID changes in joint ranking.
+        self.individual: dict[str, RootCauseSignature] = {}
         self.localized: dict[str, tuple[CausalReport, Callable[[CausalReport], SignedArtifact]]] = {}
 
     def shared_graph(self) -> SharedGraph | None:
@@ -531,9 +535,8 @@ def signed_batch(found: Discovery, ctx: _Context) -> list[SignedArtifact]:
 def _reorder_together(signed: list[SignedArtifact], ctx: _Context) -> list[SignedArtifact]:
     """Rank the localized failures of one RTL together, and sign those that change.
 
-    Runs of the same RTL share its bug, so a line that repairs all of them is a
-    better first suspect than one that repairs a single run (spec 18). Without a
-    completed repair search in every such run, each keeps the slice's order. The
+    A shared repair can change the first suspect (spec 18). Without a
+    completed repair search in every such run, each keeps its own order. The
     saved reports are not changed. If ranking or signing one of them again fails,
     the whole group keeps its first signatures and says so (spec 18.5.5).
     """
@@ -561,6 +564,15 @@ def _reorder_together(signed: list[SignedArtifact], ctx: _Context) -> list[Signe
                     "detail": f"{first[path].member.detail}; {note}" if first[path].member.detail else note}))
                 for path in rel_paths
             }
+        for path, result in new.items():
+            original = first[path].signature
+            if result.signature.signature_id != original.signature_id:
+                ctx.individual[path] = original
+                if ctx.options.db is not None:
+                    note = f"joint ranking changed the individual signature {original.signature_id}; cluster drift unknown"
+                    detail = result.member.detail
+                    member = result.member.model_copy(update={"detail": f"{detail}; {note}" if detail else note})
+                    new[path] = replace(result, member=member)
         again.update(new)
     return [again.get(s.member.artifact_path, s) for s in signed]
 
@@ -701,15 +713,26 @@ def build_cluster_report(artifacts_dir: Path, options: BuildOptions | object) ->
     _write_representatives(root, clusters, ctx)
     resolved: tuple[ResolvedSignature, ...] = ()
     if options.db is not None:
-        outcomes = [TestOutcome(s.member.test_name, s.member.signature_id) for s in signed]
+        # A different set of peers must not create or clear an occurrence.
+        outcomes: list[TestOutcome] = []
+        signatures: dict[str, RootCauseSignature] = {}
+        for artifact in signed:
+            signature = ctx.individual.get(artifact.member.artifact_path, artifact.signature)
+            signatures[signature.signature_id] = signature
+            outcomes.append(TestOutcome(artifact.member.test_name, signature.signature_id))
         outcomes += [TestOutcome(a.test_name, None) for a in found.passing]
-        signatures: dict[str, RootCauseSignature] = {s.signature.signature_id: s.signature for s in signed}
         with HistoryStore.open(options.db, without_source=options.history_without_source) as store:
             drift = store.classify_and_record(
                 clusters, outcomes, signatures, run_id=run_id, branch=options.branch, commit_sha=commit_sha,
                 created_at_utc=created, scanned=found.scanned, lookback_runs=options.lookback_runs,
             )
-        clusters, resolved = drift.clusters, drift.resolved
+        # group() starts with unknown drift and no first-seen commit. Retain
+        # that state only where a displayed member changed its identity.
+        clusters = tuple(
+            original if any(m.artifact_path in ctx.individual for m in original.members) else labelled
+            for original, labelled in zip(clusters, drift.clusters, strict=True)
+        )
+        resolved = drift.resolved
 
     members: list[ClusterMember] = [m for c in clusters for m in c.members]
     count = {status: sum(1 for m in members if m.status is status) for status in MemberStatus}

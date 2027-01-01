@@ -1,4 +1,4 @@
-// TypeScript view of the shared contracts (spec.md schema 1, src/contracts.py).
+// TypeScript view of the shared contracts (spec.md schema 1 and causal repair reports v2, src/contracts.py).
 // These are the *validated* shapes: timestamps are BigInt, bit strings are
 // canonical lowercase. Nothing here is constructed without passing validate.ts.
 

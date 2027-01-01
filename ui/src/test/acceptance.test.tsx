@@ -326,7 +326,7 @@ describe("scenario 7: invalid documents fail visibly before rendering", () => {
   it.each([
     ["invalid width", invalidWidth, /bits has 2 characters but width is 3/],
     ["dangling node", danglingNode, /dangling node reference/],
-    ["unknown schema", unknownSchema, /unsupported schema_version 2.*reads schema 1/],
+    ["unknown schema", unknownSchema, /unsupported schema_version 3.*reads schema 1/],
   ])("rejects %s", async (_name, data, message) => {
     const user = userEvent.setup();
     render(<App />);

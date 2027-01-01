@@ -55,33 +55,33 @@ module dut(input logic clk, rst_n, d, t, output logic a, output logic [3:0] o);
 """
 
 
-def _simulate(work: Path, rtl: str, dump: str = "tb") -> VcdWaveformProvider:
+def _simulate(work: Path, rtl: str, dump: str = "tb", *, bench: str = BENCH) -> VcdWaveformProvider:
     work.mkdir()
     (work / "dut.sv").write_text(rtl)
-    (work / "tb.sv").write_text(BENCH.replace("DUMP", dump).replace("CYCLES", str(CYCLES)))
+    (work / "tb.sv").write_text(bench.replace("DUMP", dump).replace("CYCLES", str(CYCLES)))
     subprocess.run(["iverilog", "-g2012", "-o", "sim", "tb.sv", "dut.sv"], cwd=work, check=True, capture_output=True)
     subprocess.run(["vvp", "-n", "sim"], cwd=work, check=True, capture_output=True)
     return VcdWaveformProvider.from_path(work / "t.vcd")
 
 
-def _golden(trace: VcdWaveformProvider) -> GoldenTrace:
+def _golden(trace: VcdWaveformProvider, *, other: str = "tb.dut.o") -> GoldenTrace:
     coverage = trace.get_coverage()
     edges = trace.get_clock_edges("tb.dut.clk", coverage.start_ps, coverage.end_ps + 1)
     live = [e for e in edges if trace.get_value_at("tb.dut.rst_n", e, phase=SamplingPhase.BEFORE).bits == "1"]
     header = GoldenHeader(
         type="metadata", schema_version=1, mode=ComparisonMode.CYCLE, clock="tb.dut.clk", reset="tb.dut.rst_n",
         reset_active="0", sampling=SamplingPhase.SETTLED,
-        signals=tuple(GoldenSignal(name=n, path=f"tb.dut.{n}", width=w) for n, w in (("a", 1), ("o", 4))),
+        signals=(GoldenSignal(name="a", path="tb.dut.a", width=1), GoldenSignal(name="o", path=other, width=4)),
     )
     return GoldenTrace(header=header, records=tuple(
         GoldenRecord(type="expected", epoch=0, cycle_index=i, values={
-            n: trace.get_value_at(f"tb.dut.{n}", e, phase=SamplingPhase.SETTLED).bits for n in ("a", "o")})
+            s.name: trace.get_value_at(s.path, e, phase=SamplingPhase.SETTLED).bits for s in header.signals})
         for i, e in enumerate(live)))
 
 
-def _analyze(tmp_path: Path, rtl: str, dump: str = "tb", **options: object) -> tuple[CausalReport, GoldenTrace]:
-    golden = _golden(_simulate(tmp_path / "fixed", rtl.replace("g ^ t; // BUG", "g;")))
-    trace = _simulate(tmp_path / "bug", rtl, dump)
+def _analyze(tmp_path: Path, rtl: str, dump: str = "tb", *, bench: str = BENCH, **options: object) -> tuple[CausalReport, GoldenTrace]:
+    golden = _golden(_simulate(tmp_path / "fixed", rtl.replace("g ^ t; // BUG", "g;"), bench=bench))
+    trace = _simulate(tmp_path / "bug", rtl, dump, bench=bench)
     failure = compare(trace, golden).failure
     assert failure is not None and failure.signal_path == "tb.dut.a"
     return analyze_failure(
@@ -132,9 +132,6 @@ UNFAITHFUL = {
         "  logic e, l; always_ff @(posedge clk) e <= !(rst_n && t);\n"
         "  always_latch if (e) l = g;\n  assign o = e ? 4'd0 : 4'(l);"
     ),
-    "asynchronous reset": (
-        "  always_ff @(posedge clk or posedge g) if (g) o <= 4'd0; else o <= 4'd1;"
-    ),
     "gated clock": (
         "  logic k, e; always_latch if (!clk) e = ~g;\n  assign k = clk & e;\n"
         "  always_ff @(posedge k) if (!rst_n) o <= 4'd0; else o <= o + 4'd1;"
@@ -173,14 +170,58 @@ def test_a_condition_that_also_writes_an_unmodeled_signal_is_not_a_repair(tmp_pa
     assert _claimed(report) == {_line(rtl, "// BUG")}
 
 
-def test_an_asynchronous_reset_acts_at_once(tmp_path: Path) -> None:
-    rtl = HEAD.replace("always_ff @(posedge clk) a <= g ^ t;", "assign a = g ^ t;")
+@pytest.mark.parametrize("combinational", [False, True])
+def test_an_asynchronous_reset_acts_at_once(tmp_path: Path, combinational: bool) -> None:
+    rtl = HEAD.replace("always_ff @(posedge clk) a <= g ^ t;", "assign a = g ^ t;") if combinational else HEAD
     rtl += "  always_ff @(posedge clk or posedge g) if (g) o <= 4'd0; else o <= 4'd1;\nendmodule\n"
     report, golden = _analyze(tmp_path, rtl)
-    changed = _simulate(tmp_path / "changed", rtl.replace("g <= d; // FLIP", f"g <= d ^ ($time == {FLIP_NS + 10});"))
+    at = FLIP_NS + 10 if combinational else FLIP_NS
+    changed = _simulate(tmp_path / "changed", rtl.replace("g <= d; // FLIP", f"g <= d ^ ($time == {at});"))
     broken = compare(changed, golden).failure
     assert broken is not None and broken.signal_path == "tb.dut.o"
-    assert _claimed(report) == {_line(rtl, "// BUG")}
+    assert report.failure is not None and broken.observation.time_ps <= report.failure.observation.time_ps
+    # The graph does not retain the event list, so it cannot establish that
+    # even a change to the BUG line leaves the process undisturbed.
+    assert _claimed(report) == set()
+
+
+def test_a_signal_read_only_in_an_event_list_can_break_an_output(tmp_path: Path) -> None:
+    bench = BENCH.replace("rst_n = 0", "rst_n = 1").replace("    for (", "    #1 rst_n = 0;\n    for (")
+    rtl = HEAD + """  wire k = g;
+  always_ff @(posedge k or negedge rst_n)
+    if (!rst_n) o <= 4'd1;
+    else o <= 4'd2;
+endmodule
+"""
+    report, golden = _analyze(tmp_path, rtl, bench=bench)
+    flip = rtl.replace("g <= d; // FLIP", f"g <= d ^ ($time == {FLIP_NS});")
+    changed = _simulate(tmp_path / "changed", flip, bench=bench)
+    broken = compare(changed, golden).failure
+    assert broken is not None and broken.signal_path == "tb.dut.o"
+    assert report.failure is not None and broken.observation.time_ps <= report.failure.observation.time_ps
+    assert _claimed(report) == set()
+
+
+def test_a_compared_signal_outside_the_design_cannot_be_ignored(tmp_path: Path) -> None:
+    bench = BENCH.replace("  always #5", "  wire [3:0] mon = {3'b000, dut.g};\n  always #5")
+    rtl = HEAD + "  assign o = 4'd0;\nendmodule\n"
+    fixed = _simulate(tmp_path / "fixed", rtl.replace("g ^ t; // BUG", "g;"), bench=bench)
+    golden = _golden(fixed, other="tb.mon")
+    trace = _simulate(tmp_path / "bug", rtl, bench=bench)
+    failure = compare(trace, golden).failure
+    assert failure is not None and failure.signal_path == "tb.dut.a"
+    flip = rtl.replace("g <= d; // FLIP", f"g <= d ^ ($time == {FLIP_NS});")
+    changed = _simulate(tmp_path / "changed", flip, bench=bench)
+    broken = compare(changed, golden).failure
+    assert broken is not None and broken.signal_path == "tb.mon"
+    assert broken.observation.time_ps < failure.observation.time_ps
+    report = analyze_failure(
+        failure, trace, [tmp_path / "bug" / "dut.sv"], root=tmp_path / "bug",
+        options=SliceOptions(trace_scope="tb.dut", reset_path="tb.dut.rst_n", reset_active="0"),
+        expected=expected_run(trace, golden),
+    )
+    assert report.repairs is None
+    assert any(d.code == "REPAIR_NOT_APPLICABLE" and "tb.mon" in d.message for d in report.diagnostics)
 
 
 STATE = """`timescale 1ns/1ps
