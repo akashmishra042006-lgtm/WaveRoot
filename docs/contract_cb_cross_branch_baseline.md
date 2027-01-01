@@ -4,13 +4,10 @@ Status: proposed by Dev 1; not a spec amendment or implementation approval.
 Requires all three tracks' agreement under spec §2, coordinated with C-A
 (PR #121). Phase 3 drift and the reserved first grade remain unchanged.
 
-Review state: Dev 2 reviewed `9c1a1a8`, agreed with the selection rules, and
-confirmed the resolution table matches the store's `_clears`. His six
-store-side points are folded in below, marked *(agreed with Dev 2, pending
-Dev 3)*. The [December 24 follow-up](https://github.com/akashmishra042006-lgtm/WaveRoot/pull/122#issuecomment-8021770236)
-records Track C feedback through Neil's account. Direct confirmation from
-Akash is pending. Freeze `history_context` and `baseline.status` together
-in one spec §2 change after all three tracks agree.
+Review status on January 1, 2027. Dev 1 provisionally accepts Neil's
+Track C feedback while he covers Tracks B and C ([#125](https://github.com/akashmishra042006-lgtm/WaveRoot/issues/125#issuecomment-8273638773)).
+This records one person's review across two roles. Akash has not confirmed
+directly. The revised joint proposal still needs final review under §2.
 
 ## Problem and recommendation
 
@@ -67,7 +64,7 @@ an artifact's self-declared branch, event type, or checksum is not proof of
 eligibility. PR runs, including same-repository PRs, never populate the trusted
 base baseline. The baseline artifact is data, not executable code.
 
-*(Agreed with Dev 2, pending Dev 3.)* Repository identity comes from the
+*(Agreed with Dev 2, pending joint review.)* Repository identity comes from the
 caller (the Action's trusted metadata) and is recorded per run; the store has
 none today. A database without it is never guessed: cross-branch mode reports
 `baseline_unavailable` for it.
@@ -140,12 +137,10 @@ wire fields to strict schema-1 readers. Propose a `baseline` descriptor with:
 - selected analyzer/signature identity versions when available;
 - a status: `comparable`, `baseline_unavailable`, `incompatible`, or `invalid`;
 - a bounded diagnostic code/message when the comparison cannot be used;
-- *(agreed with Dev 2, pending Dev 3)* until P2-T5 reads cocotb's
-  `results.xml`, a note that cocotb runs without explicit passing outcomes
-  cannot show `resolved`, so an empty resolved list is not read as "nothing
-  was fixed" (absent is not passed).
+- a note whenever cocotb passing evidence is missing, including old
+  captures after #128 lands. Absence alone cannot resolve a failure.
 
-### December 26 proposed field names for joint sign-off
+### January 1 proposed field names for joint sign-off
 
 Omit `baseline` in ordinary same-branch mode. For cross-branch requests use
 `baseline.repo`, `base_ref`, `base_sha`, `run_id`, `analyzer_version`,
@@ -174,7 +169,7 @@ The same-branch statuses and neutral-only rule are in #121. The joint §2
 change still needs all three owners' agreement.
 
 Dev 2's store needs an exact run selector and immutable per-run signature
-metadata. *(Agreed with Dev 2, pending Dev 3.)* The mechanism is C-A's
+metadata. *(Agreed with Dev 2, pending joint review.)* The mechanism is C-A's
 content-addressed payload table (#121): payloads keyed by their SHA-256, each
 occurrence pointing at the payload it was recorded with, so a later run can
 never rewrite a baseline's labels or lines. C-A's analyzer partition alone does not
@@ -189,7 +184,7 @@ Comparison must work from a read-only, self-contained snapshot; copying only a
 live SQLite main file while committed data remains in WAL is not an export.
 Track C owns transport, Dev 2 owns snapshot creation and validation.
 
-*(Agreed with Dev 2, pending Dev 3.)* The snapshot is written with
+*(Agreed with Dev 2, pending joint review.)* The snapshot is written with
 `VACUUM INTO` (or SQLite's backup API) inside a read transaction, giving one
 consistent file that includes data still in the WAL. The comparison opens it
 with `mode=ro&immutable=1`. `HistoryStore.open` today always opens read-write
@@ -203,6 +198,26 @@ or report from being produced remains exit 2. No source snippets are added to
 baseline metadata. Reject mixed source modes. PR #136 proposes exposing
 the store's `history_without_source` option as `--history-without-source`
 in the CLI alongside C-A.
+
+## Proposed CLI and display contract
+
+Track C supplies `--repo` on every run intended for cross-branch selection.
+Existing local same-branch runs remain usable without it and cannot serve as
+a trusted base. A comparison additionally requires all four flags together:
+`--baseline-db`, `--baseline-ref`, `--baseline-sha` and `--baseline-run-id`.
+Reject incomplete selectors as input errors before opening a database.
+The Action pins the values from trusted metadata. CLI arguments alone never
+establish trust. Compare against exactly that snapshot and never substitute
+a different run.
+
+Name the base ref and SHA in the CLI, Markdown and UI. Display unknown
+first occurrence as “first commit not known”. Explain missing, invalid or
+incompatible evidence beside drift. “Resolved” requires explicit passes for
+all affected tests in the selected base occurrence, with no matching live
+signature. Never infer a fix from absent results. Where ranking depends on
+batch composition, explain that “new” can reflect a different first suspect.
+Keep a stable identity for comparison or withhold ambiguous resolution.
+See the [#140 counterexample](https://github.com/akashmishra042006-lgtm/WaveRoot/pull/140#pullrequestreview-6581244111).
 
 ## Acceptance checks and ownership
 
@@ -222,7 +237,10 @@ in the CLI alongside C-A.
 | Source-free baseline | No source excerpts introduced; retention mismatch refused. |
 | Snapshot opened for comparison | Snapshot file bytes unchanged afterwards; no journal-mode change. |
 | Database without repository identity | `baseline_unavailable`; never guessed. |
-| cocotb PR before P2-T5 | New/persistent shown; descriptor notes that resolved cannot be shown. |
+| cocotb run without pass evidence | No resolution from silence, even after #128. |
+| Five base failures shrink to one surviving failure | Reordering alone cannot mark the bug resolved. Explain any changed signature. |
+| Same failure under another test plus a peer timeout | No false resolution when the original test now passes. |
+| Incomplete baseline selector | Reject before reading or writing history. |
 
 Dev 1 owns the shared semantics and versioned report proposal. Dev 2 owns
 SQLite selection, compatibility, immutable metadata, and comparison. Dev 3
