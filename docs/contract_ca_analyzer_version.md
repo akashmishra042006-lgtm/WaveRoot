@@ -5,14 +5,12 @@ must agree under spec §2 before models, producers, consumers, or the store
 change. This is Phase 4 preparation and does not change the Phase 3 criterion,
 signature rules, or reserved first grade.
 
-Review state: Dev 2 reviewed `663a793` and agreed with the direction; his four
-points and two suggestions are folded in below, marked *(agreed with Dev 2,
-pending Dev 3)*. The [December 24 follow-up](https://github.com/akashmishra042006-lgtm/WaveRoot/pull/121#issuecomment-8021754006)
-records Track C feedback through Neil's account. Direct confirmation from
-Akash is pending. Freeze `history_context` and `baseline.status` together
-in one spec §2 change after all three tracks agree.
+Review status on January 1, 2027. Dev 1 provisionally accepts Neil's
+Track C feedback while he covers Tracks B and C ([#125](https://github.com/akashmishra042006-lgtm/WaveRoot/issues/125#issuecomment-8273638773)).
+This records one person's review across two roles. Akash has not confirmed
+directly. The revised joint proposal still needs final review under §2.
 
-## December 26 proposed field names for sign-off
+## January 1 proposed field names for sign-off
 
 These are proposed wire names for the joint §2 decision with #122. No
 implementation or change to the existing spec is implied.
@@ -32,23 +30,43 @@ implementation or change to the existing spec is implied.
   bytes, then hash its canonical JSON to get `code_sha256`. Include Python
   sources under `src/waveform`, `src/causal` and `src/hooks`, plus
   `src/contracts.py`, `src/app/adapters.py`, `src/app/service.py`,
-  `src/app/anchor.py` and `src/app/log_anchor.py`. Any additional code
+  `src/app/anchor.py`, `src/app/log_anchor.py`, `src/app/runner.py`,
+  `src/app/bounded.py`, `src/app/tracepaths.py`, `src/app/selfcheck.py`,
+  `src/cluster/discovery.py`, `src/cluster/batch.py` and
+  `src/cluster/elaborate.py`. Include `src/repair_order.py` if #140 lands.
+  Any additional code
   used to decide outcomes must be enumerated by its owner before sign-off.
 - `dependencies` maps normalized package names to exact installed versions
   for `pydantic`, `pyslang` and `pyyaml`. Record active external decoder
   identities when used. An unidentifiable required component makes the
   producer unknown. `settings` has `comparison`, `sampling` and `slice`
-  objects. Record the comparison adapter and effective comparison and
+  objects. Record the adapter name in `comparison.adapter` and the effective comparison and
   sampling policies, and use the slice fields listed below. Design-specific
   values remain input evidence. Track owners must confirm the complete
   inventory before the spec change.
 - Hash `clustering_settings` separately with the same encoding. Its input
   keys are `localize_truncated`, `merge_same_driver` (booleans), and
   `fuzzy_threshold` (null when disabled, otherwise the shortest round-trip
-  decimal string from Python's finite float representation). Record the
+  decimal string from Python's finite float representation). Include
+  `log_parser.time_unit` (canonical value or null), `log_parser.rules`
+  (validated rules in evaluation order with defaults expanded) and
+  `log_runs` (null unless configured, otherwise `phase` and
+  `allow_unclassified` with defaults `before` and false). The clock, reset,
+  includes, defines and simulator roots remain design inputs. Record the
   display-only trail toggle and trail limit separately from both digests,
   provided the #137 invariance tests pass. Changing the actual analysis
   code can still change the producer identity.
+- If #140 lands, put `window` and `max_evaluations` under
+  `settings.repair`. The explicit boolean `open_loop` describes the
+  testbench and stays with input evidence. Only version-2 reports may carry
+  `repairs`. Validate the same claims in Python and the UI. Keep distinct
+  report and signature constants in both. The service and CLI `--report`
+  must still open stored v1 reports.
+- Record trace, causal, FST and repair wall-clock limits and lookback outside
+  both fingerprints. Surface any fallback and its reason. A timeout or a
+  different set of peers can change ranking. Retain stable per-run identity
+  for drift or withhold uncertain resolutions with a diagnostic. A timeout
+  itself is never a pass. See [#140 review](https://github.com/akashmishra042006-lgtm/WaveRoot/pull/140#pullrequestreview-6581244111).
 - With only neutral verdicts and at least one scanned outcome, use the
   known current batch producer for partition selection only. Never stamp
   those outcomes or infer the identity from previous history. If the batch
@@ -65,8 +83,8 @@ settings. This example must never be used as a production identity.
 The line alone hashes to
 `7594491c96ad8d202bf438bc470316398a49f9652b7361bf9e7403dd0a34dd2e`.
 The canonical default clustering input
-`{"fuzzy_threshold":"0.8","localize_truncated":false,"merge_same_driver":false}`
-hashes to `b65362ffd6015bdd9b006c28df351f95e4273010f4145c3f6e45777e53289a18`.
+`{"fuzzy_threshold":"0.8","localize_truncated":false,"log_parser":{"rules":[],"time_unit":null},"log_runs":null,"merge_same_driver":false}`
+hashes to `69a43a8fab77896e6db38b08cda2101677deb386801d5fdf2b1ca1a0927352ad`.
 
 ## Problem and recommendation
 
@@ -120,7 +138,7 @@ hierarchy mappings, schedules, and golden data are not algorithm settings;
 otherwise different designs could never share a batch identity. RTL and
 waveform fingerprints remain input evidence.
 
-*(Agreed with Dev 2, pending Dev 3.)* The identity is computed by one shared
+*(Agreed with Dev 2, pending joint review.)* The identity is computed by one shared
 function (Dev 1), and each track lists its inputs to it. Track B's inputs:
 
 - **Code:** the bytes of `src/causal/**/*.py`, the pyslang version, and the
@@ -197,7 +215,7 @@ attach guessed provenance to them.
 ## Batch and drift behavior
 
 Every scanned outcome falls in one of three classes *(agreed with Dev 2,
-pending Dev 3)*:
+pending joint review)*:
 
 | Class | Examples | Identity |
 | --- | --- | --- |
@@ -244,7 +262,7 @@ history alone does not turn a scanned, all-passing batch into an error.
 Store format version 2 must record analyzer identity on each comparable run.
 The compatibility key is `(branch, signature_identity_version,
 analyzer_version, clustering_settings)` *(clustering settings agreed with
-Dev 2, pending Dev 3)*.
+Dev 2, pending joint review)*.
 Apply it before the lookback limit, and to earliest-seen lookup, resolution,
 flaky-gap detection, and every signature payload lookup or update. Filtering
 only the previous-run query is insufficient.
@@ -294,12 +312,15 @@ their unknown identity and exclude them from comparable history.
 | Same analyzer, different clustering settings | Separate baseline; no persistence or resolution across settings. |
 | One legacy record in an otherwise known batch | `unknown_analyzer`, with the count and the record's path in the report. |
 | Source-free history | No source excerpts introduced by C-A metadata. |
+| Only effective log rules, unit, phase or unclassified policy change | Separate clustering fingerprint. |
+| Peer times out or composition changes while the same failure survives | No false resolution from a changed display order. |
+| CLI, Markdown and UI | Show history context and label first run as a new baseline. |
 | Signature digest fixture | Existing signature ID unchanged solely by report-format/provenance changes. |
 
 Dev 1 owns the shared model/spec proposal, signature/report version
 separation, and the shared identity function. Dev 2 supplies Track B's
 manifest inputs and owns the store side, sharing discovery changes with
-Dev 1 *(narrowed with Dev 2's agreement, pending Dev 3)*. Dev 3 owns run-record/export integration,
+Dev 1 *(narrowed with Dev 2's agreement, pending joint review)*. Dev 3 owns run-record/export integration,
 CLI/API/UI compatibility, and baseline-context display. Implementation starts
 only after all tracks approve the exact manifest and schema decisions.
 
