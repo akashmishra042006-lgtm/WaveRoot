@@ -9,6 +9,7 @@ the integration tests cover simulated designs.
 from __future__ import annotations
 
 import json
+import sqlite3
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -462,7 +463,7 @@ def test_history_uses_the_individual_signature_when_joint_ranking_changes_it(tmp
     joint = _day(tmp_path, 2, {"a": alone, "b": alone}, ["old"])
     (cluster,) = joint.clusters
     assert cluster.signature.signature_id != individual and not joint.resolved
-    assert cluster.drift_status == DriftStatus.UNKNOWN and cluster.first_seen_commit is None
+    assert cluster.drift_status == DriftStatus.PERSISTENT and cluster.first_seen_commit == "1111111"
     assert all(m.detail and individual in m.detail for m in cluster.members)
 
     third = _day(tmp_path, 3, {"old": alone}, ["a", "b"])
@@ -483,8 +484,56 @@ def test_joint_ranking_leaves_other_designs_drift_comparable(tmp_path: Path) -> 
     result = _day(tmp_path, 2, {"stable": stable, "a": alone, "b": alone}, [])
     assert result.localized_count == 3 and not result.resolved
     assert {c.blast_radius: c.drift_status for c in result.clusters} == {
-        1: DriftStatus.PERSISTENT, 2: DriftStatus.UNKNOWN,
+        1: DriftStatus.PERSISTENT, 2: DriftStatus.NEW,
     }
+
+
+def _one_bug_two_signatures(tmp_path: Path) -> dict[str, CausalReport]:
+    """Two failures of one bug that sign differently alone and alike together."""
+    (alone,) = order_batch([_unknown_report(tmp_path)])
+    return {"a": alone, "b": _analyze(tmp_path, STEADY)}
+
+
+@pytest.mark.parametrize(("fails", "passes"), [("a", "b"), ("b", "a")])
+def test_a_shrinking_batch_does_not_resolve_the_bug_that_still_fails(tmp_path: Path, fails: str, passes: str) -> None:
+    both = _one_bug_two_signatures(tmp_path)
+    first = _day(tmp_path, 1, both, [])
+    assert len(first.clusters) == 1
+    second = _day(tmp_path, 2, {fails: both[fails]}, [passes])
+    (live,) = second.clusters
+    assert live.drift_status == DriftStatus.PERSISTENT and live.first_seen_commit == "1111111"
+    assert not second.resolved, "the same bug still fails"
+    fixed = _day(tmp_path, 3, {}, ["a", "b"])
+    assert [entry.signature_id for entry in fixed.resolved] == [live.signature.signature_id]
+    assert not _day(tmp_path, 4, {}, ["a", "b"]).resolved, "reported once"
+
+
+def test_unchanged_failures_ranked_together_are_persistent_then_resolved_once(tmp_path: Path) -> None:
+    both = _one_bug_two_signatures(tmp_path)
+    days = [_day(tmp_path, day, both, []) for day in (1, 2, 3)]
+    assert [c.drift_status for d in days for c in d.clusters] == [DriftStatus.NEW, DriftStatus.PERSISTENT, DriftStatus.PERSISTENT]
+    shown = days[0].clusters[0].signature.signature_id
+    fixed = _day(tmp_path, 4, {}, ["a", "b"])
+    (entry,) = fixed.resolved
+    assert entry.signature_id == shown and entry.last_blast_radius == 2, "listed as the cluster people saw"
+
+
+def test_a_bug_that_moves_to_another_test_is_not_resolved(tmp_path: Path) -> None:
+    both = _one_bug_two_signatures(tmp_path)
+    _day(tmp_path, 1, both, ["c"])
+    moved = _day(tmp_path, 2, {"c": both["a"]}, ["a", "b"])
+    assert not moved.resolved and moved.clusters[0].drift_status == DriftStatus.PERSISTENT
+    assert len(_day(tmp_path, 3, {}, ["a", "b", "c"]).resolved) == 1
+
+
+def test_a_history_written_before_joint_ranking_still_opens(tmp_path: Path) -> None:
+    both = _one_bug_two_signatures(tmp_path)
+    _day(tmp_path, 1, {"a": both["a"]}, ["b"])
+    with sqlite3.connect(tmp_path / "history.db") as db:
+        db.execute("DROP TABLE shown_as")
+    db.close()
+    second = _day(tmp_path, 2, both, [])
+    assert not second.resolved and second.clusters[0].drift_status == DriftStatus.PERSISTENT
 
 
 # -- the adapter ------------------------------------------------------------

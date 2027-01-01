@@ -15,12 +15,21 @@ text, the file is created 0600 and ``.waveroot/`` gets a ``.gitignore``
 * ``occurrences``: how many failing artifacts carried each exact signature id
   in each run;
 * ``outcomes``: each scanned test of each run, passing or failing (and with
-  which signature), so that "absent" can be told apart from "passed".
+  which signature), so that "absent" can be told apart from "passed";
+* ``shown_as``: where ranking the failures of one RTL together changed a
+  failure's first suspect, its own signature id, the id it was shown under, and
+  how many failures did so. Everywhere else the two ids are the same.
 
 Drift rules (spec §18.4.3, proposed here). Only earlier runs of the **same
 branch and cluster schema version** count. The window is the last
 ``lookback_runs`` of them; the previous run is the newest. A cluster's ids are
-its own signature id plus its merged ones.
+its own signature id plus its merged ones, and the own ids of failures shown
+under them.
+
+``occurrences`` and ``outcomes`` hold each failure's **own** id, the one it gets
+without its peers, so history does not depend on what else failed that day. The
+ids that ``shown_as`` links in one run were one bug in that run's report. They are
+followed together: none of them is resolved while any of them still occurs.
 
 * ``new``: none of the cluster's ids occurred in the window.
 * ``persistent``: an id occurred in the previous run; or it occurred earlier
@@ -28,11 +37,13 @@ its own signature id plus its merged ones.
 * ``flaky``: an id occurred earlier in the window, not in the previous run,
   and some run after that occurrence cleared it.
 * ``resolved`` (listed in ``ClusterReport.resolved``, never a cluster): an id
-  that occurred anywhere in the window, occurs in no current cluster, was not
-  cleared by any stored run after its latest occurrence (so it is reported
-  resolved once), and the current run clears it. ``last_seen_commit`` and
-  ``last_blast_radius`` describe that latest occurrence. So "failed, then not
-  run, then passed" reports ``resolved`` on the run that passed.
+  that occurred anywhere in the window, occurs in no current cluster, has no
+  linked id that occurs now or occurred later, was not cleared by any stored
+  run after its latest occurrence (so it is reported resolved once), and the
+  current run clears it and its linked ids. ``last_seen_commit`` and
+  ``last_blast_radius`` describe that latest occurrence, under the id it was
+  shown with. So "failed, then not run, then passed" reports ``resolved`` on
+  the run that passed.
 
 A run **clears** an id when every test that failed with it at its occurrence
 was scanned in that run and passed, and none of those tests failed. A test
@@ -68,7 +79,7 @@ import random
 import sqlite3
 import time
 from collections import Counter
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence, Set
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -132,14 +143,29 @@ CREATE TABLE IF NOT EXISTS outcomes (
 CREATE INDEX IF NOT EXISTS outcomes_by_run ON outcomes (seq, test_name);
 CREATE INDEX IF NOT EXISTS runs_by_branch ON runs (branch, cluster_schema_version, seq);
 """
+# Added to a database that predates it: no row means every failure was shown under its own id.
+_SHOWN_AS: Final = """
+CREATE TABLE IF NOT EXISTS shown_as (
+    seq INTEGER NOT NULL REFERENCES runs (seq),
+    signature_id TEXT NOT NULL,
+    shown_id TEXT NOT NULL,
+    failures INTEGER NOT NULL,
+    PRIMARY KEY (seq, signature_id, shown_id)
+)
+"""
 
 
 @dataclass(frozen=True)
 class TestOutcome:
-    """One scanned test of the current run: ``signature_id`` is ``None`` when it passed."""
+    """One scanned test of the current run: ``signature_id`` is ``None`` when it passed.
+
+    ``shown_id`` is the id of the failure's cluster member when ranking it with
+    its peers changed that, else ``None``.
+    """
 
     test_name: str
     signature_id: str | None
+    shown_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -152,6 +178,38 @@ class DriftResult:
 class _Run:
     seq: int
     commit_sha: str | None
+
+
+@dataclass(frozen=True)
+class _Seen:
+    """The signature ids of one run: how many failures have each as their own id,
+    and how many failures with one own id were shown under another."""
+
+    own: Mapping[str, int]
+    shown_as: Mapping[tuple[str, str], int]
+
+    @classmethod
+    def of(cls, outcomes: Iterable[TestOutcome]) -> _Seen:
+        failed = [(o.signature_id, o.shown_id) for o in outcomes if o.signature_id is not None]
+        return cls(
+            Counter(own for own, _ in failed),
+            Counter((own, shown) for own, shown in failed if shown is not None and shown != own),
+        )
+
+    def ids(self) -> set[str]:
+        return {*self.own, *(shown for _, shown in self.shown_as)}
+
+    def linked(self, ids: Set[str]) -> set[str]:
+        """``ids`` and every id this run's report counted as the same bug."""
+        found = set(ids)
+        while more := {i for pair in self.shown_as if found & set(pair) for i in pair} - found:
+            found |= more
+        return found
+
+    def shown(self, signature_id: str) -> int:
+        """How many failures this run's report showed under ``signature_id``."""
+        moved = sum(n * ((to == signature_id) - (own == signature_id)) for (own, to), n in self.shown_as.items())
+        return self.own.get(signature_id, 0) + moved
 
 
 def _branch_key(branch: str | None) -> str:
@@ -231,9 +289,11 @@ def _check(connection: sqlite3.Connection, path: Path, mode: str) -> bool:
 def _initialise(connection: sqlite3.Connection, path: Path, mode: str) -> None:
     """Check again, then (for a new database) create, inside the caller's transaction."""
     if _check(connection, path, mode):
+        connection.execute(_SHOWN_AS)
         return
     for statement in filter(str.strip, _SCHEMA.split(";")):
         connection.execute(statement)
+    connection.execute(_SHOWN_AS)
     connection.executemany(
         "INSERT INTO meta (key, value) VALUES (?, ?)",
         [("store_version", str(STORE_VERSION)), ("history_without_source", mode)],
@@ -292,16 +352,19 @@ class HistoryStore:
         ).fetchall()
         return [_Run(seq, sha) for seq, sha in rows]
 
-    def _occurrences(self, seqs: Sequence[int]) -> dict[int, dict[str, int]]:
-        found: dict[int, dict[str, int]] = {seq: {} for seq in seqs}
-        if not seqs:
-            return found
+    def _seen(self, seqs: Sequence[int]) -> dict[int, _Seen]:
+        own: dict[int, dict[str, int]] = {seq: {} for seq in seqs}
+        shown_as: dict[int, dict[tuple[str, str], int]] = {seq: {} for seq in seqs}
         marks = ",".join("?" * len(seqs))
         for seq, sid, failures in self._db.execute(
             f"SELECT seq, signature_id, failures FROM occurrences WHERE seq IN ({marks})", tuple(seqs)
         ):
-            found[seq][sid] = failures
-        return found
+            own[seq][sid] = failures
+        for seq, sid, shown, failures in self._db.execute(
+            f"SELECT seq, signature_id, shown_id, failures FROM shown_as WHERE seq IN ({marks})", tuple(seqs)
+        ):
+            shown_as[seq][sid, shown] = failures
+        return {seq: _Seen(own[seq], shown_as[seq]) for seq in seqs}
 
     def _outcomes(self, seq: int) -> list[TestOutcome]:
         return [
@@ -315,10 +378,10 @@ class HistoryStore:
         ids = list(ids)
         marks = ",".join("?" * len(ids))
         row = self._db.execute(
-            f"SELECT r.commit_sha FROM occurrences o JOIN runs r ON r.seq = o.seq "
-            f"WHERE r.branch = ? AND r.cluster_schema_version = ? AND o.signature_id IN ({marks}) "
-            "ORDER BY r.seq LIMIT 1",
-            (branch, CLUSTER_SCHEMA_VERSION, *ids),
+            "SELECT commit_sha FROM runs WHERE branch = ? AND cluster_schema_version = ? AND seq IN ("
+            f"SELECT seq FROM occurrences WHERE signature_id IN ({marks}) "
+            f"UNION SELECT seq FROM shown_as WHERE shown_id IN ({marks})) ORDER BY seq LIMIT 1",
+            (branch, CLUSTER_SCHEMA_VERSION, *ids, *ids),
         ).fetchone()
         return None if row is None else row[0]
 
@@ -373,7 +436,8 @@ class HistoryStore:
         key = _branch_key(branch)
         try:
             window = self._window(key, lookback_runs)
-            occurrences = self._occurrences([r.seq for r in window])
+            seen_in = self._seen([r.seq for r in window])
+            now = _Seen.of(outcomes)
             outcome_cache: dict[int, list[TestOutcome]] = {}
 
             def outcomes_of(seq: int) -> list[TestOutcome]:
@@ -382,13 +446,11 @@ class HistoryStore:
                 return outcome_cache[seq]
 
             labelled: list[FailureCluster] = []
-            # Both displayed IDs and individual outcomes are live. Joint
-            # ranking may have moved a still-failing test to a different cone.
-            current_ids = {o.signature_id for o in outcomes if o.signature_id is not None}
+            current_ids = now.ids()
             for cluster in clusters:
-                ids = {cluster.signature.signature_id, *cluster.merged_signature_ids}
+                ids = now.linked({cluster.signature.signature_id, *cluster.merged_signature_ids})
                 current_ids |= ids
-                seen = [r for r in window if ids & occurrences[r.seq].keys()]
+                seen = [r for r in window if ids & seen_in[r.seq].ids()]
                 if not seen:
                     status, first = DriftStatus.NEW, commit_sha
                 else:
@@ -397,8 +459,9 @@ class HistoryStore:
                     else:
                         latest = seen[0]
                         later = [r for r in window if r.seq > latest.seq]
+                        then = seen_in[latest.seq].linked(ids)
                         cleared = any(
-                            self._clears(ids, outcomes_of(latest.seq), outcomes_of(r.seq)) for r in later
+                            self._clears(then, outcomes_of(latest.seq), outcomes_of(r.seq)) for r in later
                         )
                         status = DriftStatus.FLAKY if cleared else DriftStatus.PERSISTENT
                     first = self._first_seen(key, ids)
@@ -411,12 +474,15 @@ class HistoryStore:
             resolved: list[ResolvedSignature] = []
             latest_of: dict[str, _Run] = {}  # each id in the window -> the newest run it occurred in
             for run in window:
-                for sid in occurrences[run.seq]:
+                for sid in seen_in[run.seq].ids():
                     latest_of.setdefault(sid, run)
             for sid, at in sorted(latest_of.items()):
-                if sid in current_ids:
-                    continue
-                ids = {sid}
+                last = seen_in[at.seq]
+                ids = last.linked({sid})
+                if ids & current_ids or any(latest_of[i] is not at for i in ids):
+                    continue  # the same bug still fails, or failed later and is followed from there
+                if not last.shown(sid):
+                    continue  # reported under the id it was shown with
                 before = outcomes_of(at.seq)
                 if any(self._clears(ids, before, outcomes_of(r.seq)) for r in window if r.seq > at.seq):
                     continue  # already cleared, so already reported resolved
@@ -430,7 +496,7 @@ class HistoryStore:
                         human_label=label if signature is None else signature.human_label,
                         signature=signature,
                         last_seen_commit=at.commit_sha,
-                        last_blast_radius=occurrences[at.seq][sid],
+                        last_blast_radius=last.shown(sid),
                     )
                 )
         except sqlite3.Error as error:
@@ -464,10 +530,14 @@ class HistoryStore:
                 "kind = excluded.kind, human_label = excluded.human_label, signature_json = excluded.signature_json",
                 (CLUSTER_SCHEMA_VERSION, signature.signature_id, signature.kind.value, signature.human_label, text),
             )
-        counts = Counter(o.signature_id for o in outcomes if o.signature_id is not None)
+        seen = _Seen.of(outcomes)
         self._db.executemany(
             "INSERT INTO occurrences (seq, signature_id, failures) VALUES (?, ?, ?)",
-            [(seq, sid, n) for sid, n in sorted(counts.items())],
+            [(seq, sid, n) for sid, n in sorted(seen.own.items())],
+        )
+        self._db.executemany(
+            "INSERT INTO shown_as (seq, signature_id, shown_id, failures) VALUES (?, ?, ?, ?)",
+            [(seq, own, shown, n) for (own, shown), n in sorted(seen.shown_as.items())],
         )
         self._db.executemany(
             "INSERT INTO outcomes (seq, test_name, signature_id) VALUES (?, ?, ?)",
@@ -489,11 +559,11 @@ class HistoryStore:
     ) -> DriftResult:
         """Classify against history, then record this run, in one transaction.
 
-        ``signatures`` maps every failing outcome's signature id to its
-        signature. Raises ``HistoryStoreError`` (and records nothing) on any
-        database error or a duplicate ``run_id``.
+        ``signatures`` maps every failing outcome's signature id, and the id it
+        was shown under, to its signature. Raises ``HistoryStoreError`` (and
+        records nothing) on any database error or a duplicate ``run_id``.
         """
-        missing = {o.signature_id for o in outcomes if o.signature_id is not None} - signatures.keys()
+        missing = _Seen.of(outcomes).ids() - signatures.keys()
         if missing:
             raise ValueError(f"outcomes name signatures that were not given: {sorted(missing)}")
         try:

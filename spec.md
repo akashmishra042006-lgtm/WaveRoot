@@ -1125,12 +1125,14 @@ signature); it is not analysis output.
 ### 18.4 Drift
 
 1. `drift_status` on a cluster is `new`, `persistent`, `flaky` or `unknown` (no
-   history consulted or a member's signature changed under joint ranking).
-   For unknown drift, `first_seen_commit` is null. History records each
-   artifact's individual signature before joint ranking. With history enabled,
-   a changed member's `detail` identifies its individual signature. Both current
-   individual and displayed signatures, including merged IDs, are excluded
-   from resolution. A `new` cluster's
+   history consulted; then `first_seen_commit` is null). History records each
+   artifact's individual signature, the one it has before joint ranking, and
+   the displayed one where joint ranking changed it. With history enabled,
+   a changed member's `detail` identifies its individual signature. Signatures
+   that one run links this way were one bug in its report, so none of them is
+   resolved while any of them still occurs, and a cluster is `persistent` or
+   `flaky` through any of them. When they are resolved, the list names the
+   displayed signature. A `new` cluster's
    `first_seen_commit`, when set, is this report's commit.
 2. `resolved` never labels a cluster: a resolved signature has no current
    members, so no representative. It is listed in `ClusterReport.resolved` as

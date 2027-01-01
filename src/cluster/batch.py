@@ -32,8 +32,8 @@ ARTIFACTS_DIR`` calls (#94):
 4. **Drift**: with ``options.db``, classify against and record into the
    history store in one transaction (``src.cluster.store``); without it every
    cluster's drift is ``unknown``. History uses each report's individual
-   signature. A cluster whose member identity changed under joint ranking
-   has unknown drift because its displayed identity depends on its peers.
+   signature, and links it to the one it was shown under where joint ranking
+   changed it.
 
 ``run_id`` defaults to ``<created_at_utc, compact>-<8 hex>``, the hex being a
 hash of the creation time, branch, commit, the options that change the result
@@ -569,7 +569,7 @@ def _reorder_together(signed: list[SignedArtifact], ctx: _Context) -> list[Signe
             if result.signature.signature_id != original.signature_id:
                 ctx.individual[path] = original
                 if ctx.options.db is not None:
-                    note = f"joint ranking changed the individual signature {original.signature_id}; cluster drift unknown"
+                    note = f"joint ranking changed the individual signature {original.signature_id}"
                     detail = result.member.detail
                     member = result.member.model_copy(update={"detail": f"{detail}; {note}" if detail else note})
                     new[path] = replace(result, member=member)
@@ -718,21 +718,16 @@ def build_cluster_report(artifacts_dir: Path, options: BuildOptions | object) ->
         signatures: dict[str, RootCauseSignature] = {}
         for artifact in signed:
             signature = ctx.individual.get(artifact.member.artifact_path, artifact.signature)
-            signatures[signature.signature_id] = signature
-            outcomes.append(TestOutcome(artifact.member.test_name, signature.signature_id))
+            for each in (signature, artifact.signature):
+                signatures[each.signature_id] = each
+            outcomes.append(TestOutcome(artifact.member.test_name, signature.signature_id, artifact.signature.signature_id))
         outcomes += [TestOutcome(a.test_name, None) for a in found.passing]
         with HistoryStore.open(options.db, without_source=options.history_without_source) as store:
             drift = store.classify_and_record(
                 clusters, outcomes, signatures, run_id=run_id, branch=options.branch, commit_sha=commit_sha,
                 created_at_utc=created, scanned=found.scanned, lookback_runs=options.lookback_runs,
             )
-        # group() starts with unknown drift and no first-seen commit. Retain
-        # that state only where a displayed member changed its identity.
-        clusters = tuple(
-            original if any(m.artifact_path in ctx.individual for m in original.members) else labelled
-            for original, labelled in zip(clusters, drift.clusters, strict=True)
-        )
-        resolved = drift.resolved
+        clusters, resolved = drift.clusters, drift.resolved
 
     members: list[ClusterMember] = [m for c in clusters for m in c.members]
     count = {status: sum(1 for m in members if m.status is status) for status in MemberStatus}
