@@ -122,6 +122,9 @@ def test_mock_report_text() -> None:
     assert out.index("timeout: 2 run(s)") > not_localized
     assert "backward slice exceeded the 120 s per-trace limit" in out
     assert "8b03862f9ac8bd66 MAC wide sum overflow (mac.sv:21)" in out
+    # §18.4.3: absent is not enough, so the text must not say so.
+    assert "Resolved  (failed in an earlier run; every test that failed with it passes now)" in out
+    assert "absent now" not in out
     assert "\033[" not in out
 
 
