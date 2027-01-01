@@ -26,14 +26,36 @@ generalize. Dev 1 supports a proposal for optional shared candidate lines
 without changing cluster membership or ranking. C4 would still fail.
 Keep v1 as recorded and v2 on hold. D2 governs any criterion change.
 
+## January 1 integration check
+
+Dev 1 checked the combined tree on [main at `68501bc`](https://github.com/akashmishra042006-lgtm/WaveRoot/commit/68501bc4c55ce0d73e594bf3aadcc24ef6934e25).
+It includes #139 (schedule seeds, `a85cd98`), #128 (passing cocotb test
+names, `2726151`), #136 (cluster CLI options, `66c9332`) and #141
+(resolution wording in the CLI and UI, `68501bc`).
+
+The local cluster and CLI tests plus selected regression bookkeeping and
+seed checks had 282 passes, one skip and 13 deselections. All 143 UI
+tests passed, as did the production UI build and mypy on `src/`.
+These checks did not run a fresh grade. To reproduce the Python selection
+on that commit from the repository root, run
+
+```sh
+python -m pytest -q tests/test_cluster*.py tests/track_c/test_cluster*.py \
+  tests/track_c/test_regression_suite.py -m 'not integration' \
+  -k 'not test_schedules and not test_written_case and not test_another_suite and not test_one_schedule and not test_summary_counts'
+```
+
 ## Before the next grade
 
 - Keep the original C4 failure. #139 showed that the previous seed formula
   ignored namespace changes. Dev 1 checked 396 legacy seeds and found
   zero overlapping stimuli between two development namespaces of 80
-  schedules each. Require #139 on main before a fresh grade.
+  schedules each. The seed fix is on main. The independent
+  overlap check for the frozen suite remains outstanding.
 - Resolve [#140 review findings](https://github.com/akashmishra042006-lgtm/WaveRoot/pull/140#pullrequestreview-6581244111).
-  Passing CI on the old schedules is development evidence only. Hold #137
+  #142 proposes fixes against #140. Its [Phase 3 run](https://github.com/akashmishra042006-lgtm/WaveRoot/actions/runs/53132108182)
+  passed on the old schedules at `5ec9e83`. This is development evidence
+  only. Review the fixes and recheck the integrated ranking. Hold #137
   implementation until the ranking decision. Do not relax C1–C5.
 - Record the exact integrated commit, effective ranking settings, grader
   revision, criterion, namespace and run owner before evaluating. Check
