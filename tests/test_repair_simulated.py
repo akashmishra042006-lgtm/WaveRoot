@@ -79,9 +79,9 @@ def _golden(trace: VcdWaveformProvider, *, other: str = "tb.dut.o") -> GoldenTra
         for i, e in enumerate(live)))
 
 
-def _analyze(tmp_path: Path, rtl: str, dump: str = "tb", **options: object) -> tuple[CausalReport, GoldenTrace]:
-    golden = _golden(_simulate(tmp_path / "fixed", rtl.replace("g ^ t; // BUG", "g;")))
-    trace = _simulate(tmp_path / "bug", rtl, dump)
+def _analyze(tmp_path: Path, rtl: str, dump: str = "tb", *, bench: str = BENCH, **options: object) -> tuple[CausalReport, GoldenTrace]:
+    golden = _golden(_simulate(tmp_path / "fixed", rtl.replace("g ^ t; // BUG", "g;"), bench=bench))
+    trace = _simulate(tmp_path / "bug", rtl, dump, bench=bench)
     failure = compare(trace, golden).failure
     assert failure is not None and failure.signal_path == "tb.dut.a"
     return analyze_failure(
@@ -186,14 +186,16 @@ def test_an_asynchronous_reset_acts_at_once(tmp_path: Path, combinational: bool)
 
 
 def test_a_signal_read_only_in_an_event_list_can_break_an_output(tmp_path: Path) -> None:
+    bench = BENCH.replace("rst_n = 0", "rst_n = 1").replace("    for (", "    #1 rst_n = 0;\n    for (")
     rtl = HEAD + """  wire k = g;
-  always @(posedge k or negedge clk)
-    if (!clk) o <= 4'd1;
+  always_ff @(posedge k or negedge rst_n)
+    if (!rst_n) o <= 4'd1;
     else o <= 4'd2;
 endmodule
 """
-    report, golden = _analyze(tmp_path, rtl)
-    changed = _simulate(tmp_path / "changed", rtl.replace("g <= d; // FLIP", f"g <= d ^ ($time == {FLIP_NS});"))
+    report, golden = _analyze(tmp_path, rtl, bench=bench)
+    flip = rtl.replace("g <= d; // FLIP", f"g <= d ^ ($time == {FLIP_NS});")
+    changed = _simulate(tmp_path / "changed", flip, bench=bench)
     broken = compare(changed, golden).failure
     assert broken is not None and broken.signal_path == "tb.dut.o"
     assert report.failure is not None and broken.observation.time_ps <= report.failure.observation.time_ps

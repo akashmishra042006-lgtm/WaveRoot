@@ -438,11 +438,13 @@ def test_a_live_bug_is_not_reported_resolved_when_another_bug_joins_its_batch(tm
 
 
 @pytest.mark.parametrize("limit", [{"time_limit_s": -1.0}, {"max_evaluations": 0}])
-def test_incomplete_peer_cannot_resolve_a_live_failure(tmp_path: Path, limit: dict[str, float]) -> None:
+@pytest.mark.parametrize("reverse", [False, True])
+def test_incomplete_peer_cannot_resolve_a_live_failure(tmp_path: Path, limit: dict[str, float], reverse: bool) -> None:
     live = _analyze(tmp_path, STEADY)
     stopped = _analyze(tmp_path, STEADY, **limit)
     first = _day(tmp_path, 1, {"seed_a": live}, ["seed_b", "other"])
-    second = _day(tmp_path, 2, {"seed_b": live, "other": stopped}, ["seed_a"])
+    peers = {"seed_b": stopped, "other": live} if reverse else {"seed_b": live, "other": stopped}
+    second = _day(tmp_path, 2, peers, ["seed_a"])
     assert not second.resolved
     statuses = {c.signature.signature_id: c.drift_status for c in second.clusters}
     assert statuses[first.clusters[0].signature.signature_id] == DriftStatus.PERSISTENT
