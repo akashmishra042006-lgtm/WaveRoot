@@ -13,7 +13,7 @@ Sources:
 - `docs/PHASE3_PLAYBOOK.md` §6 (the gate) and §5 Step 3 (the end-to-end run);
 - the gate changes agreed in the #90 and #93 reviews (spec §18).
 
-Updated December 26, 2026. Parts 1–3 are on main, including #108.
+Updated January 1, 2027. Parts 1–3 are on main, including #108.
 Dev 3 approved C1–C5 and scaled T2 at `9999bd0` before the first grade.
 
 **First grade (December 11, 2026 UTC, CI run 48686110694 on `84a7bbd`): E1
@@ -26,14 +26,37 @@ generalize. Dev 1 supports a proposal for optional shared candidate lines
 without changing cluster membership or ranking. C4 would still fail.
 Keep v1 as recorded and v2 on hold. D2 governs any criterion change.
 
+## Before the next grade
+
+- Keep the original C4 failure. #139 showed that the previous seed formula
+  ignored namespace changes. Dev 1 checked 396 legacy seeds and found
+  zero overlapping stimuli between two development namespaces of 80
+  schedules each. Require #139 on main before a fresh grade.
+- Resolve [#140 review findings](https://github.com/akashmishra042006-lgtm/WaveRoot/pull/140#pullrequestreview-6581244111).
+  Passing CI on the old schedules is development evidence only. Hold #137
+  implementation until the ranking decision. Do not relax C1–C5.
+- Record the exact integrated commit, effective ranking settings, grader
+  revision, criterion, namespace and run owner before evaluating. Check
+  stimulus overlap independently of mutant outcomes. Keep any reserved
+  namespace out of development runs. If overlap invalidates independence,
+  stop and document it before grading.
+- Track C generates and grades once. Archive raw reports, grade, gate
+  rules, JUnit and logs before interpretation. Preserve unsuccessful
+  results. Dev 1 checks the evidence and records the release decision.
+- [Temporary review coverage](https://github.com/akashmishra042006-lgtm/WaveRoot/issues/125#issuecomment-8273638773):
+  Neil covers B and C and counts once. Dev 1 supplies independent review.
+  This leaves D2 intact. Before any criterion change, document agreement
+  on the temporary process and require two distinct approvals. No vote is
+  inferred from Akash. Disclose Neil's custody of the sealed FPU bundle.
+
 ## Summary
 
 | # | Gate item | Status | Waiting on |
 | --- | --- | --- | --- |
 | G1 | Cross-OS hash determinism (restated) | partial | Part 2 discovery paths |
 | G2a | Clustering parses each source once | met | none |
-| G2b | Track B elaborates once per design in the batch | partial | #119 and #120 integration |
-| G3 | Corrupted artifact isolation | partial | #120 and #130 on main |
+| G2b | Track B elaborates once per design in the batch | met | none |
+| G3 | Corrupted artifact isolation | met | none |
 | G4 | Parallel workers give identical reports (restated) | met | none |
 | G5 | SQLite lock resilience | met | none |
 | G6 | UI drill-down loop and the "same register as …" link | met | none |
@@ -83,7 +106,7 @@ Clustering never elaborates.
     takes about 0.9 ms, so at most about 16 ms on the suite.
   - If Part 2 warms the index, it uses an executor `initializer`, not
     per-task pickling (a pickled warm index is about 2.5× its source).
-- **G2b, Track B elaboration in the batch: partial, owner Neil.**
+- **G2b, Track B elaboration in the batch: met, owner Neil.**
   - If Part 2's batch runs Track B on raw artifacts (`.fst`/`.log`, as G3
     implies), any such path elaborates at most once per
     `(rtl_files, defines, top)`.
@@ -98,7 +121,10 @@ Clustering never elaborates.
   - **December 26.** Dev 1 rechecked #119 (`4c0bd80`) and #120
     (`9a70757`). Tests passed for lost and retargeted include symlinks,
     configured captures and a mixed batch with one compilation. Both PRs
-    have Dev 1 approval. Verify again on main after the merges.
+    have Dev 1 approval.
+  - **January 1.** On main `1e16ab4` after #119, #120 and #130,
+    `test_24_captures_of_one_design_elaborate_once` and
+    `test_a_log_batch_elaborates_and_indexes_the_design_once` both passed.
 
 **G3. Corrupted artifact isolation.** One 0-byte `.fst` and one compile-error
 `.log` in a 24-failure batch must not stop the other 22.
@@ -116,10 +142,12 @@ Clustering never elaborates.
   artifacts, using separate databases, four workers, the fixture config,
   `--top tb --trace-scope tb` and `--json`. All 22 retained identical
   statuses and signature IDs. The CLI defaults leave those 22 unlocalized
-  (`fail:truncated`, NO_DRIVER). This checks isolation only. Recheck on
-  main after integration. #128 (`025e8c2`) handles unknown
-  encodings. A UTF-16 results file with a DOCTYPE still counted as a
-  pass while the UTF-8 equivalent was ignored. See the #128 review.
+  (`fail:truncated`, NO_DRIVER). This checks isolation only.
+- **January 1.** On main `1e16ab4`, the G3 batch test and both CLI runs
+  passed. The 22 original test names, statuses and signature IDs matched.
+  With 24 inputs, the two additional outcomes were `log:build_failed` and
+  `log:INVALID_INPUT`. Separately, #128 at `f885bea` passed its UTF-8 and
+  UTF-16 DOCTYPE refusal tests alongside a valid UTF-16 control.
 
 **G4. Parallel workers (restated on Dec 10).** The playbook names
 `ProcessPoolExecutor`. #108 uses threads that share one locked
