@@ -1,0 +1,21 @@
+case_01_fifo_wrap.fresh    1 bugs | today: C4 0 true 2/17 | every: C4 1 true 17/17 | combo_run: C4 1 true 17/17 | combo_batch: C4 1 true 17/17
+case_02_axi_skid.fresh     1 bugs | today: C4 1 true 19/19 | every: C4 1 true 19/19 | combo_run: C4 1 true 19/19 | combo_batch: C4 1 true 19/19
+case_03_mac_overflow.fresh   1 bugs | today: C4 1 true 0/10 | every: C4 1 true 0/10 | combo_run: C4 1 true 10/10 | combo_batch: C4 1 true 10/10
+case_04_alu_xprop.fresh    1 bugs | today: C4 1 true 0/17 | every: C4 1 true 0/17 | combo_run: C4 0 true 0/17 | combo_batch: C4 1 true 0/17
+fifoB.fresh                1 bugs | today: C4 0 true 7/20 | every: C4 0 true 7/20 | combo_run: C4 0 true 7/20 | combo_batch: C4 0 true 7/20
+mut modeled               36 bugs | today: C4 24 true 17/206 | every: C4 31 true 144/206 | combo_run: C4 31 true 147/206 | combo_batch: C4 34 true 154/206
+mut unmodeled             43 bugs | today: C4 36 true 62/245 | every: C4 37 true 70/245 | combo_run: C4 32 true 93/245 | combo_batch: C4 43 true 106/245
+styleExtra.fresh           1 bugs | today: C4 0 true 13/17 | every: C4 0 true 13/17 | combo_run: C4 0 true 11/17 | combo_batch: C4 1 true 17/17
+styleOmit.fresh            1 bugs | today: C4 0 true 2/17 | every: C4 1 true 17/17 | combo_run: C4 1 true 17/17 | combo_batch: C4 1 true 17/17
+two pairs                 31 bugs | today: C4 23 true 50/178 | every: C4 24 true 66/178 | combo_run: C4 21 true 92/178 | combo_batch: C4 25 true 90/178
+ALL                      117 bugs | today: C4 86 true 172/746 | every: C4 97 true 353/746 | combo_run: C4 88 true 413/746 | combo_batch: C4 108 true 437/746
+every C4 lost [] 
+   fewer true []
+combo_run C4 lost ['case_04_alu_xprop.fresh', 'mut.case_01.modeled.ne_to_eq.26.29', 'mut.case_01.unmodeled.add_to_sub.43.24', 'mut.case_01.unmodeled.add_to_sub.49.21', 'mut.case_01.unmodeled.and_to_or.26.9', 'mut.case_01.unmodeled.const_two.43.13', 'mut.case_01.unmodeled.const_two.49.2', 'mut.case_01.unmodeled.rptr_for_wptr.46.0', 'mut.case_01.unmodeled.rptr_for_wptr.49.22', 'mut.case_01.unmodeled.stuck.41.15', 'mut.case_01.unmodeled.wptr_for_rptr.39.16', 'mut.case_02.modeled.const_bit.27.9', 'mut.case_04.unmodeled.stuck.24.4', 'two.case_01.pairs.stuck-add_to_sub.47+49.10', 'two.case_01.pairs.wptr_for_rptr-const_two.40+43.6', 'two.case_03.pairs.stuck-const_bit.33+35.0'] 
+   fewer true [('mut.case_01.modeled.ne_to_eq.26.29', 6, 2), ('mut.case_01.unmodeled.add_to_sub.49.21', 6, 4), ('mut.case_01.unmodeled.and_to_or.26.9', 6, 2), ('mut.case_01.unmodeled.const_two.49.2', 6, 4), ('mut.case_01.unmodeled.rptr_for_wptr.49.22', 6, 4), ('mut.case_02.modeled.drop_not.21.8', 2, 0), ('mut.case_04.unmodeled.swap_arms.32.3', 6, 0), ('styleExtra.fresh', 13, 11), ('two.case_01.pairs.const_two-eq_to_ne.49+25.1', 5, 4), ('two.case_01.pairs.stuck-add_to_sub.47+49.10', 6, 4), ('two.case_02.pairs.drop_not-const_bit.21+27.4', 3, 0), ('two.case_04.pairs.const_bit-swap_arms.25+32.1', 6, 0)]
+combo_batch C4 lost [] 
+   fewer true [('mut.case_02.modeled.drop_not.21.8', 2, 0)]
+today C4 passes 86 never right among passes 65 | both C4 and true line first in most runs 21
+every C4 passes 97 never right among passes 45 | both C4 and true line first in most runs 52
+combo_run C4 passes 88 never right among passes 34 | both C4 and true line first in most runs 54
+combo_batch C4 passes 108 never right among passes 42 | both C4 and true line first in most runs 66
