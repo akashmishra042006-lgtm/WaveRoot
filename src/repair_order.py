@@ -13,8 +13,7 @@ The backward slice ranks suspects from one wrong value. When a report carries a
 3. otherwise the slice's own order.
 
 A run whose search is missing or stopped early says nothing about the lines it did
-not reach, so a batch that holds one uses only rule 3. Every run of a batch gets
-the same lines in the same order.
+not reach. Skip joint ranking in that case and keep each report's own order.
 
 A single report is a batch of one, so only rules 2 and 3 apply to it; when its
 failing value has ``x`` or ``z`` bits, only rule 3. Flipping a bit cannot turn
@@ -85,7 +84,7 @@ def order_batch(reports: Sequence[CausalReport]) -> list[CausalReport]:
         return []
     together = len(reports) > 1
     if together and not all(r.repairs is not None and r.repairs.complete for r in reports):
-        found = [{} for _ in reports]
+        return list(reports)
     common = set(found[0]).intersection(*found[1:])
     if together and all(r.repairs is not None and r.repairs.open_loop for r in reports):
         same = {p for p in common if set(found[0][p].every_execution).intersection(*(f[p].every_execution for f in found))}

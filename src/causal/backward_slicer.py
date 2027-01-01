@@ -211,7 +211,7 @@ def _with_repairs(
             reason=f"The backward slice did not list this line. {reason}",
         ))
     data = report.model_copy(update={
-        "nodes": tuple(nodes), "suspects": tuple(suspects), "diagnostics": diagnostics,
+        "schema_version": 2, "nodes": tuple(nodes), "suspects": tuple(suspects), "diagnostics": diagnostics,
         "repairs": search.model_copy(update={"candidates": tuple(candidates)}),
     })
     (ordered,) = order_batch([data])

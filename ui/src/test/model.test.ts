@@ -64,10 +64,27 @@ describe("validation", () => {
     const location = good.report.suspects.find((s) => s.location !== null)!.location!;
     const candidate = { location, signal_path: "tb.dut.wptr", one_execution: true, active_cycles: 1, observed_cycles: 5 };
     good.report.repairs = { complete: true, open_loop: false, candidates: [candidate] };
+    expect(() => loadDocument(good)).toThrow(/forbids repairs/);
+    good.report.schema_version = 2;
     expect(loadDocument(good).report?.repairs?.candidates[0]).toMatchObject({ one_execution: true, every_execution: [], slice_rank: null });
     expect(loadDocument(structuredClone(mockFifo)).report?.repairs).toBeNull();
     good.report.repairs = { complete: true, open_loop: false, candidates: [{ ...candidate, location: { ...location, line: 1, end_line: 1 } }] };
     expect(() => loadDocument(good)).toThrow(/must also be a suspect/);
+  });
+
+  it("checks the repair version, change names and open-loop evidence", () => {
+    const report = structuredClone(mockFifo.report);
+    const location = report.suspects.find((s) => s.location !== null)!.location!;
+    const check = (open_loop: boolean, every_execution: string[]) => loadDocument({
+      ...mockFifo, report: { ...report, schema_version: 2, repairs: { complete: true, open_loop, candidates: [
+        { location, signal_path: "tb.dut.wptr", one_execution: false, active_cycles: 1, observed_cycles: 5, every_execution },
+      ] } },
+    });
+    expect(() => loadDocument({ ...mockFifo, report: { ...report, schema_version: 2 } })).toThrow(/requires repairs/);
+    expect(() => check(false, ["bit 0"])).toThrow(/requires open_loop/);
+    expect(() => check(true, ["bit 01"])).toThrow(/invalid repair change/);
+    expect(() => check(true, ["condition", "condition"])).toThrow(/duplicate repair change/);
+    expect(check(true, ["bit 0", "bit 10"]).report?.repairs?.open_loop).toBe(true);
   });
 
   it("rejects a repair search whose lines or slice ranks do not match the suspects", () => {
@@ -77,6 +94,7 @@ describe("validation", () => {
       const candidates = located.slice(0, 2).map((s) => (
         { location: s.location, signal_path: "tb.dut.wptr", one_execution: true, active_cycles: 1, observed_cycles: 5, slice_rank: s.rank as number | null }));
       change(candidates, doc.report.suspects);
+      doc.report.schema_version = 2;
       doc.report.repairs = { complete: true, open_loop: false, candidates };
       return doc;
     };

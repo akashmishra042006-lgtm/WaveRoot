@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import heapq
 import time
+from bisect import bisect_left
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -227,10 +228,12 @@ class _Search:
         for edge, at in enumerate(self.times):
             values = expected.values.get(at)
             if values:
-                self.want[edge] = {
-                    path[len(prefix):]: bits for path, bits in values.items()
-                    if path.startswith(prefix) and path[len(prefix):] in design.signals
-                }
+                self.want[edge] = {}
+                for path, bits in values.items():
+                    name = path[len(prefix):]
+                    if not path.startswith(prefix) or name not in design.signals:
+                        raise _Stop("REPAIR_NOT_APPLICABLE", f"cannot model compared signal {path!r} in {scope!r}")
+                    self.want[edge][name] = bits
         outputs = {name for values in self.want.values() for name in values}
         if not outputs:
             raise _Stop("REPAIR_NOT_APPLICABLE", "no compared signal belongs to the analyzed design")
@@ -261,7 +264,10 @@ class _Search:
         in_order: dict[str, Driver] = {}
         for name, found in self.design.drivers.items():
             driver = found[0]
-            if not any(d.assigns for d in found) or any(_hides_reads(d) for d in found):
+            # An unrepresented event list can read a signal absent from every
+            # assignment. Any change may trigger the process, even between edges.
+            missing_clock = any(d.edge_type is EdgeType.SEQUENTIAL and d.clock is None for d in found)
+            if missing_clock or not any(d.assigns for d in found) or any(_hides_reads(d) for d in found):
                 self.opaque.add(name)
                 continue
             if len(found) != 1 or not _supported(driver) or not self._clocked_here(driver):
@@ -801,6 +807,7 @@ class _Search:
                 "only the least active lines were tried",
             ))
         search = RepairSearch(complete=not notes, open_loop=self.options.open_loop, candidates=self._candidates(found))
+        self._check_time()
         return search, tuple(notes)
 
     def _spend(self) -> None:
@@ -824,19 +831,23 @@ class _Search:
 
     def _repairs_once(self, place: Place, edges: list[int]) -> bool:
         window, low = self.options.window, max(0, self.failing - self.options.window)
+        # A qualifying run ends at or after low. Include one extra edge
+        # before the earliest possible start to reject a longer active run.
+        recent = edges[bisect_left(edges, low - window):]
         for kind in (None, "value"):
-            widths = {w for e in edges for p, w in self.live[e] if p == place and (w is None) == (kind is None)}
-            if not widths:
-                continue
-            on = [e for e in edges if any(p == place and (w is None) == (kind is None) for p, w in self.live[e])]
-            runs: list[tuple[int, ...]] = []
-            for edge in on:
-                if runs and runs[-1][-1] == edge - 1:
-                    runs[-1] = (*runs[-1], edge)
-                else:
-                    runs.append((edge,))
-            events = [r for r in runs if 1 < len(r) <= window and r[-1] >= low]
-            events += [(e,) for e in on if e >= low]
+            widths: set[int | None] = set()
+            runs: list[list[int]] = []
+            for edge in recent:
+                self._check_time()
+                active = {w for p, w in self.live[edge] if p == place and (w is None) == (kind is None)}
+                if not active:
+                    continue
+                widths.update(active)
+                if not runs or runs[-1][-1] != edge - 1:
+                    runs.append([])
+                runs[-1].append(edge)
+            events = [tuple(r) for r in runs if 1 < len(r) <= window and r[-1] >= low]
+            events += [(e,) for r in runs for e in r if e >= low]
             for event in sorted(events, key=lambda ev: (-ev[-1], len(ev))):
                 self._spend()
                 if kind is None:

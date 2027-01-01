@@ -382,7 +382,9 @@ class HistoryStore:
                 return outcome_cache[seq]
 
             labelled: list[FailureCluster] = []
-            current_ids: set[str] = set()
+            # Both displayed IDs and individual outcomes are live. Joint
+            # ranking may have moved a still-failing test to a different cone.
+            current_ids = {o.signature_id for o in outcomes if o.signature_id is not None}
             for cluster in clusters:
                 ids = {cluster.signature.signature_id, *cluster.merged_signature_ids}
                 current_ids |= ids

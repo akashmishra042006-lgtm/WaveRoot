@@ -23,6 +23,7 @@ from src.contracts import (
     BitRange,
     CausalReport,
     ComparisonMode,
+    FailureKind,
     GoldenHeader,
     GoldenRecord,
     GoldenSignal,
@@ -157,6 +158,7 @@ def test_expected_values_sit_on_the_recorded_edges() -> None:
 def test_the_line_that_repairs_the_failure_ranks_first(tmp_path: Path) -> None:
     plain = _analyze(tmp_path, STEADY, search=False)
     report = _analyze(tmp_path, STEADY, open_loop=True)
+    assert plain.schema_version == 1 and report.schema_version == 2
     assert plain.repairs is None and _lines(plain)[0] != BUG, "the slice alone does not find it"
     assert _lines(report)[0] == BUG
     assert report.repairs is not None and report.repairs.complete
@@ -201,12 +203,18 @@ def test_a_failure_the_golden_does_not_show_first_is_not_searched(tmp_path: Path
     assert report.repairs is None and "REPAIR_NOT_APPLICABLE" in _codes(report)
 
 
-def test_an_unknown_failing_value_keeps_the_slice_order_for_a_lone_report(tmp_path: Path) -> None:
+def _unknown_report(tmp_path: Path) -> CausalReport:
     report = _analyze(tmp_path, STEADY)
     assert report.failure is not None
-    unknown = report.model_copy(update={"failure": report.failure.model_copy(update={"actual": LogicValue(width=1, bits="x")})})
+    failure = report.failure.model_copy(update={"kind": FailureKind.UNKNOWN_VALUE, "actual": LogicValue(width=1, bits="x")})
+    nodes = tuple(n.model_copy(update={"value": failure.actual}) if n.id == report.anchor_node_id else n for n in report.nodes)
+    return report.model_copy(update={"failure": failure, "nodes": nodes})
+
+
+def test_an_unknown_failing_value_keeps_the_slice_order_for_a_lone_report(tmp_path: Path) -> None:
+    unknown = _unknown_report(tmp_path)
     (alone,) = order_batch([unknown])
-    assert alone.suspects[0].location == slice_order(report)[0].location
+    assert alone.suspects[0].location == slice_order(unknown)[0].location
     assert all(_lines(r)[0] == BUG for r in order_batch([unknown, unknown])), "runs that agree are evidence"
 
 
@@ -221,7 +229,7 @@ def test_a_batch_uses_only_lines_that_repair_every_run(tmp_path: Path) -> None:
     assert all(_lines(r)[0] != BUG for r in order_batch([first, without]))
     plain = _analyze(tmp_path, SLOW, search=False)
     mixed = order_batch([first, plain])
-    assert mixed[1] == plain and _lines(mixed[0]) == [s.location.line for s in slice_order(first) if s.location]
+    assert mixed == [first, plain]
 
 
 def test_clustering_ranks_the_runs_of_one_rtl_together(tmp_path: Path) -> None:
@@ -238,7 +246,7 @@ def test_clustering_ranks_the_runs_of_one_rtl_together(tmp_path: Path) -> None:
     plain = _analyze(rtl, SLOW, search=False)
     (runs / "slow.json").write_text(plain.model_dump_json())
     members = [m for c in build_cluster_report(runs, options).clusters for m in c.members]
-    assert BUG not in {m.top_suspect_line for m in members}, "one run without a search: all keep the slice's order"
+    assert {m.test_name: m.top_suspect_line for m in members} == {"steady": BUG, "slow": _lines(plain)[0]}
 
 
 @pytest.mark.parametrize("problem", ["raises", "unlocalized"])
@@ -285,6 +293,24 @@ def test_the_contract_rejects_an_inconsistent_candidate(tmp_path: Path, change, 
         CausalReport.model_validate_json(json.dumps(data))
 
 
+def test_repair_envelope_and_evidence_are_checked_on_read(tmp_path: Path) -> None:
+    data = json.loads(_analyze(tmp_path, STEADY, open_loop=True).model_dump_json())
+    for value in (None, data["repairs"]):
+        with pytest.raises(ValueError, match="forbids repairs"):
+            CausalReport.model_validate(dict(data, schema_version=1, repairs=value))
+    with pytest.raises(ValueError, match="requires repairs"):
+        CausalReport.model_validate(dict(data, repairs=None))
+    search = data["repairs"]
+    search["open_loop"] = False
+    with pytest.raises(ValueError, match="requires open_loop"):
+        CausalReport.model_validate(data)
+    search["open_loop"] = True
+    for changes in (["bit 00"], ["bit -1"], ["flip"], ["condition", "condition"]):
+        search["candidates"][0]["every_execution"] = changes
+        with pytest.raises(ValueError, match="repair change"):
+            CausalReport.model_validate(data)
+
+
 def test_the_contract_rejects_two_suspects_on_a_candidates_line(tmp_path: Path) -> None:
     data = json.loads(_analyze(tmp_path, STEADY).model_dump_json())
     listed = {json.dumps(c["location"]) for c in data["repairs"]["candidates"]}
@@ -298,8 +324,7 @@ def test_a_search_stopped_by_its_evaluation_limit_decides_nothing_for_a_batch(tm
     done = _analyze(tmp_path, STEADY)
     assert done.repairs is not None and _lines(done)[0] == BUG
     stopped = done.model_copy(update={"repairs": done.repairs.model_copy(update={"complete": False})})
-    for ordered in order_batch([done, stopped]):  # a line it never reached is not evidence against that line
-        assert _lines(ordered) == [s.location.line for s in slice_order(done) if s.location]
+    assert order_batch([done, stopped]) == [done, stopped]
 
 
 def test_the_batch_order_is_one_order(tmp_path: Path) -> None:
@@ -382,10 +407,15 @@ def _day(root: Path, day: int, failing: Mapping[str, CausalReport], passing: Seq
     for name, report in failing.items():
         (runs / f"{name}.json").write_text(report.model_dump_json())
     for name in passing:
-        done = {"schema_version": 1, "provenance": {"kind": "analysis", "note": "a passing run"}, "status": "pass", "failure": None}
+        done = {
+            "schema_version": 1, "provenance": {"kind": "analysis", "note": "a passing run"},
+            "status": "pass", "failure": None, "nodes": [], "suspects": [],
+        }
         (runs / f"{name}.json").write_text(json.dumps(done))
-    return build_cluster_report(runs, BuildOptions(
+    result = build_cluster_report(runs, BuildOptions(
         rtl=(root / "dut.sv",), trace_scope=SCOPE, db=root / "history.db", run_id=f"run-{day}", commit_sha=str(day) * 7))
+    assert result.scanned_artifacts == len(failing) + len(passing)
+    return ClusterReport.model_validate_json(result.model_dump_json())
 
 
 @pytest.mark.parametrize("open_loop", [False, True])
@@ -405,6 +435,54 @@ def test_a_live_bug_is_not_reported_resolved_when_another_bug_joins_its_batch(tm
     assert second.resolved == ()
     status = {c.members[0].top_suspect_line: c.drift_status for c in second.clusters}
     assert status == {X_BUG: DriftStatus.NEW, Y_BUG: DriftStatus.PERSISTENT}
+
+
+@pytest.mark.parametrize("limit", [{"time_limit_s": -1.0}, {"max_evaluations": 0}])
+def test_incomplete_peer_cannot_resolve_a_live_failure(tmp_path: Path, limit: dict[str, float]) -> None:
+    live = _analyze(tmp_path, STEADY)
+    stopped = _analyze(tmp_path, STEADY, **limit)
+    first = _day(tmp_path, 1, {"seed_a": live}, ["seed_b", "other"])
+    second = _day(tmp_path, 2, {"seed_b": live, "other": stopped}, ["seed_a"])
+    assert not second.resolved
+    statuses = {c.signature.signature_id: c.drift_status for c in second.clusters}
+    assert statuses[first.clusters[0].signature.signature_id] == DriftStatus.PERSISTENT
+    assert set(statuses.values()) == {DriftStatus.PERSISTENT, DriftStatus.NEW}
+
+
+def test_history_uses_the_individual_signature_when_joint_ranking_changes_it(tmp_path: Path) -> None:
+    # With an unknown failure a single report keeps the slice order. Two
+    # agreeing reports promote the repair, so the displayed signature changes.
+    unknown = _unknown_report(tmp_path)
+    (alone,) = order_batch([unknown])
+    first = _day(tmp_path, 1, {"old": alone}, ["a", "b"])
+    individual = first.clusters[0].signature.signature_id
+
+    joint = _day(tmp_path, 2, {"a": alone, "b": alone}, ["old"])
+    (cluster,) = joint.clusters
+    assert cluster.signature.signature_id != individual and not joint.resolved
+    assert cluster.drift_status == DriftStatus.UNKNOWN and cluster.first_seen_commit is None
+    assert all(m.detail and individual in m.detail for m in cluster.members)
+
+    third = _day(tmp_path, 3, {"old": alone}, ["a", "b"])
+    (back,) = third.clusters
+    assert not third.resolved and back.signature.signature_id == individual
+    assert back.drift_status == DriftStatus.PERSISTENT and back.first_seen_commit == "1111111"
+    fixed = _day(tmp_path, 4, {}, ["old", "a", "b"])
+    assert [entry.signature_id for entry in fixed.resolved] == [individual]
+
+
+def test_joint_ranking_leaves_other_designs_drift_comparable(tmp_path: Path) -> None:
+    (alone,) = order_batch([_unknown_report(tmp_path)])
+    stable = _analyze(tmp_path, STEADY)
+    (tmp_path / "other.sv").write_bytes((tmp_path / "dut.sv").read_bytes())
+    (source,) = stable.sources
+    stable = stable.model_copy(update={"sources": (source.model_copy(update={"path": "other.sv"}),)})
+    _day(tmp_path, 1, {"stable": stable}, [])
+    result = _day(tmp_path, 2, {"stable": stable, "a": alone, "b": alone}, [])
+    assert result.localized_count == 3 and not result.resolved
+    assert {c.blast_radius: c.drift_status for c in result.clusters} == {
+        1: DriftStatus.PERSISTENT, 2: DriftStatus.UNKNOWN,
+    }
 
 
 # -- the adapter ------------------------------------------------------------

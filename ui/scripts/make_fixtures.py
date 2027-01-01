@@ -115,7 +115,7 @@ def make_synthetic() -> None:
     write_invalid("dangling_node.json", dangling)
 
     future = copy.deepcopy(base)
-    future["schema_version"] = 2
+    future["schema_version"] = 3
     write_invalid("unknown_schema.json", future)
 
 

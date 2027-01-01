@@ -203,7 +203,7 @@ function schemaVersion(value: unknown, where: string): void {
   if (value !== SUPPORTED_SCHEMA) {
     throw new ValidationError(
       `${where}: unsupported schema_version ${JSON.stringify(value)}. ` +
-        `This viewer reads schema ${SUPPORTED_SCHEMA}; open the report with a matching WaveRoot version.`,
+        `This viewer reads schema ${SUPPORTED_SCHEMA} and causal repair reports v2. Open the report with a matching WaveRoot version.`,
     );
   }
 }
@@ -264,6 +264,7 @@ const sameSpan = (a: SourceSpan, b: SourceSpan) =>
 
 function repairSearch(value: unknown, where: string, sourceIds: Set<string>, suspects: Suspect[]): RepairSearch {
   const o = object(value, where, ["complete", "open_loop"], ["candidates"]);
+  const openLoop = bool(o.open_loop, `${where}.open_loop`);
   const candidates: RepairCandidate[] = (o.candidates === undefined ? [] : array(o.candidates, `${where}.candidates`)).map((c, i) => {
     const w = `${where}.candidates[${i}]`;
     const co = object(c, w, ["location", "signal_path", "one_execution", "active_cycles", "observed_cycles"], ["every_execution", "slice_rank"]);
@@ -277,6 +278,11 @@ function repairSearch(value: unknown, where: string, sourceIds: Set<string>, sus
       observed_cycles: count(co.observed_cycles, `${w}.observed_cycles`, 1),
       slice_rank: nullable(co.slice_rank, (v) => count(v, `${w}.slice_rank`, 1)),
     };
+    if (!openLoop && candidate.every_execution.length) fail(w, "every_execution requires open_loop");
+    unique(candidate.every_execution, "repair change");
+    if (candidate.every_execution.some((change) => !/^(?:condition|bit (?:0|[1-9][0-9]*))$/.test(change))) {
+      fail(w, "invalid repair change");
+    }
     if (!candidate.one_execution && candidate.every_execution.length === 0) fail(w, "a repair candidate needs at least one repairing change");
     if (candidate.active_cycles > candidate.observed_cycles) fail(w, "active_cycles exceeds observed_cycles");
     if (!suspects.some((s) => s.location !== null && sameSpan(s.location, candidate.location))) fail(w, "every repair candidate must also be a suspect");
@@ -291,13 +297,18 @@ function repairSearch(value: unknown, where: string, sourceIds: Set<string>, sus
   if (new Set(ranks).size !== ranks.length || ranks.some((rank) => rank > listed)) {
     fail(where, "repair candidate slice ranks must be distinct ranks among the suspects the slice listed");
   }
-  return { complete: bool(o.complete, `${where}.complete`), open_loop: bool(o.open_loop, `${where}.open_loop`), candidates };
+  return { complete: bool(o.complete, `${where}.complete`), open_loop: openLoop, candidates };
 }
 
 export function causalReport(value: unknown, where = "report"): CausalReport {
   const o = object(value, where, ["schema_version", "provenance", "status", "failure"],
     ["anchor_node_id", "nodes", "edges", "suspects", "sources", "assertions", "waveform", "truncated", "diagnostics", "repairs"]);
-  schemaVersion(o.schema_version, where);
+  if (o.schema_version === 2) {
+    if (o.repairs == null || o.status !== "fail") fail(where, "schema_version 2 requires repairs on a failure");
+  } else {
+    schemaVersion(o.schema_version, where);
+    if ("repairs" in o) fail(where, "schema_version 1 forbids repairs");
+  }
   const po = object(o.provenance, `${where}.provenance`, ["kind", "note"], ["case_id"]);
   const provenance: Provenance = {
     kind: oneOf(po.kind, ["analysis", "synthetic_fixture"] as const, `${where}.provenance.kind`),
@@ -418,6 +429,7 @@ export function causalReport(value: unknown, where = "report"): CausalReport {
   const status = oneOf(o.status, STATUSES, `${where}.status`);
   const failure = nullable(o.failure, (v) => failureAnchor(v, `${where}.failure`));
   const anchorId = nullable(o.anchor_node_id, (v) => str(v, `${where}.anchor_node_id`));
+  if (o.schema_version === 2 && !suspects.length) fail(where, "a repair search needs a localized failure");
   const report: CausalReport = {
     provenance, status, failure, anchor_node_id: anchorId, nodes, edges, suspects, sources, assertions,
     waveform: nullable(o.waveform, (v) => waveform(v, `${where}.waveform`)),

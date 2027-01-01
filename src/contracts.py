@@ -1,4 +1,4 @@
-"""WaveRoot shared contracts, schema version 1.
+"""WaveRoot shared contracts, schema v1 and repair-bearing causal reports v2.
 
 This module is the cross-track source of truth described in ``spec.md``. It
 contains data models, the ``WaveformProvider`` protocol, typed errors, and a
@@ -894,6 +894,9 @@ class RepairCandidate(ContractModel):
     def _check_candidate(self) -> Self:
         if not self.one_execution and not self.every_execution:
             raise ValueError("a repair candidate needs at least one repairing change")
+        _require_unique(self.every_execution, "repair change")
+        if any(not re.fullmatch(r"condition|bit (?:0|[1-9][0-9]*)", change) for change in self.every_execution):
+            raise ValueError("invalid repair change")
         if self.active_cycles > self.observed_cycles:
             raise ValueError("active_cycles exceeds observed_cycles")
         return self
@@ -911,6 +914,12 @@ class RepairSearch(ContractModel):
     complete: bool
     open_loop: bool
     candidates: tuple[RepairCandidate, ...] = ()
+
+    @model_validator(mode="after")
+    def _check_open_loop(self) -> Self:
+        if not self.open_loop and any(c.every_execution for c in self.candidates):
+            raise ValueError("every_execution requires open_loop")
+        return self
 
 
 @dataclass(frozen=True, slots=True)
@@ -970,7 +979,7 @@ class CausalReport(ContractModel):
     ``repairs`` is None, and left out of the JSON, when no repair search ran.
     """
 
-    schema_version: Literal[1]
+    schema_version: Literal[1, 2]
     provenance: Provenance
     status: AnalysisStatus
     failure: FailureAnchor | None
@@ -994,6 +1003,10 @@ class CausalReport(ContractModel):
 
     @model_validator(mode="after")
     def _check_report(self) -> Self:
+        if self.schema_version == 1 and "repairs" in self.model_fields_set:
+            raise ValueError("schema_version 1 forbids repairs")
+        if self.schema_version == 2 and self.repairs is None:
+            raise ValueError("schema_version 2 requires repairs")
         self._check_status()
         nodes = {node.id: node for node in self.nodes}
         _require_unique((n.id for n in self.nodes), "node id")
