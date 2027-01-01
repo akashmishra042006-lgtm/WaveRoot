@@ -16,7 +16,9 @@ merge rules were designed on the committed held-out profiles 01-08 (PR #91), so
 those are the clustering development set. Here every knob of every schedule
 (valid/ready stickiness and density, data style, reset and configuration
 timing) is drawn from a seeded generator in its own namespace
-(``regression_suite/v1/<case>/<n>``), not chosen by hand. The only feedback is
+(``regression_suite/v1/<case>/<n>``; but see ``base_seed``: v1's namespace had
+no effect, so Track B's ranking experiments drew the same schedules), not
+chosen by hand. The only feedback is
 the reference model, which rejects a degenerate schedule (spec 8.1); no mutant
 is consulted. Whether a mutant is detected on a schedule is a measured outcome.
 
@@ -39,6 +41,7 @@ Simulator run directories go to ``--work`` (default ``DIR.work``, beside
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import platform
 import random
@@ -55,6 +58,7 @@ from benchmarks.held_out.generate import DRAIN, LENGTH, MAX_ATTEMPTS, Profile, _
 
 SUITE_VERSION = 1
 NAMESPACE = f"regression_suite/v{SUITE_VERSION}"
+V1_NAMESPACE = "regression_suite/v1"
 DEFAULT_SEEDS = 10
 # Failure target (#96 decision 1): at least this many failing runs over the full
 # suite and at least this many failing mutant runs per bug, so a split bug is
@@ -112,9 +116,23 @@ def _accepted_by_reference(case: Case, text: str) -> bool:
     return True
 
 
+def base_seed(namespace: str, case_id: str, index: int) -> int:
+    """The first seed tried for schedule ``index`` of ``case_id`` in ``namespace``.
+
+    v1's formula kept only the last four bytes of the text, so it never depended
+    on the namespace: any other suite would have repeated v1's schedules. It is
+    kept for v1 alone, whose graded schedules must stay reproducible. Every other
+    namespace hashes the whole text.
+    """
+    text = f"{namespace}/{case_id}/{index}".encode()
+    if namespace == V1_NAMESPACE:
+        return int.from_bytes(text[-4:], "big")
+    return int.from_bytes(hashlib.sha256(text).digest()[:4], "big")
+
+
 def generate_schedule(case: Case, index: int) -> Schedule:
-    """Schedule ``index`` (1-based) of ``case``: a pure function of the two."""
-    base = int.from_bytes(f"{NAMESPACE}/{case.case_id}/{index}".encode(), "big") % (2**32)
+    """Schedule ``index`` (1-based) of ``case``: a pure function of the two and the namespace."""
+    base = base_seed(NAMESPACE, case.case_id, index)
     columns = " ".join(case.golden.COLUMNS)
     for attempt in range(MAX_ATTEMPTS):
         seed = base + attempt
