@@ -192,7 +192,8 @@ def run_suite(
     from src.app.service import AnalysisService
 
     service = AnalysisService(
-        Runner(work, Limits(wall_clock_s=180)), WaveformComparison(), TrackBCausal(),
+        Runner(work, Limits(wall_clock_s=180)), WaveformComparison(),
+        TrackBCausal(repair_time_limit_s=causal_timeout_s / 2),
         causal_timeout_s=causal_timeout_s,
     )
     artifacts: list[dict[str, object]] = []

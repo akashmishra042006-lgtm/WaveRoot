@@ -1,0 +1,195 @@
+{
+  "path": "run.py --waveroot -> explain --anchor -> Track B",
+  "counts": {
+    "phase2": {
+      "run_errors": "0/5",
+      "captured": "5/5",
+      "resolved": "2/5",
+      "analyzed": "2/5",
+      "top1": "0/5",
+      "top3": "0/5"
+    },
+    "golden": {
+      "top1": "0/5",
+      "top3": "0/5"
+    }
+  },
+  "runs": [
+    {
+      "bug": "clean",
+      "run_status": "pass",
+      "run_exit": 0,
+      "captures": []
+    },
+    {
+      "bug": "heldout_01",
+      "run_status": "fail",
+      "run_exit": 1,
+      "captures": [
+        {
+          "capture": "test_picorv32.test_compare-21938f603b63.json",
+          "explain_exit": 2,
+          "status": "invalid_input",
+          "reason": "waveroot explain: no valid context for /tmp/claude-1000/s/231624417810/scratchpad/sealed/out/heldout_01/.waveroot/runs/3125a21c12444e9faf57928187169bf6/anchors/test_picorv32.test_compare-21938f603b63.json: [Errno 2] No such file or directory: '/tmp/claude-1000/s/231624417810/scratchpad/sealed/out/heldout_01/.waveroot/runs/3125a21c12444e9faf57928187169bf6/anchors/contexts/test_picorv32.test_compare-21938f603b63.json'"
+        },
+        {
+          "capture": "test_picorv32.test_memory-9342c9525249.json",
+          "explain_exit": 2,
+          "status": "invalid_input",
+          "reason": "waveroot explain: no valid context for /tmp/claude-1000/s/231624417810/scratchpad/sealed/out/heldout_01/.waveroot/runs/3125a21c12444e9faf57928187169bf6/anchors/test_picorv32.test_memory-9342c9525249.json: [Errno 2] No such file or directory: '/tmp/claude-1000/s/231624417810/scratchpad/sealed/out/heldout_01/.waveroot/runs/3125a21c12444e9faf57928187169bf6/anchors/contexts/test_picorv32.test_memory-9342c9525249.json'"
+        }
+      ],
+      "golden (Phase 1, localize.py)": {
+        "comparison": "fail",
+        "anchor": "picorv32_axi.trap epoch 0 cycle 10 settled @ 150000 ps",
+        "rank": 13,
+        "repair_candidates": 68,
+        "repair_search_complete": true,
+        "causal_seconds": 8.64,
+        "suspects": 72,
+        "truncated": true
+      }
+    },
+    {
+      "bug": "heldout_02",
+      "run_status": "fail",
+      "run_exit": 1,
+      "captures": [
+        {
+          "capture": "test_picorv32.test_compare-21938f603b63.json",
+          "explain_exit": 2,
+          "status": "invalid_input",
+          "reason": "waveroot explain: no valid context for /tmp/claude-1000/s/231624417810/scratchpad/sealed/out/heldout_02/.waveroot/runs/97d8afa241474f23887fc46409b7444f/anchors/test_picorv32.test_compare-21938f603b63.json: [Errno 2] No such file or directory: '/tmp/claude-1000/s/231624417810/scratchpad/sealed/out/heldout_02/.waveroot/runs/97d8afa241474f23887fc46409b7444f/anchors/contexts/test_picorv32.test_compare-21938f603b63.json'"
+        },
+        {
+          "capture": "test_picorv32.test_memory-9342c9525249.json",
+          "explain_exit": 1,
+          "status": "fail",
+          "evidence": "monitor_equality",
+          "check_id": "memory.store[16].wdata",
+          "diagnostics": [
+            "IMPRECISE_DRIVER",
+            "INTERMEDIATE_VALUE",
+            "SLICE_NODE_LIMIT",
+            "SVA_LATENCY_ASSUMED"
+          ],
+          "anchor": "picorv32_axi.mem_axi_wdata epoch 1 cycle 280 before @ 3100001 ps",
+          "anchor_time_ps": "3100001",
+          "testbench_edge_ps": null,
+          "rank": null,
+          "suspects": 10,
+          "truncated": true
+        }
+      ],
+      "golden (Phase 1, localize.py)": {
+        "comparison": "fail",
+        "anchor": "picorv32_axi.trap epoch 0 cycle 18 settled @ 230000 ps",
+        "rank": 41,
+        "repair_candidates": 68,
+        "repair_search_complete": true,
+        "causal_seconds": 16.64,
+        "suspects": 71,
+        "truncated": true
+      }
+    },
+    {
+      "bug": "heldout_03",
+      "run_status": "fail",
+      "run_exit": 1,
+      "captures": [
+        {
+          "capture": "test_picorv32.test_compare-21938f603b63.json",
+          "explain_exit": 1,
+          "status": "fail",
+          "evidence": "monitor_equality",
+          "check_id": "compare.store[8].wdata",
+          "diagnostics": [
+            "IMPRECISE_DRIVER",
+            "INTERMEDIATE_VALUE",
+            "SLICE_NODE_LIMIT",
+            "SVA_LATENCY_ASSUMED"
+          ],
+          "anchor": "picorv32_axi.mem_axi_wdata epoch 0 cycle 194 before @ 1990000 ps",
+          "anchor_time_ps": "1990000",
+          "testbench_edge_ps": 1990000,
+          "rank": null,
+          "suspects": 10,
+          "truncated": true
+        },
+        {
+          "capture": "test_picorv32.test_memory-9342c9525249.json",
+          "explain_exit": 2,
+          "status": "invalid_input",
+          "reason": "waveroot explain: no valid context for /tmp/claude-1000/s/231624417810/scratchpad/sealed/out/heldout_03/.waveroot/runs/30902715a47d41e38dbd754ff6fc1ad9/anchors/test_picorv32.test_memory-9342c9525249.json: [Errno 2] No such file or directory: '/tmp/claude-1000/s/231624417810/scratchpad/sealed/out/heldout_03/.waveroot/runs/30902715a47d41e38dbd754ff6fc1ad9/anchors/contexts/test_picorv32.test_memory-9342c9525249.json'"
+        }
+      ],
+      "golden (Phase 1, localize.py)": {
+        "comparison": "fail",
+        "anchor": "picorv32_axi.mem_axi_wdata epoch 0 cycle 193 settled @ 1980000 ps",
+        "rank": 10,
+        "repair_candidates": 33,
+        "repair_search_complete": true,
+        "causal_seconds": 51.46,
+        "suspects": 43,
+        "truncated": true
+      }
+    },
+    {
+      "bug": "heldout_04",
+      "run_status": "fail",
+      "run_exit": 1,
+      "captures": [
+        {
+          "capture": "test_picorv32.test_compare-21938f603b63.json",
+          "explain_exit": 2,
+          "status": "invalid_input",
+          "reason": "waveroot explain: no valid context for /tmp/claude-1000/s/231624417810/scratchpad/sealed/out/heldout_04/.waveroot/runs/1acb2b5160ff4cefae385ef4aab5fe02/anchors/test_picorv32.test_compare-21938f603b63.json: [Errno 2] No such file or directory: '/tmp/claude-1000/s/231624417810/scratchpad/sealed/out/heldout_04/.waveroot/runs/1acb2b5160ff4cefae385ef4aab5fe02/anchors/contexts/test_picorv32.test_compare-21938f603b63.json'"
+        },
+        {
+          "capture": "test_picorv32.test_memory-9342c9525249.json",
+          "explain_exit": 2,
+          "status": "invalid_input",
+          "reason": "waveroot explain: no valid context for /tmp/claude-1000/s/231624417810/scratchpad/sealed/out/heldout_04/.waveroot/runs/1acb2b5160ff4cefae385ef4aab5fe02/anchors/test_picorv32.test_memory-9342c9525249.json: [Errno 2] No such file or directory: '/tmp/claude-1000/s/231624417810/scratchpad/sealed/out/heldout_04/.waveroot/runs/1acb2b5160ff4cefae385ef4aab5fe02/anchors/contexts/test_picorv32.test_memory-9342c9525249.json'"
+        }
+      ],
+      "golden (Phase 1, localize.py)": {
+        "comparison": "fail",
+        "anchor": "picorv32_axi.mem_axi_awaddr epoch 0 cycle 24 settled @ 290000 ps",
+        "repair_candidates": 0,
+        "repair_search_complete": true,
+        "causal_seconds": 43.11,
+        "suspects": 10,
+        "truncated": true
+      }
+    },
+    {
+      "bug": "heldout_05",
+      "run_status": "fail",
+      "run_exit": 1,
+      "captures": [
+        {
+          "capture": "test_picorv32.test_compare-21938f603b63.json",
+          "explain_exit": 2,
+          "status": "invalid_input",
+          "reason": "waveroot explain: no valid context for /tmp/claude-1000/s/231624417810/scratchpad/sealed/out/heldout_05/.waveroot/runs/799846b855c642889a5489d770ce018b/anchors/test_picorv32.test_compare-21938f603b63.json: [Errno 2] No such file or directory: '/tmp/claude-1000/s/231624417810/scratchpad/sealed/out/heldout_05/.waveroot/runs/799846b855c642889a5489d770ce018b/anchors/contexts/test_picorv32.test_compare-21938f603b63.json'"
+        },
+        {
+          "capture": "test_picorv32.test_memory-9342c9525249.json",
+          "explain_exit": 2,
+          "status": "invalid_input",
+          "reason": "waveroot explain: no valid context for /tmp/claude-1000/s/231624417810/scratchpad/sealed/out/heldout_05/.waveroot/runs/799846b855c642889a5489d770ce018b/anchors/test_picorv32.test_memory-9342c9525249.json: [Errno 2] No such file or directory: '/tmp/claude-1000/s/231624417810/scratchpad/sealed/out/heldout_05/.waveroot/runs/799846b855c642889a5489d770ce018b/anchors/contexts/test_picorv32.test_memory-9342c9525249.json'"
+        }
+      ],
+      "golden (Phase 1, localize.py)": {
+        "comparison": "fail",
+        "anchor": "picorv32_axi.mem_axi_awaddr epoch 0 cycle 24 settled @ 290000 ps",
+        "rank": 5,
+        "repair_candidates": 18,
+        "repair_search_complete": true,
+        "causal_seconds": 49.17,
+        "suspects": 28,
+        "truncated": true
+      }
+    }
+  ]
+}

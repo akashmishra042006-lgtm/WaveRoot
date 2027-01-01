@@ -24,10 +24,11 @@ from __future__ import annotations
 
 import bisect
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, Final, Literal, Protocol, Self, runtime_checkable
+from typing import Annotated, Any, Final, Literal, Protocol, Self, runtime_checkable
 
 from pydantic import (
     AfterValidator,
@@ -36,6 +37,8 @@ from pydantic import (
     ConfigDict,
     Field,
     PlainSerializer,
+    SerializerFunctionWrapHandler,
+    model_serializer,
     model_validator,
 )
 
@@ -867,6 +870,62 @@ class SuspectLocation(ContractModel):
     evidence_node_ids: tuple[Identifier, ...] = ()
 
 
+class RepairCandidate(ContractModel):
+    """A statement or condition that repairs the failing run when it alone changes.
+
+    ``every_execution`` lists the changes ("bit N" inverted, or "condition"
+    negated) that make every expected value of the whole run match when applied
+    each time the line runs. ``one_execution`` says that a change during one
+    execution makes every expected value match up to and including the failure.
+    ``active_cycles`` of the ``observed_cycles`` clock edges up to the failure
+    ran the line. ``slice_rank`` is its rank by the backward slice alone, or None
+    when the slice did not list it, so the slice's own order can be rebuilt.
+    """
+
+    location: SourceSpan
+    signal_path: SignalPath
+    every_execution: tuple[Text, ...] = ()
+    one_execution: bool
+    active_cycles: PositiveInt
+    observed_cycles: PositiveInt
+    slice_rank: PositiveInt | None = None
+
+    @model_validator(mode="after")
+    def _check_candidate(self) -> Self:
+        if not self.one_execution and not self.every_execution:
+            raise ValueError("a repair candidate needs at least one repairing change")
+        if self.active_cycles > self.observed_cycles:
+            raise ValueError("active_cycles exceeds observed_cycles")
+        return self
+
+
+class RepairSearch(ContractModel):
+    """The result of asking which single lines could repair the failing run.
+
+    ``complete`` is false when the search stopped at its limit; lines it did not
+    reach are then not evidence of anything. ``open_loop`` records that the
+    testbench was declared not to react to the outputs, which
+    ``every_execution`` needs.
+    """
+
+    complete: bool
+    open_loop: bool
+    candidates: tuple[RepairCandidate, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class ExpectedRun:
+    """Golden values on one trace's own clock edges. In-process only, never serialized.
+
+    ``edges`` are the clock's rising edges in order. ``values`` maps an edge's
+    time to the expected bits of each compared signal, by trace path, in ``phase``.
+    """
+
+    edges: tuple[int, ...]
+    phase: SamplingPhase
+    values: Mapping[int, Mapping[str, str]]
+
+
 class CandidateAssertion(ContractModel):
     id: Identifier
     text: Text
@@ -908,6 +967,7 @@ class CausalReport(ContractModel):
     explain. Every other status carries no failure and must be explained.
     ``truncated`` means the backward slice stopped at a depth, time, or
     capability limit, so absent nodes are not evidence of irrelevance.
+    ``repairs`` is None, and left out of the JSON, when no repair search ran.
     """
 
     schema_version: Literal[1]
@@ -923,6 +983,14 @@ class CausalReport(ContractModel):
     waveform: WaveformWindow | None = None
     truncated: bool = False
     diagnostics: tuple[Diagnostic, ...] = ()
+    repairs: RepairSearch | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_absent_repairs(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        if self.repairs is None:
+            data.pop("repairs", None)
+        return data
 
     @model_validator(mode="after")
     def _check_report(self) -> Self:
@@ -938,6 +1006,7 @@ class CausalReport(ContractModel):
         for edge in self.edges:
             self._check_edge(edge, nodes)
         self._check_suspects(nodes, source_ids)
+        self._check_repairs(source_ids)
         return self
 
     def _check_status(self) -> None:
@@ -1012,6 +1081,27 @@ class CausalReport(ContractModel):
                 raise ValueError(f"suspect {suspect.id}: dangling node reference")
             if suspect.location is not None and suspect.location.source_id not in source_ids:
                 raise ValueError(f"suspect {suspect.id}: unknown source")
+
+
+    def _check_repairs(self, source_ids: set[str]) -> None:
+        if self.repairs is None:
+            return
+        if not self.suspects:
+            raise ValueError("a repair search needs a localized failure")
+        places = [c.location for c in self.repairs.candidates]
+        if len(set(places)) != len(places):
+            raise ValueError("duplicate repair candidate location")
+        if any(place.source_id not in source_ids for place in places):
+            raise ValueError("repair candidate: unknown source")
+        if not set(places) <= {suspect.location for suspect in self.suspects}:
+            raise ValueError("every repair candidate must also be a suspect")
+        on_candidates = [s.location for s in self.suspects if s.location in set(places)]
+        if len(on_candidates) != len(places):
+            raise ValueError("a repair candidate's line must be one suspect")
+        ranks = [c.slice_rank for c in self.repairs.candidates if c.slice_rank is not None]
+        listed = len(self.suspects) - (len(places) - len(ranks))  # the others were added by the search
+        if len(set(ranks)) != len(ranks) or any(rank > listed for rank in ranks):
+            raise ValueError("repair candidate slice ranks must be distinct ranks among the suspects the slice listed")
 
 
 # --------------------------------------------------------------------------

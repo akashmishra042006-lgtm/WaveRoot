@@ -32,12 +32,14 @@ from src.causal.graph_io import (
     load_design_graph,
     verify_sources,
 )
+from src.causal.repair import RepairOptions
 from src.causal.sva_synth import SvaResult, synthesize_assertion
 
 __all__ = [
     "DesignError",
     "DesignGraph",
     "GraphFormatError",
+    "RepairOptions",
     "SliceOptions",
     "SvaResult",
     "analyze_comparison",

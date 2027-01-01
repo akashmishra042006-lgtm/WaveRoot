@@ -379,7 +379,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.fixture_causal:
         causal = FixtureCausal(args.fixture_causal)
     else:
-        causal = TrackBCausal() if args.causal == "track-b" else None
+        # The repair search may use half the step's limit, so stopping it still leaves a report.
+        causal = TrackBCausal(repair_time_limit_s=args.causal_timeout_s / 2) if args.causal == "track-b" else None
     service = AnalysisService(
         Runner(args.artifacts, Limits(wall_clock_s=args.timeout)),
         comparison,

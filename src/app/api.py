@@ -483,7 +483,8 @@ class ApiServer:
     def _default_factory(self, comparison: str) -> _Service:
         adapter = WaveformComparison() if comparison == "track-a" else SelfCheckComparison()
         runner = Runner(self._artifacts, Limits(wall_clock_s=self.config.timeout_s))
-        return AnalysisService(runner, adapter, TrackBCausal(), causal_timeout_s=self.config.timeout_s)
+        return AnalysisService(runner, adapter, TrackBCausal(repair_time_limit_s=self.config.timeout_s / 2),
+                               causal_timeout_s=self.config.timeout_s)
 
 
 def _branch_query(query: str) -> tuple[str | None] | None:

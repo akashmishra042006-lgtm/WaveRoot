@@ -3730,12 +3730,36 @@ def test_round4_r3_iff_qualified_level_event_stops_the_slice(tmp_path: Path) -> 
     assert stops_at_driver(report)
 
 
-def test_round4_r4_driver_inside_a_generate_block_stops_the_slice(tmp_path: Path) -> None:
+def test_an_active_conditional_generate_block_is_traversed(tmp_path: Path) -> None:
+    design = build(
+        tmp_path,
+        "module m (input logic a, b, output logic y);\n"
+        "  if (1) begin : g\n"
+        "    logic t;\n"
+        "    assign t = b;\n"
+        "    assign y = t;\n"
+        "  end else begin : g\n"
+        "    assign y = a;\n"
+        "  end\n"
+        "endmodule\n",
+    )
+    assert not design.diagnostics
+    assert "g.t" in design.signals and [d.process.value for d in design.drivers["y"]] == ["assign"]
+    report = slice_failure(
+        failure_at("y", 2, 25000, actual="1", expected="0"),
+        static_provider({"a": "0", "b": "1", "g.t": "1", "y": "1"}),
+        design,
+        OPTIONS,
+    )
+    assert has_node(report, "b") and not has_node(report, "a") and not report.truncated
+
+
+def test_round4_r4_driver_inside_a_generate_loop_stops_the_slice(tmp_path: Path) -> None:
     design = build(
         tmp_path,
         "module m (input logic a, b, output logic y);\n"
         "  assign y = a;\n"
-        "  if (1) begin : g\n"
+        "  for (genvar i = 0; i < 1; i++) begin : g\n"
         "    assign y = b;\n"
         "  end\n"
         "  if (0) begin : dead\n"

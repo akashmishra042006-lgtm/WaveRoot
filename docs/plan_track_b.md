@@ -55,7 +55,7 @@ costs coverage, never a wrong answer (spec §12). The subset:
   constant part-selects, packed struct fields, and packed union members (B-03).
 
 Refused, with the reason in `Driver.unsupported`: `inout`, `ref`, and
-interface ports; generate blocks, instance arrays, gate primitives, and
+interface ports; generate loops, instance arrays, gate primitives, and
 checkers (every signal they may write gets a `scope` driver); asynchronous
 reset or several edge events; `iff`; `always_latch`; blocking assignments in a
 clocked process; nonblocking assignments in a combinational process;
@@ -306,7 +306,7 @@ Tests to add:
 - Multi-file design: `sources` lists both files with correct hashes, and
   suspect locations point into the child's file.
 
-Out of scope: instance arrays, generate blocks (B-05), interfaces.
+Out of scope: instance arrays, generate loops (B-05), interfaces.
 
 ### B-02 Unpacked arrays
 
@@ -445,7 +445,7 @@ Listed in suggested order. Write a full ticket before starting any of them.
 
 | Id | Item | Note |
 | --- | --- | --- |
-| B-05 | Generate blocks and instance arrays | Names like `gen[2].u.q` are already valid paths. Today `UNSUPPORTED_SCOPE` is repeated in every report of the design. |
+| B-05 | Generate blocks and instance arrays | **Conditional generate blocks done:** the active branch of an `if`/`case` generate is lowered like its module, with names like `g.q`. Loops and instance arrays remain. Names like `gen[2].u.q` are already valid paths. Today `UNSUPPORTED_SCOPE` is repeated in every report of the design. |
 | B-06 | Statement-ordered lowering inside a process | **Step 1 done (#67, Dev 1):** a clocked process with blocking assignments is no longer refused wholesale. Its nonblocking targets are modeled; a read that may follow a blocking write to the same signal in that process is an intermediate (`INTERMEDIATE_VALUE`: unknown, not followed, `truncated`). Targets written by a blocking assignment in a clocked process stay refused, because other processes at the same edge see them in simulator order. On PicoRV32 this cuts refused drivers from 54 to 5. **Remaining:** versioned values per statement, so an intermediate read is computed instead of left unknown, in clocked and combinational processes. |
 | B-07 | Exact case feasibility | With an unknown selector, tri-state evaluation keeps the default arm even when every resolution matches an item. Enumerate resolutions of the unknown bits, with a cap. |
 | B-08 | Constant-controlling-value pruning | For example `a && b` with `a` known 0. The brief requires a bit-specific proof before removing an operand; today nothing is removed. |

@@ -152,6 +152,38 @@ clocked-process drivers it does not model (`reg_op2`, `latched_branch`,
 assignments in clocked processes, Track B ticket B-06 (#67). The node limit is
 therefore not the blocker; B-06 is.
 
+### Rerun with the repair ranking (spec 12)
+
+Single run, December 27, 2026 (Verilator 5.032). `localize.py` now gives Track B
+its golden, so lines that could repair the run rank first. The testbench reacts
+to the core, so only the one-execution test is used.
+
+| Bug | Mutated line, slice alone | With the repair ranking | Candidates |
+| --- | --- | --- | --- |
+| `bug_01_branch_bgeu_signed` | not in the top 10 (34th of all) | **rank 1** | 47 |
+| `bug_02_axi_wvalid_held` | rank 1 | **rank 1** | 2 |
+| `bug_03_alu_slt_unsigned` | not in the top 10 (153rd of all) | **rank 2** | 41 |
+
+**These three bugs are development data.** The rule was adjusted while looking at
+them, so this table is not evidence that it generalizes. The three bugs take about
+100 s together on four processes.
+
+**Sealed test: it did not generalize to the top 3.** The five sealed bugs (#88) ran
+once, on December 27, 2026, at tag `ranking-freeze-2026-12-27`. The raw report is
+`docs/sealed_picorv32/report.json`.
+
+| Sealed bug | Slice alone | With the repair ranking | Candidates |
+| --- | --- | --- | --- |
+| `heldout_01` | not in the top 10 | 13 | 68 |
+| `heldout_02` | not in the top 10 | 41 | 68 |
+| `heldout_03` | not in the top 10 | 10 | 33 |
+| `heldout_04` | not in the top 10 | not listed | 0 |
+| `heldout_05` | not in the top 10 | 5 | 18 |
+
+Top 1: 0 of 5. Top 3: 0 of 5. These bugs must not be used to tune the ranking.
+
+The Phase 2 path below has no golden, so this ranking never applies there.
+
 ## Phase 2 end to end (`e2e.py`, P3-05)
 
 ```bash

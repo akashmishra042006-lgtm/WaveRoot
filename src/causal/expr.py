@@ -182,11 +182,14 @@ class Unsupported(Expr):
     """A construct the lowering does not model. It evaluates to all-``x``.
 
     ``operands`` keeps every signal the construct reads, so the dependency is
-    retained conservatively even though its value is not computed.
+    retained conservatively even though its value is not computed. ``hidden``
+    says that some dependency is not among them, such as what a local variable
+    was computed from.
     """
 
     what: str
     operands: tuple[Expr, ...]
+    hidden: bool = False
 
 
 def evaluate(expr: Expr, lookup: Lookup) -> Vec:

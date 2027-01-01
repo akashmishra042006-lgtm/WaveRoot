@@ -95,6 +95,23 @@ export interface Suspect {
   evidence_node_ids: string[];
 }
 
+/** A line that repairs the failing run when it alone changes (spec 12). */
+export interface RepairCandidate {
+  location: SourceSpan;
+  signal_path: string;
+  every_execution: string[];
+  one_execution: boolean;
+  active_cycles: number;
+  observed_cycles: number;
+  slice_rank: number | null;
+}
+
+export interface RepairSearch {
+  complete: boolean;
+  open_loop: boolean;
+  candidates: RepairCandidate[];
+}
+
 export interface CandidateAssertion {
   id: string;
   text: string;
@@ -145,6 +162,8 @@ export interface CausalReport {
   waveform: WaveformWindow | null;
   truncated: boolean;
   diagnostics: Diagnostic[];
+  /** null when no repair search ran. */
+  repairs: RepairSearch | null;
 }
 
 export interface RunStep {

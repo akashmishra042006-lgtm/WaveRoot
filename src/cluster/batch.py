@@ -105,6 +105,7 @@ from src.cluster.store import HistoryStore, TestOutcome
 from src.contracts import AnalysisStatus, AnchorSource, CausalReport, Provenance, ProvenanceKind, SamplingPhase
 from src.hooks.log_parser import LogConfigError, LogRunsConfig, WaverootConfig, load_config
 from src.private_output import protect_state_dir, write_private
+from src.repair_order import order_batch
 
 if TYPE_CHECKING:  # Track B stays lazily imported
     from src.causal.anchor_lookup import AssertionIndex
@@ -152,6 +153,8 @@ class _Context:
         self._indexes: dict[Path, _LockedSourceIndex] = {}
         self._cases: dict[str, _CaseContext | None] = {}
         self.analyzed: dict[str, CausalReport] = {}  # planned report path -> report (anchors)
+        # artifact path -> its report and how to sign it again with another order
+        self.localized: dict[str, tuple[CausalReport, Callable[[CausalReport], SignedArtifact]]] = {}
 
     def shared_graph(self) -> SharedGraph | None:
         """The batch's one compilation, built on first use (gate G2b): the
@@ -213,6 +216,12 @@ class _Context:
     def remember(self, report_path: str, report: CausalReport) -> None:
         with self._lock:
             self.analyzed[report_path] = report
+
+    def remember_localized(
+        self, rel_path: str, report: CausalReport, sign: Callable[[CausalReport], SignedArtifact]
+    ) -> None:
+        with self._lock:
+            self.localized[rel_path] = (report, sign)
 
     def index(self, source_root: Path) -> _LockedSourceIndex:
         key = source_root.resolve()
@@ -284,17 +293,24 @@ def _sign_causal(
     if report.status is AnalysisStatus.PASS:  # a passing report under a failing artifact
         return _fallback(artifact, MemberStatus.UNLOCALIZED, f"{key_prefix}:causal_pass",
                          "the artifact failed but its causal report says pass", anchor_source=anchor_source)
-    return sign_report(
-        report,
-        test_name=artifact.test_name,
-        artifact_path=artifact.rel_path,
-        anchor_source=anchor_source,
-        report_path=report_path,
-        sources=ctx.index(source_root),
-        trace_scope=trace_scope,
-        unnamed_root=ctx.options.unnamed_root if trace_scope is None else None,
-        localize_truncated=ctx.options.localize_truncated,
-    )
+
+    def sign(ordered: CausalReport) -> SignedArtifact:
+        return sign_report(
+            ordered,
+            test_name=artifact.test_name,
+            artifact_path=artifact.rel_path,
+            anchor_source=anchor_source,
+            report_path=report_path,
+            sources=ctx.index(source_root),
+            trace_scope=trace_scope,
+            unnamed_root=ctx.options.unnamed_root if trace_scope is None else None,
+            localize_truncated=ctx.options.localize_truncated,
+        )
+
+    signed = sign(report)
+    if signed.member.status is MemberStatus.LOCALIZED:
+        ctx.remember_localized(artifact.rel_path, report, sign)
+    return signed
 
 
 def _diagnostic_codes(data: Mapping[str, Any]) -> list[tuple[str, str]]:
@@ -517,9 +533,48 @@ def signed_batch(found: Discovery, ctx: _Context) -> list[SignedArtifact]:
     """Sign every failing artifact, ``ctx.options.workers`` at a time, in discovery order."""
     failing = found.failing
     if ctx.options.workers == 1 or len(failing) <= 1:
-        return [sign_artifact(a, ctx) for a in failing]
-    with ThreadPoolExecutor(max_workers=ctx.options.workers, thread_name_prefix="waveroot-cluster") as pool:
-        return list(pool.map(lambda a: sign_artifact(a, ctx), failing))
+        signed = [sign_artifact(a, ctx) for a in failing]
+    else:
+        with ThreadPoolExecutor(max_workers=ctx.options.workers, thread_name_prefix="waveroot-cluster") as pool:
+            signed = list(pool.map(lambda a: sign_artifact(a, ctx), failing))
+    return _reorder_together(signed, ctx)
+
+
+def _reorder_together(signed: list[SignedArtifact], ctx: _Context) -> list[SignedArtifact]:
+    """Rank the localized failures of one RTL together, and sign those that change.
+
+    Runs of the same RTL share its bug, so a line that repairs all of them is a
+    better first suspect than one that repairs a single run (spec 18). Without a
+    completed repair search in every such run, each keeps the slice's order. The
+    saved reports are not changed. If ranking or signing one of them again fails,
+    the whole group keeps its first signatures and says so (spec 18.5.5).
+    """
+    first = {s.member.artifact_path: s for s in signed}
+    groups: dict[frozenset[tuple[str, str]], list[str]] = {}
+    for rel_path, (report, _) in sorted(ctx.localized.items()):
+        groups.setdefault(frozenset((s.path, s.sha256) for s in report.sources), []).append(rel_path)
+    again: dict[str, SignedArtifact] = {}
+    for rel_paths in groups.values():
+        reports = [ctx.localized[path][0] for path in rel_paths]
+        if len(reports) < 2 or all(report.repairs is None for report in reports):
+            continue
+        try:
+            new = {
+                path: ctx.localized[path][1](after)
+                for path, before, after in zip(rel_paths, reports, order_batch(reports)) if after is not before
+            }
+            problem = next((s.member.detail for s in new.values() if s.member.status is not MemberStatus.LOCALIZED), None)
+        except Exception as error:  # noqa: BLE001 - isolated to this group and reported in its members' detail
+            new, problem = {}, f"{type(error).__name__}: {error}"
+        if problem is not None:
+            note = f"not ranked together with the other runs of this RTL: {problem}"
+            new = {
+                path: replace(first[path], member=first[path].member.model_copy(update={
+                    "detail": f"{first[path].member.detail}; {note}" if first[path].member.detail else note}))
+                for path in rel_paths
+            }
+        again.update(new)
+    return [again.get(s.member.artifact_path, s) for s in signed]
 
 
 # --------------------------------------------------------------------------

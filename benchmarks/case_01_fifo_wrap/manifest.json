@@ -4,6 +4,7 @@
   "simulator": "verilator",
   "top": "tb",
   "dut_instance": "dut",
+  "open_loop": true,
   "timescale": {
     "unit_ps": 1,
     "period_ps": 10000,
