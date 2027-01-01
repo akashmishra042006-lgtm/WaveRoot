@@ -155,6 +155,9 @@ model does not provide. Do not tune the ranking to the held-out schedules. A
 real fix would need a new idea (for example, which statements could have
 written a different value to the wrong bit) and its own ticket.
 
+That idea was tried for #125 and does not hold up: the result depends on the
+RTL's coding style. See `docs/track_b_ranking_note.md`.
+
 Held-out localization before B-12 (Track C, #30, run once): over 17 detected
 mutants, top-1 6, top-2 12, top-5 15. B-12 changes case 04's ordering, so case
 04's held-out rows are no longer held out for B-12; report any rerun as
